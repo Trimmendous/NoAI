@@ -806,9 +806,9 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     }
     completed.sort((a, b) => (b.run?.finishedAt || b.task.createdAt || 0) - (a.run?.finishedAt || a.task.createdAt || 0));
     return {
-      scheduled: active.map(task => ({ task })),
+      scheduled: active.filter(task => task.status !== 'paused').map(task => ({ task })),
       attention: tasks.filter(task => {
-        if (NEEDS_YOU.has(task.status)) return true;
+        if (task.status === 'paused' || NEEDS_YOU.has(task.status)) return true;
         const latest = runCache.get(task.id)?.find(run => run.runId === task.lastRunId);
         return task.status === 'scheduled' && latest && NEEDS_YOU.has(runStatus(latest));
       }).map(task => ({ task })),

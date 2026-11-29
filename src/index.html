@@ -32,10 +32,10 @@
 
           <nav class="primary-nav" aria-label="Main">
             <p class="nav-group-label">Overview</p>
-            <button class="nav-item" type="button" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v11H3zM9 21v-8h6v8" /></svg><span>Dashboard</span></button>
+            <button class="nav-item is-active" type="button" data-view="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v11H3zM9 21v-8h6v8" /></svg><span>Dashboard</span></button>
             <button class="nav-item" type="button" data-view="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18.5h16M5.5 15l4-4 3 2 5.5-6" /><circle cx="18" cy="7" r="1" /></svg><span>Activity</span></button>
             <p class="nav-group-label">Work</p>
-            <button class="nav-item is-active" type="button" data-view="chat" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3v-14a2 2 0 0 1 2-2z" /><path d="M8 10h8M8 14h5" /></svg><span>Chat</span></button>
+            <button class="nav-item" type="button" data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3v-14a2 2 0 0 1 2-2z" /><path d="M8 10h8M8 14h5" /></svg><span>Chat</span></button>
             <button class="nav-item" type="button" data-view="jobs"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="2" /><path d="M8 3v4m8-4v4M4 10h16m-12 5h3m2 0h3" /></svg><span>Jobs</span></button>
             <button class="nav-item" type="button" data-view="changes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="12" r="2.5" /><path d="M6 8.5v7M8.3 6.8Q15 7 17 10" /></svg><span>Changes</span><b id="changes-badge" class="nav-badge" hidden></b></button>
             <button class="nav-item" type="button" data-view="digest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V8" /><path d="M5 4v14a2 2 0 0 0 2 2h12" /><path d="M8 8h6M8 12h6M8 16h4" /></svg><span>Digest</span></button>
@@ -56,7 +56,7 @@
         <header class="topbar">
           <div class="topbar-leading">
             <button class="icon-button mobile-menu" type="button" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false" data-action="toggle-sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button>
-            <span class="breadcrumb-project" id="header-project">No project</span><span class="breadcrumb-divider" aria-hidden="true">/</span><h1 id="main-title">New chat</h1>
+            <span class="breadcrumb-project" id="header-project" hidden>No project</span><span class="breadcrumb-divider" aria-hidden="true" hidden>/</span><h1 id="main-title">Dashboard</h1>
           </div>
           <div class="topbar-actions">
             <button id="rename-chat" class="icon-button chat-action" type="button" aria-label="Rename conversation" title="Rename conversation" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 11-11 4 4L8 20H4v-4ZM13 7l4 4" /></svg></button>
@@ -68,7 +68,7 @@
 
         <div class="content-frame">
           <main class="main-content">
-            <section id="view-chat" class="chat-view" aria-label="Chat">
+            <section id="view-chat" class="chat-view" aria-label="Chat" hidden>
               <div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Open chats" hidden></div>
               <div id="chat-layout" class="chat-layout"></div>
               <div id="chat-dock-home" class="chat-dock-home" hidden>
@@ -176,26 +176,34 @@
               <div id="account-list" class="page-list"><div class="content-placeholder"><span class="placeholder-symbol" aria-hidden="true">◌</span><h3>Checking your accounts</h3><p>Connected agents and usage will appear here.</p></div></div>
             </section>
 
-            <section id="view-home" class="page-view home-view" aria-labelledby="home-title" hidden>
-              <div class="page-heading page-heading-actions"><div><h2 id="home-title">Dashboard</h2><p>How your agents have been doing, at a glance.</p></div><div class="page-actions"><button id="metrics-refresh" class="secondary-button" type="button">Refresh</button></div></div>
-              <section id="plans-overview" class="plans-overview" aria-label="Your plans and usage limits"></section>
-              <section class="metrics-section" aria-labelledby="home-title">
-                <p id="metrics-status" class="metrics-status" role="status">Loading local agent history and Noai activity.</p>
-                <div class="metrics-controls">
-                  <label><span class="sr-only">Harness</span><select id="metrics-harness" class="ui-popup"><option value="">All harnesses</option></select></label>
-                  <label><span class="sr-only">Model</span><select id="metrics-model" class="ui-popup"><option value="">All models</option></select></label>
-                  <label><span class="sr-only">Period</span><select id="metrics-range" class="ui-popup"><option value="24h">Last 24 hours</option><option value="7d" selected>Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option></select></label>
+            <section id="view-home" class="page-view home-view" aria-labelledby="main-title">
+              <div id="home-startup" class="home-startup">
+                <div class="home-startup-card" role="status">
+                  <span class="home-startup-spinner" aria-hidden="true"></span>
+                  <p>Checking local agents…</p>
                 </div>
-                <div id="metrics-totals" class="metrics-totals"></div>
-                <p id="metrics-job-summary" class="metrics-job-summary" role="status"></p>
-                <div id="metrics-insights" class="metrics-insights"></div>
-                <figure class="metrics-figure"><div class="metrics-figure-head"><h3>Usage over time</h3><div class="metrics-figure-controls"><label><span class="sr-only">Show</span><select id="metrics-value" class="ui-popup"><option value="total">Tokens</option><option value="cost">Cost (USD)</option><option value="tools">Tool events</option></select></label><label><span class="sr-only">Chart type</span><select id="metrics-style" class="ui-popup"><option value="bar">Bar graph</option><option value="line">Line graph</option></select></label></div></div><div id="metrics-chart"></div><figcaption id="metrics-chart-caption"></figcaption></figure>
-                <figure class="metrics-figure metrics-outcomes-figure"><div class="metrics-figure-head"><h3>Calls and errors</h3><div class="metrics-figure-controls"><label><span class="sr-only">Calls and errors chart type</span><select id="metrics-outcomes-style" class="ui-popup"><option value="bar">Bar graph</option><option value="line">Line graph</option></select></label></div></div><div id="metrics-outcomes"></div><figcaption>Successful calls are model responses plus tool calls that worked. Tool failures happened on this computer; connection, rate-limit and API errors came from reaching the provider. Read from local agent history; Noai jobs are included once their agent records them.</figcaption></figure>
-                <details class="metrics-daily-section"><summary>Explore daily totals</summary><section aria-labelledby="metrics-daily-title"><h3 id="metrics-daily-title">Daily totals</h3><div class="metrics-table-wrap"><table class="metrics-table metrics-daily-table"><thead><tr><th scope="col">Date</th><th scope="col">Input</th><th scope="col">Output</th><th scope="col">Cached input</th><th scope="col">Total tokens</th><th scope="col">Tool events</th></tr></thead><tbody id="metrics-daily"></tbody></table><p id="metrics-daily-empty" class="metrics-empty">No recorded activity for these filters.</p></div><p class="metrics-daily-note">Dates use your local time. Cached input is included in input and total tokens.</p></section></details>
-                <section id="metrics-subagents" class="metrics-tools-section metrics-subagents" aria-label="Subagents"></section>
-                <section class="metrics-tools-section" aria-label="Tool activity breakdown"><h3>Tool activity</h3><div id="metrics-tools" class="metrics-tools"></div></section>
-                <div class="metrics-table-wrap"><table class="metrics-table"><thead><tr><th scope="col">Harness</th><th scope="col">Model</th><th scope="col">Tokens</th><th scope="col">Tool events</th><th scope="col">Sessions / runs</th></tr></thead><tbody id="metrics-breakdown"></tbody></table><p id="metrics-breakdown-empty" class="metrics-empty">No recorded activity for these filters.</p></div>
-              </section>
+              </div>
+              <div id="home-dashboard" hidden>
+                <div class="page-heading page-heading-actions"><div><h2 id="home-title">Dashboard</h2><p>How your agents have been doing, at a glance.</p></div><div class="page-actions"><button id="metrics-refresh" class="secondary-button" type="button">Refresh</button></div></div>
+                <section id="plans-overview" class="plans-overview" aria-label="Your plans and usage limits"></section>
+                <section class="metrics-section" aria-labelledby="home-title">
+                  <p id="metrics-status" class="metrics-status" role="status">Loading local agent history and Noai activity.</p>
+                  <div class="metrics-controls">
+                    <label><span class="sr-only">Harness</span><select id="metrics-harness" class="ui-popup"><option value="">All harnesses</option></select></label>
+                    <label><span class="sr-only">Model</span><select id="metrics-model" class="ui-popup"><option value="">All models</option></select></label>
+                    <label><span class="sr-only">Period</span><select id="metrics-range" class="ui-popup"><option value="24h">Last 24 hours</option><option value="7d" selected>Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All time</option></select></label>
+                  </div>
+                  <div id="metrics-totals" class="metrics-totals"></div>
+                  <p id="metrics-job-summary" class="metrics-job-summary" role="status"></p>
+                  <div id="metrics-insights" class="metrics-insights"></div>
+                  <figure class="metrics-figure"><div class="metrics-figure-head"><h3>Usage over time</h3><div class="metrics-figure-controls"><label><span class="sr-only">Show</span><select id="metrics-value" class="ui-popup"><option value="total">Tokens</option><option value="cost">Cost (USD)</option><option value="tools">Tool events</option></select></label><label><span class="sr-only">Chart type</span><select id="metrics-style" class="ui-popup"><option value="bar">Bar graph</option><option value="line">Line graph</option></select></label></div></div><div id="metrics-chart"></div><figcaption id="metrics-chart-caption"></figcaption></figure>
+                  <figure class="metrics-figure metrics-outcomes-figure"><div class="metrics-figure-head"><h3>Calls and errors</h3><div class="metrics-figure-controls"><label><span class="sr-only">Calls and errors chart type</span><select id="metrics-outcomes-style" class="ui-popup"><option value="bar">Bar graph</option><option value="line">Line graph</option></select></label></div></div><div id="metrics-outcomes"></div><figcaption>Successful calls are model responses plus tool calls that worked. Tool failures happened on this computer; connection, rate-limit and API errors came from reaching the provider. Read from local agent history; Noai jobs are included once their agent records them.</figcaption></figure>
+                  <details class="metrics-daily-section"><summary>Explore daily totals</summary><section aria-labelledby="metrics-daily-title"><h3 id="metrics-daily-title">Daily totals</h3><div class="metrics-table-wrap"><table class="metrics-table metrics-daily-table"><thead><tr><th scope="col">Date</th><th scope="col">Input</th><th scope="col">Output</th><th scope="col">Cached input</th><th scope="col">Total tokens</th><th scope="col">Tool events</th></tr></thead><tbody id="metrics-daily"></tbody></table><p id="metrics-daily-empty" class="metrics-empty">No recorded activity for these filters.</p></div><p class="metrics-daily-note">Dates use your local time. Cached input is included in input and total tokens.</p></section></details>
+                  <section id="metrics-subagents" class="metrics-tools-section metrics-subagents" aria-label="Subagents"></section>
+                  <section class="metrics-tools-section" aria-label="Tool activity breakdown"><h3>Tool activity</h3><div id="metrics-tools" class="metrics-tools"></div></section>
+                  <div class="metrics-table-wrap"><table class="metrics-table"><thead><tr><th scope="col">Harness</th><th scope="col">Model</th><th scope="col">Tokens</th><th scope="col">Tool events</th><th scope="col">Sessions / runs</th></tr></thead><tbody id="metrics-breakdown"></tbody></table><p id="metrics-breakdown-empty" class="metrics-empty">No recorded activity for these filters.</p></div>
+                </section>
+              </div>
             </section>
             <section id="view-activity" class="page-view activity-view" aria-labelledby="activity-title" hidden>
               <div class="page-heading"><h2 id="activity-title">Activity</h2><p>What you’ve asked your agents, newest first.</p></div>

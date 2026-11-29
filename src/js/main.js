@@ -1144,6 +1144,9 @@ render();
 try { await listenRunEvents(onRunEvent); }
 catch (error) { persistenceAvailable = false; toast(`Cannot receive agent responses: ${String(error)}`, 'error'); }
 await refreshRuntime();
+$('#home-startup').hidden = true;
+$('#home-dashboard').hidden = false;
+if (view === 'home') void metricsPanel.refresh();
 try { await setBackgroundMode(store.getState().preferences.backgroundMode); }
 catch (error) { toast(`Background mode is unavailable: ${String(error)}`, 'error'); }
 await refreshJobs();
@@ -1212,5 +1215,3 @@ if (native && window.__TAURI__.window?.getCurrentWindow) {
 }
 
 void sessionsPanel.route();
-
-if (view === 'home') void metricsPanel.refresh();

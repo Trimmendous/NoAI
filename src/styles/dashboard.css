@@ -3,6 +3,32 @@
 .session-detail-nav { position: sticky; top: 0; z-index: 12; min-height: 56px; padding: 12px 0; margin: 0 0 24px; background: var(--canvas); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .session-detail-view, .job-detail-view, .job-conversation-view { padding-top: 0; }
 .page-view.home-view { width: min(100%, 1180px); }
+.home-startup {
+  display: grid;
+  place-items: center;
+  min-height: clamp(12rem, 52vh, 32rem);
+}
+.home-startup-card {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  width: min(100%, 320px);
+  padding: 28px 20px;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-shadow);
+  text-align: center;
+}
+.home-startup-card p { margin: 0; color: var(--ink); font-weight: 600; }
+.home-startup-spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--fill);
+  border-top-color: var(--accent);
+  border-radius: var(--radius-pill);
+  animation: home-startup-spin .85s linear infinite;
+}
+@keyframes home-startup-spin { to { transform: rotate(1turn); } }
 .metrics-controls label { font-size: 12px; }
 .metrics-stat { padding: 18px 20px; gap: 6px; }
 .metrics-stat-value { font-family: var(--font-display); font-size: clamp(22px,2.5vw,28px); font-weight: 700; letter-spacing: -.02em; }

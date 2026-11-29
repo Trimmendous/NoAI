@@ -188,7 +188,7 @@ Use `./bin/noai` (run `./bin/noai help` for syntax). It prints JSON, so confirm 
   - Chats are never held. They get a `notice` warning instead. Timed resumes keep their own retry time.
 - **Notifications and usage budget:** `AutomationSettings` in the scheduled-tasks journal (`get_automation`/`set_automation`). The daemon sends OS notifications through `platform::notify` (osascript, notify-send, a PowerShell toast) when a job finishes, needs attention, waits for a reset, or is held by the budget. The budget (`reserve_percent`) is checked in `run_scheduled_due` before a claimed run starts: if any usage window of the job's agent is at or above 100 − reserve, the claim is undone (`ScheduledTasks::defer`) and the job is rescheduled for that window's reset. Running jobs are never stopped.
 - **CLI warnings:** `Harness::stderr_notice` turns a stderr line into a `notice` run event, shown even when the run succeeds (e.g. Claude Code ignoring an untrusted project's `.claude/settings.json` permissions).
-- **Pausing:** `paused` means the user paused it; it is not an error and does not show under Needs you. A paused job keeps its settings and history.
+- **Pausing:** A user-paused job appears under Needs you with a Paused badge and a Resume action. It keeps its settings and history.
 - **Retrying:**
   - `jobs retry` queues a failed, needs-attention or cancelled job at least a minute from now, and never before a known reset.
   - It continues the saved provider session when one exists.

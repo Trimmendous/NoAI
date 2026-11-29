@@ -14,7 +14,7 @@ Open **Jobs → New job** and give it a title, what to do, an agent, and a folde
 
 Open a job to see every run, numbered, newest first. Click a run to read its conversation.
 
-- **Pause / Resume**: a paused job doesn't start again until you resume it; missed runs are skipped.
+- **Pause / Resume**: find paused jobs under **Needs you**. Resuming skips any missed runs.
 - **Edit**: change the prompt, agent, model, schedule or permissions. A run in progress finishes with the old settings.
 - **Retry** a failed run, or **Run again** a finished one-off job.
 
