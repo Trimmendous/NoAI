@@ -28,7 +28,11 @@ export function summaryCard(dirs, { refresh = false } = {}) {
     const when = summary.modified ? new Date(summary.modified * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
     head.append(element('strong', '', summary.name), element('span', '', [summary.path.replace(/[\\/][^\\/]+$/, ''), when && `edited ${when}`].filter(Boolean).join(' · ')));
     card.title = summary.path;
-    card.append(head, renderMarkdown(summary.text, 'run-summary-body'));
+    const body = renderMarkdown(summary.text, 'run-summary-body');
+    // Keyboard users can focus the box to scroll it.
+    body.tabIndex = 0;
+    body.setAttribute('aria-label', `${summary.name} contents`);
+    card.append(head, body);
     card.hidden = false;
   });
   return card;

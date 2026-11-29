@@ -2,7 +2,7 @@ import { element, basename, timeLabel } from './dom.js';
 import { buildProviderCards } from '../services/providers.js';
 import { getHarness } from '../core/catalog.js';
 import { countdown } from './jobs.js';
-import { agentTile, group, pill, ring, row, tile } from './ui.js';
+import { agentTile, group, icon, pill, row, tile } from './ui.js';
 
 /** "Resets in 2h 5m" when soon, otherwise "Resets Tue 9:00 PM". */
 function resetLabel(at) {
@@ -46,7 +46,115 @@ function statusBadge(status, snapshot, label, openSetup) {
   return button;
 }
 
-export function renderAccounts(container, runtime, native, snapshots = [], manualPlans = {}, editPlan = () => {}, gates = {}, changeGate = () => {}, openSetup = () => {}) {
+/** One dot for connection plus Go / Wait / Stop: green, amber or red. */
+function statusDot(status, light, gate) {
+  const tone = light === 'stop' || status[1] === 'bad' ? 'bad' : light === 'wait' || status[1] === 'warn' ? 'warn' : status[1] === 'good' ? 'good' : 'muted';
+  const jobs = light === 'stop' ? 'jobs stopped' : light === 'wait' ? 'jobs waiting' : light ? 'jobs go' : '';
+  const dot = element('span', `account-dot is-${tone}`);
+  dot.setAttribute('role', 'img');
+  dot.setAttribute('aria-label', [status[0], jobs].filter(Boolean).join(' · '));
+  dot.title = [status[0], jobs, gate?.reason].filter(Boolean).join(' · ');
+  return dot;
+}
+
+let menusWired = false;
+function closeMenus(except) {
+  for (const open of document.querySelectorAll('.account-more.is-open')) {
+    if (open === except) continue;
+    open.classList.remove('is-open');
+    open.querySelector('.account-more-button')?.setAttribute('aria-expanded', 'false');
+  }
+}
+
+/** The ⋯ button and its small menu. */
+function moreMenu(label, items) {
+  if (!menusWired) {
+    menusWired = true;
+    document.addEventListener('click', event => { if (!event.target.closest?.('.account-more')) closeMenus(); });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
+  }
+  const wrap = element('span', 'account-more');
+  const button = element('button', 'account-more-button');
+  button.type = 'button';
+  button.setAttribute('aria-label', `More for ${label}`);
+  button.setAttribute('aria-haspopup', 'menu');
+  button.setAttribute('aria-expanded', 'false');
+  button.append(icon('more'));
+  const list = element('div', 'account-menu');
+  list.setAttribute('role', 'menu');
+  for (const item of items) {
+    const entry = element('button', 'account-menu-item', item.label);
+    entry.type = 'button';
+    entry.setAttribute('role', 'menuitem');
+    entry.addEventListener('click', () => { closeMenus(); item.run(); });
+    list.append(entry);
+  }
+  button.addEventListener('click', () => {
+    const open = !wrap.classList.contains('is-open');
+    closeMenus(wrap);
+    wrap.classList.toggle('is-open', open);
+    button.setAttribute('aria-expanded', String(open));
+    if (open) list.querySelector('button')?.focus();
+  });
+  wrap.append(button, list);
+  return wrap;
+}
+
+const amount = value => Math.round(value).toLocaleString();
+
+/**
+ * One bar per usage window: its name, the one number you act on (what's left),
+ * and when it resets. Windows that share a reset and a trailing " · kind"
+ * (Gemini's "model · requests today") sit under one heading instead.
+ */
+function usageBars(windows, detail) {
+  const list = element('div', 'account-bars');
+  if (!windows.length) { list.append(element('p', 'usage-empty', detail || 'Remaining quota is unavailable.')); return list; }
+  const tail = label => (label.includes(' · ') ? label.slice(label.lastIndexOf(' · ') + 3) : null);
+  const shared = tail(windows[0].label);
+  const grouped = windows.length > 1 && shared && windows.every(item => tail(item.label) === shared && item.resetsAt === windows[0].resetsAt);
+  if (grouped) {
+    const heading = shared[0].toUpperCase() + shared.slice(1);
+    list.append(element('p', 'account-bars-heading', windows[0].resetsAt ? `${heading} · ${resetLabel(windows[0].resetsAt).toLowerCase()}` : heading));
+  }
+  for (const window of windows) {
+    const left = Number.isFinite(window.usedPercent) ? 100 - Math.max(0, Math.min(100, window.usedPercent)) : null;
+    const hasCount = Number.isFinite(window.remaining) && Number.isFinite(window.limit);
+    const number = hasCount ? `${amount(window.remaining)} of ${amount(window.limit)}`
+      : left !== null ? `${Math.round(left)}% left`
+        : Number.isFinite(window.remaining) ? `${amount(window.remaining)}${window.unit ? ` ${window.unit}` : ''} left` : 'Not reported';
+    const item = element('div', `account-bar${left === null ? '' : left <= 0 ? ' is-empty' : left < 20 ? ' is-low' : ''}`);
+    const label = grouped ? window.label.slice(0, window.label.lastIndexOf(' · ')) : window.label;
+    item.append(element('span', 'account-bar-label', label), element('span', 'account-bar-number', number));
+    if (left !== null) {
+      const track = element('span', 'account-bar-track');
+      track.setAttribute('role', 'meter');
+      track.setAttribute('aria-label', `${window.label}: ${Math.round(left)}% left`);
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', '100');
+      track.setAttribute('aria-valuenow', String(Math.round(left)));
+      const fill = element('i', '');
+      fill.style.width = `${left}%`;
+      track.append(fill);
+      item.append(track);
+    }
+    if (!grouped && window.resetsAt) item.append(element('span', 'account-bar-meta', resetLabel(window.resetsAt)));
+    if (window.resetsAt) item.title = `Resets ${new Date(window.resetsAt * 1000).toLocaleString()}`;
+    list.append(item);
+  }
+  return list;
+}
+
+/** The "Account" button that opens how to check, change, configure or sign out. */
+function accountButton(provider, snapshot, openAccount) {
+  const button = element('button', 'text-button plan-button', 'Account');
+  button.type = 'button';
+  button.title = `Change, configure or sign out of ${provider.label}`;
+  button.addEventListener('click', () => openAccount(provider, snapshot));
+  return button;
+}
+
+export function renderAccounts(container, runtime, native, snapshots = [], manualPlans = {}, editPlan = () => {}, gates = {}, changeGate = () => {}, openSetup = () => {}, openAccount = () => {}) {
   const fragment = document.createDocumentFragment();
   const panels = element('div', 'account-panels');
   const others = [];
@@ -57,47 +165,38 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
     const manual = manualPlans[provider.id];
     const plan = snapshot?.plan || (manual ? `${manual} · user set` : '');
     const status = !native ? ['Desktop required', 'muted'] : available ? ['Connected', 'good'] : snapshot?.status === 'stale' ? ['Stale data', 'warn'] : snapshot?.status === 'error' ? ['Check connection', 'bad'] : ready ? ['CLI detected', 'accent'] : ['Not connected', 'muted'];
-    const planButton = element('button', 'text-button plan-button', manual ? 'Edit plan label' : 'Set plan label');
+    const planButton = element('button', 'text-button plan-button', 'Change name');
     planButton.type = 'button';
     planButton.addEventListener('click', () => editPlan(provider.id, provider.label));
     const gate = native && ready ? gateControls(provider.harness, gates[provider.harness], changeGate) : null;
-    if (!available && !snapshot?.windows?.length) {
+    // Installed agents always get a card at the top, even when they report no limits.
+    if (!available && !snapshot?.windows?.length && !(native && ready)) {
       const note = gateNote(gates[provider.harness]);
-      const item = row({ leading: agentTile(provider.id, provider.label), title: provider.label, subtitle: [plan || snapshot?.detail || (native ? (ready ? 'Installed · usage not reported by this agent' : 'Not installed on this computer') : 'Open the desktop app to check this account'), note?.textContent].filter(Boolean).join(' · '), trailing: [gate, statusBadge(status, snapshot, provider.label, openSetup), planButton] });
+      const item = row({ leading: agentTile(provider.id, provider.label), title: provider.label, subtitle: [plan || snapshot?.detail || (native ? (ready ? 'Installed · usage not reported by this agent' : 'Not installed on this computer') : 'Open the desktop app to check this account'), note?.textContent].filter(Boolean).join(' · '), trailing: [gate, statusBadge(status, snapshot, provider.label, openSetup), accountButton(provider, snapshot, openAccount), planButton] });
       item.classList.add('account-card');
       others.push(item);
       continue;
     }
     const card = element('article', 'account-card account-panel');
     const header = element('div', 'account-panel-header');
-    const name = element('div', 'account-panel-name');
+    const name = element('button', 'account-panel-name');
+    name.type = 'button';
+    name.title = `Change, configure or sign out of ${provider.label}`;
+    name.addEventListener('click', () => openAccount(provider, snapshot));
     name.append(element('h3', '', provider.label), element('p', '', [snapshot?.accountLabel, plan].filter(Boolean).join(' · ') || 'Account not reported'));
-    header.append(agentTile(provider.id, provider.label, 'is-large'), name, ...(gate ? [gate] : []), statusBadge(status, snapshot, provider.label, openSetup));
+    const light = gates[provider.harness]?.light || 'go';
+    const menu = [
+      { label: 'Account…', run: () => openAccount(provider, snapshot) },
+      ...(native && ready ? [{ label: light === 'go' ? 'Stop jobs' : 'Go now', run: () => changeGate(provider.harness, light === 'go' ? 'stop' : 'go') }] : []),
+      { label: 'Change name…', run: () => editPlan(provider.id, provider.label) },
+    ];
+    header.append(agentTile(provider.id, provider.label, 'is-large'), name, snapshot?.setup ? statusBadge(status, snapshot, provider.label, openSetup) : statusDot(status, native && ready ? light : null, gates[provider.harness]), moreMenu(provider.label, menu));
     card.append(header);
     const note = gateNote(gates[provider.harness]);
     if (note) card.append(note);
-    const gauges = element('div', 'account-gauges');
-    for (const window of snapshot?.windows || []) {
-      const gauge = element('div', 'account-gauge');
-      const copy = element('div', 'account-gauge-copy');
-      if (Number.isFinite(window.usedPercent)) {
-        const used = Math.max(0, Math.min(100, window.usedPercent));
-        gauge.append(ring(100 - used, { remaining: true, label: `${window.label}: ${Math.round(used)}% used` }));
-        copy.append(element('strong', '', window.label), element('span', '', `${Math.round(used)}% used`));
-      } else {
-        copy.append(element('strong', '', window.label), element('span', '', Number.isFinite(window.remaining) ? `${window.remaining.toLocaleString()}${window.unit ? ` ${window.unit}` : ''} left` : 'Remaining not reported'));
-      }
-      if (window.resetsAt) copy.append(element('small', '', resetLabel(window.resetsAt)));
-      if (Number.isFinite(window.usedPercent) && Number.isFinite(window.remaining)) copy.append(element('small', '', `${window.remaining.toLocaleString()}${window.unit ? ` ${window.unit}` : ''} left${Number.isFinite(window.limit) ? ` of ${window.limit.toLocaleString()}` : ''}`));
-      gauge.title = window.resetsAt ? `Resets ${new Date(window.resetsAt * 1000).toLocaleString()}` : '';
-      gauge.append(copy);
-      gauges.append(gauge);
-    }
-    if (!gauges.childElementCount) gauges.append(element('p', 'usage-empty', 'Remaining quota is unavailable.'));
-    card.append(gauges);
-    const footer = element('div', 'account-footer');
-    footer.append(element('span', 'source-label', `${snapshot?.detail ? `${snapshot.detail} · ` : ''}${snapshot?.source === 'provider' ? 'From the provider' : snapshot?.source || 'Unavailable'}${snapshot?.fetchedAt ? ` · checked ${timeLabel(snapshot.fetchedAt * 1000)}` : ''}`), planButton);
-    card.append(footer);
+    card.append(usageBars(snapshot?.windows || [], snapshot?.detail));
+    const stale = snapshot?.status === 'stale' || (snapshot?.fetchedAt && Date.now() / 1000 - snapshot.fetchedAt > 600);
+    if (stale) card.append(element('p', 'account-checked', `Checked ${timeLabel(snapshot.fetchedAt * 1000)}`));
     panels.append(card);
   }
   if (panels.childElementCount) fragment.append(panels);

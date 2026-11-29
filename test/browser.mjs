@@ -195,7 +195,7 @@ try {
   assert.equal(await chat.locator('#stop-button').isVisible(), false);
   await chat.locator('button[data-view="accounts"]').click();
   await chat.locator('.account-card').filter({ hasText: 'Fixture plan' }).waitFor();
-  assert.equal(await chat.locator('.account-card .ui-ring').getAttribute('aria-label'), 'Session: 42% used');
+  assert.equal(await chat.locator('.account-card .account-bar-track').getAttribute('aria-label'), 'Session: 58% left');
   await chat.locator('.account-card').filter({ hasText: 'Cursor' }).locator('.plan-button').click();
   await chat.locator('#edit-input').fill('My plan');
   await chat.locator('#edit-confirm').click();

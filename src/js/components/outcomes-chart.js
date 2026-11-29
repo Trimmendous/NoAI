@@ -1,5 +1,5 @@
 import { element } from './dom.js';
-import { outcomeTotals } from '../core/metrics.js';
+import { outcomeTotals, answered } from '../core/metrics.js';
 
 // One stacked column per time bucket: successful calls at the base, errors
 // stacked on top. Errors are often a sliver, so any non-zero error segment is
@@ -9,6 +9,7 @@ const ERRORS = [
   ['toolError', 'Tool failed', 'outcome-tool'],
   ['connection', 'Connection', 'outcome-connection'],
   ['apiError', 'API / rate limit', 'outcome-api'],
+  ['refusal', 'Refused', 'outcome-refusal'],
 ];
 const errorValue = (point, key) => key === 'apiError' ? point.apiError + point.rateLimit : point[key];
 const number = value => value.toLocaleString();
@@ -36,7 +37,7 @@ function niceMax(value) {
 // scale fits what's left (one axis, never two). Hidden lines stay hidden
 // across redraws.
 const hidden = new Set();
-const SERIES = [['ok', 'Successful calls', 'outcome-ok', point => point.responses + point.toolOk], ...ERRORS.map(([key, label, className]) => [key, label, className, point => errorValue(point, key)])];
+const SERIES = [['ok', 'Successful calls', 'outcome-ok', point => answered(point) + point.toolOk], ...ERRORS.map(([key, label, className]) => [key, label, className, point => errorValue(point, key)])];
 
 export function renderOutcomesChart(container, report, { style = 'bar' } = {}) {
   container.replaceChildren();
@@ -51,6 +52,7 @@ export function renderOutcomesChart(container, report, { style = 'bar' } = {}) {
     ['Tool failures', number(totals.toolError), 'Commands or tools that failed on this computer', 'outcome-tool'],
     ['Connection errors', number(totals.connection), 'Could not reach the provider; retried', 'outcome-connection'],
     ['API / rate limit', number(totals.apiError + totals.rateLimit), `${number(totals.rateLimit)} rate-limited · ${number(totals.apiError)} other API errors`, 'outcome-api'],
+    ['Refusals', number(totals.refusal), 'Responses the provider’s safety filter stopped (Claude Code reports these)', 'outcome-refusal'],
   ]) {
     const card = element('div', 'metrics-stat'), name = element('span', 'metric-label');
     if (swatch) name.append(element('i', `swatch ${swatch}`));
@@ -82,7 +84,7 @@ export function renderOutcomesChart(container, report, { style = 'bar' } = {}) {
   const w = 760, left = 56, right = 16, top = 16, plot = 220, h = top + plot + 34, inner = w - left - right;
   const band = inner/points.length, width = Math.max(1, band*.72);
   const x = i => left + i*band + (band-width)/2;
-  const total = point => point.responses + point.toolOk + ERRORS.reduce((sum, [key]) => sum + errorValue(point, key), 0);
+  const total = point => answered(point) + point.toolOk + ERRORS.reduce((sum, [key]) => sum + errorValue(point, key), 0);
   const max = niceMax(Math.max(...points.map(total)));
   const svg = svgNode('svg', {viewBox:`0 0 ${w} ${h}`, class:'metrics-chart outcomes-chart', role:'group', 'aria-label':'Successful calls with errors stacked on top, over time'});
   for (const tick of [0, max/2, max]) {
@@ -95,7 +97,7 @@ export function renderOutcomesChart(container, report, { style = 'bar' } = {}) {
   readout.setAttribute('aria-live', 'polite');
   const when = at => new Date(at*1000).toLocaleString(undefined, report.step === 3600 ? {month:'short', day:'numeric', hour:'numeric'} : {month:'short', day:'numeric', year:report.step > 86400 ? 'numeric' : undefined});
   points.forEach((point, i) => {
-    const ok = point.responses + point.toolOk;
+    const ok = answered(point) + point.toolOk;
     const segments = [[ok, 'outcome-ok'], ...ERRORS.map(([key, , className]) => [errorValue(point, key), className])].filter(([value]) => value);
     let base = top + plot;
     segments.forEach(([value, className], index) => {
@@ -107,7 +109,7 @@ export function renderOutcomesChart(container, report, { style = 'bar' } = {}) {
       base = y;
     });
     const errors = total(point) - ok;
-    const label = `${when(point.at)}: ${number(ok)} successful (${number(point.responses)} model responses, ${number(point.toolOk)} tool calls) · ${number(errors)} errors: ${number(point.toolError)} tool failed, ${number(point.connection)} connection, ${number(point.apiError + point.rateLimit)} API / rate limit`;
+    const label = `${when(point.at)}: ${number(ok)} successful (${number(answered(point))} model responses, ${number(point.toolOk)} tool calls) · ${number(errors)} errors: ${number(point.toolError)} tool failed, ${number(point.connection)} connection, ${number(point.apiError + point.rateLimit)} API / rate limit, ${number(point.refusal)} refused`;
     const hit = svgNode('rect', {x:left + i*band, y:top, width:band, height:plot, class:'chart-hit', tabindex:0, 'aria-label':label});
     hit.append(svgNode('title', {}, label));
     for (const type of ['mouseenter', 'focus']) hit.addEventListener(type, () => { readout.textContent = label; });
@@ -124,9 +126,9 @@ function when(report) {
 }
 
 function describe(report, point) {
-  const ok = point.responses + point.toolOk;
+  const ok = answered(point) + point.toolOk;
   const errors = ERRORS.reduce((sum, [key]) => sum + errorValue(point, key), 0);
-  return `${when(report)(point.at)}: ${number(ok)} successful (${number(point.responses)} model responses, ${number(point.toolOk)} tool calls) · ${number(errors)} errors: ${number(point.toolError)} tool failed, ${number(point.connection)} connection, ${number(point.apiError + point.rateLimit)} API / rate limit`;
+  return `${when(report)(point.at)}: ${number(ok)} successful (${number(answered(point))} model responses, ${number(point.toolOk)} tool calls) · ${number(errors)} errors: ${number(point.toolError)} tool failed, ${number(point.connection)} connection, ${number(point.apiError + point.rateLimit)} API / rate limit, ${number(point.refusal)} refused`;
 }
 
 function renderLines(container, report) {
@@ -174,12 +176,12 @@ function renderLines(container, report) {
 function countsTable(points) {
   const details = element('details', 'chart-data'); details.append(element('summary', '', 'Exact counts'));
   const wrap = element('div', 'metrics-table-wrap'), table = element('table', 'metrics-table metrics-daily-table'), head = element('thead'), header = element('tr');
-  for (const label of ['Bucket starts (local time)', 'Model responses', 'Tool calls OK', 'Tool failed', 'Connection', 'Rate limited', 'Other API errors']) { const th = element('th', '', label); th.scope = 'col'; header.append(th); }
+  for (const label of ['Bucket starts (local time)', 'Model responses', 'Tool calls OK', 'Tool failed', 'Connection', 'Rate limited', 'Other API errors', 'Refused']) { const th = element('th', '', label); th.scope = 'col'; header.append(th); }
   head.append(header); table.append(head);
   const body = element('tbody');
   for (const point of points) {
     const row = element('tr');
-    for (const value of [new Date(point.at*1000).toLocaleString(), ...['responses', 'toolOk', 'toolError', 'connection', 'rateLimit', 'apiError'].map(key => number(point[key]))]) row.append(element('td', '', value));
+    for (const value of [new Date(point.at*1000).toLocaleString(), ...[answered(point), ...['toolOk', 'toolError', 'connection', 'rateLimit', 'apiError', 'refusal'].map(key => point[key])].map(number)]) row.append(element('td', '', value));
     body.append(row);
   }
   table.append(body); wrap.append(table); details.append(wrap);

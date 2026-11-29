@@ -39,6 +39,13 @@ export function windowPace(window, now) {
   return { used, left, elapsed, runsOutIn: runsOutIn < left ? runsOutIn : null };
 }
 
+/** The short figure beside a window: the count left when reported ("498 left"), else "28% used". */
+export function usedText(window) {
+  return Number.isFinite(window.remaining) && Number.isFinite(window.limit) && window.limit > 0
+    ? `${Math.round(window.remaining)} left`
+    : `${Math.round(window.usedPercent)}% used`;
+}
+
 export function initPlans(container, { onReset, openAccounts }) {
   let snapshots = [], timer = null, resetAsked = new Set();
 
@@ -73,7 +80,7 @@ export function initPlans(container, { onReset, openAccounts }) {
         row.dataset.used = window.usedPercent ?? '';
         row.dataset.expired = window.expired ? '1' : '';
         const label = element('div', 'plan-window-label');
-        label.append(element('span', '', window.label.replace(/ limit$/i, '')), element('strong', 'plan-used', window.usedPercent != null ? `${Math.round(window.usedPercent)}%` : '—'));
+        label.append(element('span', '', window.label.replace(/ limit$/i, '')), element('strong', 'plan-used', window.usedPercent != null ? usedText(window) : '—'));
         const meter = element('div', 'plan-meter');
         meter.setAttribute('role', 'meter');
         meter.setAttribute('aria-valuemin', '0'); meter.setAttribute('aria-valuemax', '100');
@@ -102,7 +109,7 @@ export function initPlans(container, { onReset, openAccounts }) {
       const expired = row.dataset.expired === '1' || (window.resetsAt && window.resetsAt <= now);
       if (expired) { window.usedPercent = window.usedPercent == null ? null : 0; window.resetsAt = null; }
       const usedNode = row.querySelector('.plan-used');
-      if (expired && usedNode && window.usedPercent === 0) usedNode.textContent = '0%';
+      if (expired && usedNode && window.usedPercent === 0) usedNode.textContent = '0% used';
       const pace = windowPace(window, now);
       const level = pace.used >= 90 ? 'is-bad' : pace.used >= 75 ? 'is-warn' : '';
       row.className = `plan-window ${level}`;
@@ -115,7 +122,7 @@ export function initPlans(container, { onReset, openAccounts }) {
         countdownNode.textContent = 'Reset · starts again with your next use';
         const key = `${row.dataset.resetsAt}`;
         if (row.dataset.resetsAt && !resetAsked.has(key)) { resetAsked.add(key); onReset(); }
-      } else if (pace.left === null) countdownNode.textContent = 'Reset time not reported';
+      } else if (pace.left === null) countdownNode.textContent = 'Reset not reported';
       else if (pace.left <= 0) {
         countdownNode.textContent = 'Resetting now…';
         const key = `${row.dataset.resetsAt}`;

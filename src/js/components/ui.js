@@ -19,6 +19,7 @@ export const ICONS = {
   doc: ['M7 3h7l5 5v13H7z', 'M14 3v5h5', 'M10 13h6M10 17h4'],
   person: ['M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M5 21a7 7 0 0 1 14 0'],
   key: ['M15 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12z', 'M10.5 13.5 3 21M6 18l2 2'],
+  more: ['M5.5 12h.01', 'M12 12h.01', 'M18.5 12h.01'],
 };
 
 export function icon(kind, className = '') {

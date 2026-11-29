@@ -73,6 +73,8 @@ pub struct HarnessStatus {
     /// Job permission modes, the default first.
     pub permissions: &'static [crate::harness::Permission],
     pub bypass_description: &'static str,
+    /// Steps to check, change, configure or sign out of the account.
+    pub account: Vec<crate::providers::AccountSection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,6 +146,7 @@ pub fn status() -> RuntimeStatus {
                 installed: path.is_some(),
                 permissions: harness.permissions(),
                 bypass_description: harness.bypass_description(),
+                account: harness.account_guide(),
                 version,
                 path: path.map(|path| path.to_string_lossy().into_owned()),
                 detail: None,

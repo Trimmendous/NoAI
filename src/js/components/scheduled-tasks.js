@@ -591,6 +591,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       if (signature === detailSignature) return;
       detailSignature = signature;
       $('#job-heading').textContent = task.title;
+      $('#job-id').textContent = `Job ${task.id}`;
       renderOverview(task, runs, $('#job-content'));
       return;
     }
@@ -602,6 +603,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     detailSignature = signature;
     const promptOpen = $('#job-content .job-prompt')?.open || false;
     $('#job-heading').textContent = task.intervalSeconds && run ? `${task.title} · ${formatShortTime(run.startedAt)}` : task.title;
+    $('#job-id').textContent = [`Job ${task.id}`, run ? `Run ${run.runId}` : ''].filter(Boolean).join(' · ');
     const content = $('#job-content');
     const meta = element('dl', 'session-stats-grid job-overview');
     const technical=element('details','job-technical');technical.append(element('summary','','Schedule & technical details'));
@@ -660,12 +662,13 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
 
   function renderConversation(task, run) {
     $('#job-conversation-heading').textContent = task.title;
+    $('#job-conversation-id').textContent = [`Job ${task.id}`, run ? `Run ${run.runId}` : '', run?.events?.find(event => event.type === 'session' && event.resumeId)?.resumeId ? `Session ${run.events.find(event => event.type === 'session' && event.resumeId).resumeId}` : ''].filter(Boolean).join(' · ');
     const stream = $('#job-conversation-stream');
     const expanded = [...stream.querySelectorAll('.job-message details')].map(node => node.open);
     let collapseIndex = 0;
     const fragment = document.createDocumentFragment();
     function message(role, text, collapsible = false) {
-      const bubble = element('article', `job-message is-${role === 'You' ? 'user' : 'agent'}`);
+      const bubble = element('article', `job-message is-${role === 'You' ? 'user' : 'agent'}${role === 'Warning' ? ' is-notice' : ''}`);
       const header = element('div', 'job-message-header');
       header.append(element('span', '', role), button('Copy', async event => {
         try { await navigator.clipboard.writeText(text); event.target.textContent = 'Copied'; }
@@ -681,10 +684,36 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     fragment.append(context);
     if (run?.prompt != null) message('You', run.prompt);
     else fragment.append(element('p', 'scheduled-empty', 'The original prompt was not saved with this occurrence. The job’s current prompt is available on its detail page.'));
+    // A tool call and its output read as one step: "Bash · git status", opening to the command and what it printed.
+    let step = null;
+    function toolStep(text) {
+      const [name, ...rest] = text.split('\n');
+      const input = rest.join('\n').trim();
+      const preview = input.split('\n')[0];
+      const bubble = element('article', 'job-message is-agent job-tool-step');
+      const details = element('details');
+      details.open = expanded[collapseIndex++] || false;
+      const summary = element('summary');
+      summary.append(element('span', 'job-tool-name', name), ...(preview ? [element('code', 'job-tool-preview', preview.length > 90 ? `${preview.slice(0, 89)}…` : preview)] : []));
+      details.append(summary);
+      if (input) details.append(element('pre', 'job-tool-io', input));
+      bubble.append(details);
+      fragment.append(bubble);
+      step = { bubble, details };
+    }
+    function toolOutput(text, failed) {
+      if (!step) toolStep('Tool output');
+      step.details.append(element('p', 'job-tool-label', failed ? 'Error' : 'Output'), element('pre', `job-tool-io${failed ? ' is-error' : ''}`, text));
+      if (failed) step.bubble.classList.add('is-failed');
+      step = null;
+    }
     for (const event of run?.events || []) {
       if (!event.text) continue;
-      const role = event.type === 'text' ? 'Assistant' : event.type === 'reasoning' || event.type === 'thinking' ? 'Thinking' : event.type === 'activity' ? 'Tool activity' : event.type === 'notice' ? 'Warning' : event.type;
-      message(role, event.text, !['text', 'error', 'notice'].includes(event.type));
+      if (event.type === 'activity') { toolStep(event.text); continue; }
+      if (event.type === 'tool_output' || event.type === 'tool_error') { toolOutput(event.text, event.type === 'tool_error'); continue; }
+      step = null;
+      const role = event.type === 'text' ? 'Assistant' : event.type === 'reasoning' || event.type === 'thinking' ? 'Thinking' : ['notice', 'safeguard'].includes(event.type) ? 'Warning' : event.type === 'error' ? 'Error' : event.type;
+      message(role, event.text, !['text', 'error', 'notice', 'safeguard'].includes(event.type));
     }
     if (!(run?.events || []).some(event => event.text)) fragment.append(element('p', 'scheduled-empty', runErrors.has(task.id) ? 'Could not load saved history. Return to the job and refresh to retry.' : run && ['running', 'waiting'].includes(run.status) ? 'No conversation output recorded yet.' : 'No conversation history was saved for this occurrence. A transcript cannot be displayed.'));
     stream.replaceChildren(fragment);

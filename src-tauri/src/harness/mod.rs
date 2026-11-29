@@ -6,13 +6,16 @@
 
 mod claude;
 mod codex;
+mod copilot;
+mod copilot_usage;
 mod gemini;
 mod gemini_usage;
+mod opencode;
 mod plugin_agent;
 
 use crate::adapters::{JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::FileState;
-use crate::providers::{HarnessModel, ProviderUsageSnapshot};
+use crate::providers::{AccountSection, HarnessModel, ProviderUsageSnapshot};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -153,6 +156,9 @@ pub trait Harness: Send + Sync {
     fn usage(&self) -> BoxFuture<ProviderUsageSnapshot>;
     /// Stable signed-in account identity, never a credential.
     fn identity(&self) -> BoxFuture<Option<String>>;
+    /// How to check, change, configure and sign out of this agent's account,
+    /// shown when the account is clicked. Steps only; Noai never runs them.
+    fn account_guide(&self) -> Vec<AccountSection>;
     /// Latest reset of an exhausted usage window, when the CLI reports one.
     fn exhausted_reset(&self, _now: u64) -> BoxFuture<Option<u64>> {
         Box::pin(async { None })
@@ -183,7 +189,13 @@ pub trait Harness: Send + Sync {
     }
 }
 
-static BUILT_IN: &[&dyn Harness] = &[&codex::Codex, &claude::Claude, &gemini::Gemini];
+static BUILT_IN: &[&dyn Harness] = &[
+    &codex::Codex,
+    &claude::Claude,
+    &gemini::Gemini,
+    &copilot::Copilot,
+    &opencode::OpenCode,
+];
 
 /// Agents added by enabled plugins. Each reload leaks the few small agent
 /// descriptions it replaces, which only happens when plugins are switched.
@@ -294,6 +306,63 @@ pub fn content_text(value: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// Saved tool text is kept short: every run event is rewritten into one journal file.
+const TOOL_INPUT_CHARS: usize = 2000;
+const TOOL_OUTPUT_CHARS: usize = 1500;
+
+/// Keeps the start and the end of long text, since a command's last lines
+/// (test results, errors) matter as much as its first.
+pub fn clip(text: &str, max: usize) -> String {
+    let text = text.trim_end();
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(max * 2 / 3).collect();
+    let tail: String = text.chars().skip(count - max / 3).collect();
+    format!(
+        "{head}\n… {} characters left out …\n{tail}",
+        count - head.chars().count() - tail.chars().count()
+    )
+}
+
+/// A tool call for a run's saved conversation: the tool's name on the first
+/// line, then what it was given (the command, file, pattern or address).
+pub fn tool_call_text(name: &str, input: &Value) -> String {
+    let main = [
+        "command",
+        "file_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "description",
+        "prompt",
+    ]
+    .iter()
+    .find_map(|key| {
+        input[*key]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+    });
+    let detail = match main {
+        Some(value) => value.to_owned(),
+        None if input.as_object().is_some_and(|map| !map.is_empty()) => input.to_string(),
+        None => String::new(),
+    };
+    if detail.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}\n{}", clip(&detail, TOOL_INPUT_CHARS))
+    }
+}
+
+/// A tool's result, clipped; `None` when it returned nothing.
+pub fn tool_output_text(content: &Value) -> Option<String> {
+    let text = content_text(content);
+    (!text.trim().is_empty()).then(|| clip(&text, TOOL_OUTPUT_CHARS))
+}
+
 /// An agent's config folder: `$<ENV>` when set, else `~/<fallback>`.
 pub fn config_dir(home: &Path, env: &str, fallback: &str) -> PathBuf {
     std::env::var_os(env)
@@ -314,6 +383,13 @@ mod tests {
         for harness in all() {
             assert!(!harness.label().is_empty());
             assert!(!harness.permissions().is_empty(), "{}", harness.id());
+            let guide = harness.account_guide();
+            assert!(!guide.is_empty(), "{}", harness.id());
+            assert!(
+                guide.iter().all(|section| !section.steps.is_empty()),
+                "{}",
+                harness.id()
+            );
             assert!(harness
                 .permissions()
                 .iter()

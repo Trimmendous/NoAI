@@ -148,6 +148,8 @@ pub fn executable_dirs() -> Vec<PathBuf> {
         home.join(".cargo/bin"),
         home.join(".yarn/bin"),
         home.join(".codex/bin"),
+        // OpenCode's curl installer.
+        home.join(".opencode/bin"),
     ];
     dirs.extend(node_version_manager_dirs(&home));
     dirs.extend(os::extra_executable_dirs(&home));

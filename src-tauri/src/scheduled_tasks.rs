@@ -91,9 +91,8 @@ impl Task {
     fn schedule_next_occurrence(&mut self, scheduled_at: u64, at: u64, interval: u64) {
         // Skip missed occurrences while keeping the original cadence.
         let missed = at.saturating_sub(scheduled_at) / interval;
-        self.next_run_at = Some(
-            scheduled_at.saturating_add(missed.saturating_add(1).saturating_mul(interval)),
-        );
+        self.next_run_at =
+            Some(scheduled_at.saturating_add(missed.saturating_add(1).saturating_mul(interval)));
         self.status = "scheduled".into();
     }
 }
@@ -381,6 +380,18 @@ impl ScheduledTasks {
 
     pub fn list(&self) -> Vec<Task> {
         self.journal.lock().unwrap().tasks.clone()
+    }
+
+    /// How many of a run's saved events are of this kind.
+    pub fn count_events(&self, run_id: &str, kind: &str) -> usize {
+        let journal = self.journal.lock().unwrap();
+        journal
+            .runs
+            .iter()
+            .find(|run| run.run_id == run_id)
+            .map_or(0, |run| {
+                run.events.iter().filter(|event| event.kind == kind).count()
+            })
     }
 
     pub fn task_for_run(&self, run_id: &str) -> Option<Task> {
@@ -1177,7 +1188,10 @@ mod tests {
         );
         store.resume(&task.id).unwrap();
         let claimed = store.claim_due(now() + 7200).unwrap();
-        assert!(claimed[0].1.prompt.starts_with("new\n\n--- Summary log ---"));
+        assert!(claimed[0]
+            .1
+            .prompt
+            .starts_with("new\n\n--- Summary log ---"));
         let run_id = claimed[0].0.last_run_id.clone();
         let edited = store
             .edit(&task.id, input("newer", 60), run_id.clone())
@@ -1536,7 +1550,11 @@ mod tests {
             Some(request.run_id.as_str())
         );
         let history = store.runs(&task.id).unwrap();
-        assert!(history[0].prompt.as_deref().unwrap().starts_with("New instructions"));
+        assert!(history[0]
+            .prompt
+            .as_deref()
+            .unwrap()
+            .starts_with("New instructions"));
         assert_eq!(history[0].harness.as_deref(), Some("claude"));
         assert_eq!(history[0].model.as_deref(), Some("test-model"));
         drop(store);
@@ -1720,7 +1738,12 @@ mod tests {
         assert!(next.resume_id.is_none());
         assert_ne!(next.run_id, request.run_id);
         assert!(store
-            .finish(&request.run_id, "completed", "Late result".into(), due + 181)
+            .finish(
+                &request.run_id,
+                "completed",
+                "Late result".into(),
+                due + 181
+            )
             .unwrap()
             .is_none());
         let runs = store.runs(&task.id).unwrap();
@@ -1732,7 +1755,12 @@ mod tests {
         let interrupted = store.create(input).unwrap();
         let request = store.claim_due(due).unwrap().remove(0).1;
         store
-            .finish(&request.run_id, "failed", "Connection failed".into(), due + 1)
+            .finish(
+                &request.run_id,
+                "failed",
+                "Connection failed".into(),
+                due + 1,
+            )
             .unwrap();
         store
             .update(|journal| {

@@ -1,21 +1,41 @@
-// Usage sources that are not agents Noai runs. Agents come from runtime_status.
+const say = (text) => ({ text });
+const run = (text, command) => ({ text, command });
+const section = (title, summary, steps) => ({ title, summary, steps });
+
+// Usage sources that are not agents Noai runs. Agents come from runtime_status,
+// each with its own account steps (Harness::account_guide).
 export const USAGE_ONLY_PROVIDERS = Object.freeze([
-  Object.freeze({ id: 'copilot', label: 'GitHub Copilot', harness: null }),
-  Object.freeze({ id: 'cursor', label: 'Cursor', harness: null }),
-  Object.freeze({ id: 'openrouter', label: 'OpenRouter', harness: null }),
+  Object.freeze({ id: 'cursor', label: 'Cursor', harness: null, account: [
+    section('Change account or sign out', 'Noai doesn\u2019t read your Cursor account. Cursor keeps it inside the app.', [
+      say('In Cursor, open Cursor Settings \u203a Account to see who you\u2019re signed in as, sign out, or sign in with another account.'),
+    ]),
+    section('Configure', 'Cursor reports no usage to Noai.', [say('Use Change name on this card to show your plan here.')]),
+  ] }),
+  Object.freeze({ id: 'openrouter', label: 'OpenRouter', harness: null, account: [
+    section('Change account', 'Noai reads OpenRouter usage with the API key in OPENROUTER_API_KEY.', [
+      say('Create a key for the account you want on openrouter.ai under Settings \u203a Keys.'),
+      say('Add export OPENROUTER_API_KEY=\u2026 to your shell profile (for example ~/.zshrc), then quit and reopen Noai.'),
+      run('Check that a key is set (it prints 1 or 0, never the key).', 'printenv OPENROUTER_API_KEY | grep -c .'),
+    ]),
+    section('Sign out', 'Removes OpenRouter from Noai.', [
+      say('Delete the OPENROUTER_API_KEY line from your shell profile, then quit and reopen Noai.'),
+      say('To stop the key working anywhere, delete it on openrouter.ai under Settings \u203a Keys.'),
+    ]),
+  ] }),
 ]);
 
 export function buildProviderCards(runtime = {}) {
   const detected = new Map((Array.isArray(runtime.harnesses) ? runtime.harnesses : [])
     .filter((entry) => entry && typeof entry.id === 'string')
     .map((entry) => [entry.id, entry]));
-  const agents = [...detected.values()].map((entry) => ({ id: entry.id, label: entry.label || entry.id, harness: entry.id }));
+  const agents = [...detected.values()].map((entry) => ({ id: entry.id, label: entry.label || entry.id, harness: entry.id, account: Array.isArray(entry.account) ? entry.account : [] }));
   return [...agents, ...USAGE_ONLY_PROVIDERS].map((provider) => {
     const harness = provider.harness ? detected.get(provider.harness) : null;
     return {
       id: provider.id,
       label: provider.label,
       harness: provider.harness,
+      account: provider.account || [],
       installed: harness ? harness.installed === true : null,
       plan: null,
       remaining: null,

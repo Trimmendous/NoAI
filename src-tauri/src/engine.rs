@@ -293,6 +293,19 @@ fn launch_reserved(
             } else {
                 "needs_attention"
             };
+            // A run the safety filter interrupted may have skipped work: it still
+            // ends normally (and a recurring job stays scheduled), but it needs you.
+            let stops = engine.scheduled_tasks.count_events(id, "safeguard");
+            let (status, result) = if status == "completed" && stops > 0 {
+                let times = if stops == 1 {
+                    "once".to_owned()
+                } else {
+                    format!("{stops} times")
+                };
+                ("needs_attention", Some(format!("Finished, but Claude’s safety filter stopped the agent {times}. Some planned work may have been skipped; review the run.")))
+            } else {
+                (status, None)
+            };
             let automation = engine.scheduled_tasks.automation();
             if status == "waiting" {
                 let _ = engine.scheduled_tasks.waiting(id);
@@ -310,17 +323,18 @@ fn launch_reserved(
                 } else {
                     finish_worktree(&engine, id).await
                 };
+                let result = result.or_else(|| terminal.text.clone());
                 if let Ok(Some(task)) = engine.scheduled_tasks.finish(
                     id,
                     status,
-                    terminal.text.clone().unwrap_or_else(|| "Completed".into()),
+                    result.clone().unwrap_or_else(|| "Completed".into()),
                     scheduler::now_epoch(),
                 ) {
                     notify_finished(
                         &automation,
                         &task,
                         status,
-                        terminal.text.as_deref(),
+                        result.as_deref(),
                         changes.as_ref(),
                     );
                     engine.emit_task(task);

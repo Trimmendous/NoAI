@@ -132,6 +132,19 @@
 .job-copy { border: 0; background: transparent; color: inherit; padding: 4px; cursor: pointer; font-size: 12px; font-weight: 500; opacity: .8; }
 .job-message-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 1.55; }
 .job-message summary { cursor: pointer; font-size: 12px; }
+.job-tool-step { padding: 8px 14px; min-width: 0; width: min(100%, 680px); }
+.job-tool-step summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--ink-soft); }
+.job-tool-name { flex: none; font-weight: 600; }
+.job-tool-preview { overflow: hidden; color: var(--ink-muted); font-family: var(--font-mono); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.job-tool-step.is-failed .job-tool-name, .session-tool-step.is-failed .job-tool-name { color: var(--error); }
+.session-tool-step { margin-top: 6px; min-width: 0; }
+.session-tool-step summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--ink-soft); cursor: pointer; font-size: 12.5px; }
+.session-message.is-notice { align-self: stretch; max-width: none; border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); background: color-mix(in srgb, var(--warning) 12%, var(--surface)); }
+.job-tool-label { margin: 10px 0 4px; color: var(--ink-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.job-tool-io { max-height: 320px; margin: 8px 0 0; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--fill); color: var(--ink); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.job-tool-io.is-error { color: var(--error); }
+.job-message.is-notice { border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); background: color-mix(in srgb, var(--warning) 12%, var(--surface)); }
+.page-heading > p.page-id { margin: 4px 0 0; color: var(--ink-muted); font-family: var(--font-mono); font-size: 11px; user-select: all; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   #scheduled-list { grid-template-columns: minmax(0, 1fr); }
   .job-message { max-width: 96%; }
@@ -144,8 +157,11 @@
 /* SUMMARY.md / README.md from the folder a run or session worked in. */
 .run-summary { margin: 16px 0; padding: 0 20px; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); }
 .run-summary[hidden] { display: none; }
-.run-summary-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 14px 0; cursor: pointer; }
+.run-summary-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 11px 0; cursor: pointer; }
 .run-summary-head strong { font-size: 13.5px; }
 .run-summary-head span { min-width: 0; color: var(--ink-muted); font-size: 12px; overflow-wrap: anywhere; }
 .run-summary[open] .run-summary-head { border-bottom: 1px solid var(--line); }
-.run-summary-body { padding: 4px 0 16px; line-height: 1.6; overflow-wrap: anywhere; }
+/* A short scrollable box, so a long SUMMARY.md or README.md doesn't push the run off the page. */
+.run-summary-body { max-height: min(280px, 40vh); margin: 0 -20px; padding: 8px 20px 14px; overflow-y: auto; overscroll-behavior: contain; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.run-summary-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.page-heading > p.page-id:empty { display: none; }

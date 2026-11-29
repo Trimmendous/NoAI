@@ -83,6 +83,26 @@ pub struct ProviderUsageSnapshot {
     pub setup: Option<SetupGuide>,
 }
 
+/// One part of an agent's account window ("Change account", "Sign out"…):
+/// a heading, a sentence, and steps with copyable commands.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSection {
+    pub title: &'static str,
+    pub summary: &'static str,
+    pub steps: Vec<SetupStep>,
+}
+
+impl AccountSection {
+    pub fn new(title: &'static str, summary: &'static str, steps: Vec<SetupStep>) -> Self {
+        Self {
+            title,
+            summary,
+            steps,
+        }
+    }
+}
+
 /// A short, ordered checklist with copyable commands.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,11 +211,6 @@ pub async fn get_provider_usage() -> Vec<ProviderUsageSnapshot> {
         }));
     }
     snapshots.extend([
-        unavailable(
-            "copilot",
-            "GitHub Copilot",
-            "Verified account usage is not available.",
-        ),
         unavailable(
             "cursor",
             "Cursor",

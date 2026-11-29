@@ -4,7 +4,7 @@
 use super::{BoxFuture, Harness, Permission};
 use crate::adapters::{JobPermissions, RunEvent, RunRequest};
 use crate::plugins::AgentSpec;
-use crate::providers::{HarnessModel, ProviderUsageSnapshot};
+use crate::providers::{AccountSection, HarnessModel, ProviderUsageSnapshot, SetupStep};
 use serde_json::Value;
 
 const PERMISSIONS: &[Permission] = &[Permission {
@@ -58,6 +58,14 @@ impl Harness for PluginAgent {
     }
     fn bypass_description(&self) -> &'static str {
         "Plugin agents have no permission bypass."
+    }
+
+    fn account_guide(&self) -> Vec<AccountSection> {
+        vec![AccountSection::new(
+            "Account",
+            "This agent comes from a plugin. It signs in, signs out and keeps its settings through its own command; see the plugin's instructions.",
+            vec![SetupStep::run("Its command:", self.command)],
+        )]
     }
     fn args(&self, request: &RunRequest) -> Vec<String> {
         let fill = |arg: &String| {

@@ -13,7 +13,15 @@
   </head>
   <body>
     <canvas id="matrix-rain" class="matrix-rain" aria-hidden="true" hidden></canvas>
-    <div id="app" class="app-shell">
+    <div id="app-splash" class="app-splash" role="status" aria-live="polite">
+      <div class="splash-center">
+        <span class="wordmark splash-mark" aria-label="Noai"><span class="wordmark-prompt" aria-hidden="true">&gt;</span><span aria-hidden="true">NoA</span><svg class="wordmark-glyph" viewBox="-20 0 94 100" aria-hidden="true"><g transform="skewX(-11)"><rect class="wordmark-stem" x="6" y="0" width="17" height="100" /><g class="wordmark-cursor"><rect x="23" y="42" width="30" height="15" /><rect x="53" y="0" width="17" height="100" /></g></g></svg></span>
+        <div class="splash-bar" aria-hidden="true"><span class="splash-progress"></span></div>
+        <p class="splash-status">Starting…</p>
+      </div>
+      <button class="splash-skip" type="button" hidden>Skip agent detection</button>
+    </div>
+    <div id="app" class="app-shell" inert>
       <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
         <div class="sidebar-top">
           <div class="brand-row">
@@ -177,13 +185,7 @@
             </section>
 
             <section id="view-home" class="page-view home-view" aria-labelledby="main-title">
-              <div id="home-startup" class="home-startup">
-                <div class="home-startup-card" role="status">
-                  <span class="home-startup-spinner" aria-hidden="true"></span>
-                  <p>Checking local agents…</p>
-                </div>
-              </div>
-              <div id="home-dashboard" hidden>
+              <div id="home-dashboard">
                 <div class="page-heading page-heading-actions"><div><h2 id="home-title">Dashboard</h2><p>How your agents have been doing, at a glance.</p></div><div class="page-actions"><button id="metrics-refresh" class="secondary-button" type="button">Refresh</button></div></div>
                 <section id="plans-overview" class="plans-overview" aria-label="Your plans and usage limits"></section>
                 <section class="metrics-section" aria-labelledby="home-title">
@@ -197,7 +199,7 @@
                   <p id="metrics-job-summary" class="metrics-job-summary" role="status"></p>
                   <div id="metrics-insights" class="metrics-insights"></div>
                   <figure class="metrics-figure"><div class="metrics-figure-head"><h3>Usage over time</h3><div class="metrics-figure-controls"><label><span class="sr-only">Show</span><select id="metrics-value" class="ui-popup"><option value="total">Tokens</option><option value="cost">Cost (USD)</option><option value="tools">Tool events</option></select></label><label><span class="sr-only">Chart type</span><select id="metrics-style" class="ui-popup"><option value="bar">Bar graph</option><option value="line">Line graph</option></select></label></div></div><div id="metrics-chart"></div><figcaption id="metrics-chart-caption"></figcaption></figure>
-                  <figure class="metrics-figure metrics-outcomes-figure"><div class="metrics-figure-head"><h3>Calls and errors</h3><div class="metrics-figure-controls"><label><span class="sr-only">Calls and errors chart type</span><select id="metrics-outcomes-style" class="ui-popup"><option value="bar">Bar graph</option><option value="line">Line graph</option></select></label></div></div><div id="metrics-outcomes"></div><figcaption>Successful calls are model responses plus tool calls that worked. Tool failures happened on this computer; connection, rate-limit and API errors came from reaching the provider. Read from local agent history; Noai jobs are included once their agent records them.</figcaption></figure>
+                  <figure class="metrics-figure metrics-outcomes-figure"><div class="metrics-figure-head"><h3>Calls and errors</h3><div class="metrics-figure-controls"><label><span class="sr-only">Calls and errors chart type</span><select id="metrics-outcomes-style" class="ui-popup"><option value="bar">Bar graph</option><option value="line">Line graph</option></select></label></div></div><div id="metrics-outcomes"></div><figcaption>Successful calls are model responses plus tool calls that worked. Tool failures happened on this computer; connection, rate-limit and API errors came from reaching the provider. Refusals are responses the provider’s safety filter stopped; only Claude Code records them. Read from local agent history; Noai jobs are included once their agent records them.</figcaption></figure>
                   <details class="metrics-daily-section"><summary>Explore daily totals</summary><section aria-labelledby="metrics-daily-title"><h3 id="metrics-daily-title">Daily totals</h3><div class="metrics-table-wrap"><table class="metrics-table metrics-daily-table"><thead><tr><th scope="col">Date</th><th scope="col">Input</th><th scope="col">Output</th><th scope="col">Cached input</th><th scope="col">Total tokens</th><th scope="col">Tool events</th></tr></thead><tbody id="metrics-daily"></tbody></table><p id="metrics-daily-empty" class="metrics-empty">No recorded activity for these filters.</p></div><p class="metrics-daily-note">Dates use your local time. Cached input is included in input and total tokens.</p></section></details>
                   <section id="metrics-subagents" class="metrics-tools-section metrics-subagents" aria-label="Subagents"></section>
                   <section class="metrics-tools-section" aria-label="Tool activity breakdown"><h3>Tool activity</h3><div id="metrics-tools" class="metrics-tools"></div></section>
@@ -230,7 +232,7 @@
             </section>
             <section id="view-session" class="page-view session-detail-view" aria-labelledby="session-heading" hidden>
               <div class="session-detail-nav"><button id="session-back" class="secondary-button" type="button">← All sessions</button><button id="session-refresh" class="secondary-button" type="button">Refresh session</button></div>
-              <div class="page-heading"><p id="session-agent" class="page-kicker"></p><h2 id="session-heading"></h2><p id="session-project"></p><p id="session-meta" class="session-meta"></p></div>
+              <div class="page-heading"><p id="session-agent" class="page-kicker"></p><h2 id="session-heading"></h2><p id="session-id" class="page-id"></p><p id="session-project"></p><p id="session-meta" class="session-meta"></p></div>
               <button id="session-open-conversation" class="primary-button" type="button">Open conversation</button>
               <details id="session-original-prompt" class="job-prompt" hidden><summary>Original recorded prompt</summary><p class="scheduled-card-instructions"></p></details>
               <div id="session-summary"></div>
@@ -242,12 +244,12 @@
             </section>
             <section id="view-job" class="page-view job-detail-view" aria-labelledby="job-heading" hidden>
               <div class="session-detail-nav"><button id="job-back" class="secondary-button" type="button">← Back to Jobs</button><button id="job-refresh" class="secondary-button" type="button">Refresh job</button></div>
-              <div class="page-heading"><h2 id="job-heading" tabindex="-1"></h2></div>
+              <div class="page-heading"><h2 id="job-heading" tabindex="-1"></h2><p id="job-id" class="page-id"></p></div>
               <div id="job-content"></div>
             </section>
             <section id="view-job-conversation" class="page-view job-conversation-view" aria-labelledby="job-conversation-heading" hidden>
               <div class="session-detail-nav"><button id="job-conversation-back" class="secondary-button" type="button">← Back to job</button></div>
-              <div class="page-heading"><h2 id="job-conversation-heading" tabindex="-1"></h2></div>
+              <div class="page-heading"><h2 id="job-conversation-heading" tabindex="-1"></h2><p id="job-conversation-id" class="page-id"></p></div>
               <div id="job-conversation-stream" class="job-conversation-stream"></div>
             </section>
             <section id="view-jobs" class="page-view scheduled-view" aria-labelledby="scheduled-title" hidden>
@@ -379,6 +381,14 @@
         <p class="field-help">Run these in Terminal. In Claude Code you can type <code>!</code> before a command to run it there.</p>
       </div>
       <div class="dialog-actions"><button id="setup-done" class="secondary-button" type="button">Close</button><button id="setup-check" class="primary-button" type="button">Check again</button></div>
+    </dialog>
+    <dialog id="account-dialog" class="model-dialog setup-dialog account-dialog" aria-labelledby="account-title">
+      <div class="dialog-heading"><div><h2 id="account-title">Account</h2><p id="account-identity" class="field-help"></p></div><button id="account-close" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button></div>
+      <div class="dialog-body">
+        <div id="account-sections" class="account-sections"></div>
+        <p class="field-help">Run these in Terminal. In Claude Code you can type <code>!</code> before a command to run it there. Noai never runs them for you and never reads your credentials.</p>
+      </div>
+      <div class="dialog-actions"><button id="account-done" class="secondary-button" type="button">Close</button><button id="account-check" class="primary-button" type="button">Check again</button></div>
     </dialog>
     <dialog id="confirm-dialog" class="edit-dialog" aria-labelledby="confirm-title">
       <form id="confirm-form" method="dialog">

@@ -9,6 +9,7 @@ import { loadInitialWorkspace, createWorkspacePersistence } from './services/wor
 import { basename, element, toast } from './components/dom.js';
 import { createMessageRenderer } from './components/messages.js';
 import { renderAccounts, renderActivity } from './components/panels.js';
+import { buildProviderCards } from './services/providers.js';
 import { renderJobs, countdown } from './components/jobs.js';
 import { initScheduledTasks } from './components/scheduled-tasks.js';
 import { initDigest } from './components/digest.js';
@@ -21,6 +22,7 @@ import { initPalette } from './components/palette.js';
 import { initPlans } from './components/plans.js';
 import { relativeTime } from './components/ui.js';
 import { initChanges } from './components/changes.js';
+import { createSplash } from './components/splash.js';
 import { setSummaryReader } from './components/summary.js';
 import { initHelp, sectionForView, HELP_SECTIONS } from './components/help.js';
 import { getAutomation, setAutomation, listChanges, changeDiff, reviewChange, readSummary } from './services/bridge.js';
@@ -67,6 +69,8 @@ let preparingRun = false;
 let lastUsageCheck = 0;
 const modelCatalog = new Map();
 const loadingModels = new Set();
+const splash = createSplash();
+splash.step(0.12, 'Opening your workspace…', { until: 0.3 });
 let initial;
 try { initial = await loadInitialWorkspace(); }
 catch (error) {
@@ -75,6 +79,7 @@ catch (error) {
   toast(`Saved data could not be opened. It will not be overwritten. ${error.message}`, 'error');
 }
 const store = createStore(initial);
+splash.step(0.35, 'Getting things ready…');
 const theme = initTheme(initial.preferences);
 initMatrixRain($('#matrix-rain'));
 const persistence = createWorkspacePersistence({ onError: () => toast('Changes could not be saved. Keep Noai open and try again.', 'error') });
@@ -279,7 +284,7 @@ function render() {
   renderMessages(conversation);
   renderModelOptions();
   updateComposer();
-  if (view === 'accounts') renderAccounts($('#account-list'), runtime, native, usage, state.preferences.manualPlans, openPlanLabel, gates, changeGate, openSetup);
+  if (view === 'accounts') renderAccounts($('#account-list'), runtime, native, usage, state.preferences.manualPlans, openPlanLabel, gates, changeGate, openSetup, openAccount);
   if (view === 'activity') {
     renderActivity($('#activity-list'), state, activity);
     renderJobs($('#resume-list'), jobs, stopJob);
@@ -418,6 +423,13 @@ function finishRun(runId, error, interrupted = false) {
   pluginHost?.emit('chat.finished', { chatId: run.conversationId, error: error || null, stopped: !!interrupted }, 'chats:read');
 }
 
+// A one-line label for a tool call: its name, then the start of its command or file.
+function toolLabel(text) {
+  const [name, ...rest] = (text || 'Agent working').split('\n');
+  const detail = rest.join(' ').trim();
+  return detail ? `${name}: ${detail.length > 120 ? `${detail.slice(0, 119)}…` : detail}` : name;
+}
+
 function onRunEvent(event) {
   if (view === 'home' && !metricsTimer) metricsTimer = setTimeout(() => { metricsTimer = null; void metricsPanel.refresh(); }, 500);
   let run = runs.get(event.runId);
@@ -448,8 +460,12 @@ function onRunEvent(event) {
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, content: message.content + (message.content ? joiner : '') + event.text } : message) }));
   } else if (event.type === 'notice' && event.text) {
     toast(event.text, 'error');
+  } else if (event.type === 'safeguard' && event.text) {
+    // Keep a note in the chat too: the reply may be missing work the agent meant to do.
+    toast(event.text, 'error');
+    updateConversation(run.conversationId, item => ({ ...item, messages: [...item.messages, createMessage('system', event.text)] }));
   } else if (event.type === 'activity') {
-    activity.unshift({ id: crypto.randomUUID(), text: event.text || 'Agent working', title: getHarness(run.harness)?.label, at: new Date().toISOString() });
+    activity.unshift({ id: crypto.randomUUID(), text: toolLabel(event.text), title: getHarness(run.harness)?.label, at: new Date().toISOString() });
     if (activity.length > 100) activity.length = 100;
     if (view === 'activity') renderActivity($('#activity-list'), store.getState(), activity);
   } else if (event.type === 'error') {
@@ -859,7 +875,11 @@ function drawSetup(label, setup) {
   $('#setup-title').textContent = setup.title;
   $('#setup-agent').textContent = label;
   $('#setup-summary').textContent = setup.summary;
-  $('#setup-steps').replaceChildren(...setup.steps.map(step => {
+  $('#setup-steps').replaceChildren(...setupSteps(setup.steps));
+}
+/** Numbered steps; a step with a command gets a copyable code line. */
+function setupSteps(steps) {
+  return steps.map(step => {
     const item = element('li', '', step.text);
     if (step.command) {
       const line = element('div', 'setup-command');
@@ -874,7 +894,7 @@ function drawSetup(label, setup) {
       item.append(line);
     }
     return item;
-  }));
+  });
 }
 function openSetup(label, setup) {
   setupFor = label;
@@ -894,14 +914,46 @@ $('#setup-check').addEventListener('click', async () => {
   } finally { button.disabled = false; button.textContent = 'Check again'; }
 });
 
+// Clicking an account: how to check it, change it, configure the agent or sign out.
+let accountFor = null;
+function drawAccount() {
+  const provider = buildProviderCards(runtime).find(item => item.id === accountFor);
+  if (!provider) return;
+  const snapshot = usage.find(item => item.id === provider.id);
+  $('#account-title').textContent = `${provider.label} account`;
+  $('#account-identity').textContent = [snapshot?.accountLabel ? `Signed in as ${snapshot.accountLabel}` : 'Account not reported', snapshot?.plan].filter(Boolean).join(' · ');
+  const origin = snapshot ? [snapshot.detail, snapshot.source === 'provider' ? 'From the provider' : snapshot.source, snapshot.fetchedAt ? `checked ${new Date(snapshot.fetchedAt * 1000).toLocaleString()}` : ''].filter(Boolean).join(' · ') : '';
+  const sections = [...(snapshot?.setup ? [{ title: snapshot.setup.title, summary: snapshot.setup.summary, steps: snapshot.setup.steps }] : []), ...provider.account, ...(origin ? [{ title: 'Where these numbers come from', summary: origin, steps: [] }] : [])];
+  if (provider.harness && !provider.installed) sections.unshift({ title: 'Not installed', summary: `Noai can\u2019t find the ${provider.label} command on this computer. Install it, then press Check again.`, steps: [] });
+  $('#account-sections').replaceChildren(...(sections.length ? sections : [{ title: 'No steps reported', summary: `${provider.label} doesn\u2019t describe its account to Noai.`, steps: [] }]).map(part => {
+    const block = element('section', 'account-section');
+    block.append(element('h3', '', part.title), element('p', 'dialog-description', part.summary));
+    if (part.steps?.length) { const list = element('ol', 'setup-steps'); list.append(...setupSteps(part.steps)); block.append(list); }
+    return block;
+  }));
+}
+function openAccount(provider) {
+  accountFor = provider.id;
+  drawAccount();
+  if (!$('#account-dialog').open) $('#account-dialog').showModal();
+}
+$('#account-close').addEventListener('click', () => $('#account-dialog').close());
+$('#account-done').addEventListener('click', () => $('#account-dialog').close());
+$('#account-check').addEventListener('click', async () => {
+  const button = $('#account-check');
+  button.disabled = true; button.textContent = 'Checking…';
+  try { await refreshRuntime(); await refreshUsage(); drawAccount(); }
+  finally { button.disabled = false; button.textContent = 'Check again'; }
+});
+
 function openPlanLabel(id, label) {
   editAction = { action: 'plan', id };
-  $('#edit-title').textContent = `${label} plan label`;
-  $('#edit-description').textContent = 'A label you supply when the provider does not report your plan. It does not change billing or determine remaining quota. Leave empty to remove it.';
+  $('#edit-title').textContent = `Change ${label} name`;
+  $('#edit-description').textContent = 'A name shown on this account, such as your plan. It doesn’t change billing or remaining quota. Leave empty to remove it.';
   $('#edit-label').hidden = false;
   $('#edit-input').required = false;
   $('#edit-input').value = store.getState().preferences.manualPlans[id] || '';
-  $('#edit-confirm').textContent = 'Save label';
+  $('#edit-confirm').textContent = 'Save name';
   $('#edit-dialog').showModal();
 }
 
@@ -1143,13 +1195,15 @@ workspace = initWorkspace({
 render();
 try { await listenRunEvents(onRunEvent); }
 catch (error) { persistenceAvailable = false; toast(`Cannot receive agent responses: ${String(error)}`, 'error'); }
-await refreshRuntime();
-$('#home-startup').hidden = true;
-$('#home-dashboard').hidden = false;
-if (view === 'home') void metricsPanel.refresh();
+// Detecting agents can take a while; Skip lets the app open while it finishes.
+splash.step(0.45, 'Detecting local agents…', { until: 0.85 });
+const detected = refreshRuntime().then(() => { if (view === 'home') void metricsPanel.refresh(); });
+await Promise.race([detected, splash.skipped]);
+splash.step(0.9, 'Loading your jobs…');
 try { await setBackgroundMode(store.getState().preferences.backgroundMode); }
 catch (error) { toast(`Background mode is unavailable: ${String(error)}`, 'error'); }
-await refreshJobs();
+await Promise.race([refreshJobs(), splash.skipped]);
+void splash.done();
 // Changes: the page, and the count next to it in the sidebar.
 changesPanel = initChanges({
   native, list: listChanges, diff: changeDiff, review: reviewChange, openLink: openWebLink, toast,

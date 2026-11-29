@@ -53,11 +53,11 @@ pub fn start(dir: PathBuf, home: PathBuf) {
         })
         .clone();
     std::thread::spawn(move || {
-        // v3 tags subagent work; rescan history once to pick it up.
-        for old in ["local-metrics-v1.json", "local-metrics-v2.json"] {
+        // v4 counts Claude refusals; rescan history once to pick them up.
+        for old in ["local-metrics-v1.json", "local-metrics-v2.json", "local-metrics-v3.json"] {
             let _ = fs::remove_file(dir.join(old));
         }
-        let path = dir.join("local-metrics-v3.json");
+        let path = dir.join("local-metrics-v4.json");
         let mut cache: Cache = fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())

@@ -20,3 +20,9 @@ test('pace uses the reported window length, and only when there is one', () => {
   // No reported length: just the countdown.
   assert.deepEqual(windowPace({ usedPercent: 50, resetsAt: now + 60 }, now), { used: 50, left: 60, elapsed: null, runsOutIn: null });
 });
+
+test('plan percent says it is the used share, with the count left when reported', async () => {
+  const { usedText } = await import('../src/js/components/plans.js');
+  assert.equal(usedText({ usedPercent: 0, remaining: 200, limit: 200 }), '200 left');
+  assert.equal(usedText({ usedPercent: 42.4 }), '42% used');
+});

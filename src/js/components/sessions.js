@@ -58,6 +58,31 @@ export function combineSessions(local, conversations) {
   }))];
 }
 
+// The tool's name (the first line of its activity text), e.g. "Bash".
+const toolName = text => (text || '').split('\n')[0].trim() || 'Tool';
+// One collapsible line per tool call ("Bash · git status"), holding its input and, once it arrives, its output.
+function appendActivities(article, activities) {
+  for (const activity of activities) {
+    if (!activity.text?.trim()) continue;
+    if (activity.kind === 'output') {
+      const step = article.querySelector('.session-tool-step:not(.has-output)');
+      const target = step?.querySelector('details') || (() => { const details = element('details', ''); details.append(element('summary', '', 'Tool output')); const wrap = element('div', 'session-tool-step'); wrap.append(details); article.append(wrap); return details; })();
+      target.append(element('p', 'job-tool-label', activity.isError ? 'Error' : 'Output'), element('pre', `job-tool-io${activity.isError ? ' is-error' : ''}`, activity.text));
+      const owner = target.closest('.session-tool-step'); owner.classList.add('has-output'); if (activity.isError) owner.classList.add('is-failed');
+      continue;
+    }
+    const details = element('details');
+    if (activity.kind === 'thinking') { details.append(element('summary', '', 'Recorded thinking'), element('pre', '', activity.text)); article.append(details); continue; }
+    const [name, ...rest] = activity.text.split('\n');
+    const input = rest.join('\n').trim(), preview = input.split('\n')[0];
+    const summary = element('summary');
+    summary.append(element('span', 'job-tool-name', name.trim() || 'Tool'), ...(preview ? [element('code', 'job-tool-preview', preview.length > 90 ? `${preview.slice(0, 89)}…` : preview)] : []));
+    details.append(summary);
+    if (input) details.append(element('pre', 'job-tool-io', input));
+    const wrap = element('div', 'session-tool-step'); wrap.append(details); article.append(wrap);
+  }
+}
+
 export function initSessions({list, detail, getConversations, fetchMetrics, navigate, native}) {
   let lastPage = 0;
   let sessions = [], page = 0, selected = null, generation = 0, loading = null, listScroll = 0;
@@ -157,6 +182,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     if (push) history.pushState({sessionId:session.id}, '', `#session=${encodeURIComponent(session.id)}`);
     navigate('session');
     $('#session-heading').textContent = session.title || 'Untitled session';
+    $('#session-id').textContent = session.sessionId || session.id || '';
     $('#session-agent').textContent = `${getHarness(session.harness)?.label || session.harness} · ${session.model || 'Default model'}`;
     $('#session-project').textContent = session.projectPath || 'No project recorded';
     $('#session-meta').textContent = `Started ${date(session.startedAt)} · Updated ${date(session.updatedAt)}`;
@@ -185,16 +211,20 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
           $('#session-original-prompt p').textContent=prompt?.text || '';
         }
         for (const message of data.messages) {
-          const article = element('article', `session-message is-${['user','assistant','tool','system','developer'].includes(message.role) ? message.role : 'system'}`);
-          const header = element('header'); header.append(element('strong', '', message.role === 'user' ? 'You' : message.role === 'assistant' ? getHarness(session.harness)?.label || 'Assistant' : message.role), element('time', '', date(message.at)));
+          // Tool results arrive as "user" lines and tool calls as text-free agent lines: they belong to the agent's turn above.
+          const last = $('#session-transcript').lastElementChild;
+          if (!message.text && message.activities?.length && last?.classList.contains('is-assistant')) { appendActivities(last, message.activities); continue; }
+          const role = ['user','assistant','tool','system','developer','notice'].includes(message.role) ? message.role : 'system';
+          const article = element('article', `session-message is-${role === 'user' && !message.text ? 'assistant' : role}`);
+          const header = element('header'); header.append(element('strong', '', message.role === 'user' && message.text ? 'You' : ['assistant','user'].includes(message.role) ? getHarness(session.harness)?.label || 'Assistant' : message.role === 'notice' ? 'Warning' : message.role), element('time', '', date(message.at)));
           const copy=element('button','job-copy','Copy');copy.type='button';
           copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText([message.text,...(message.activities || []).map(item=>item.text)].filter(Boolean).join('\n\n'));copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}});header.append(copy);
-          if (['system','developer','tool','thinking','reasoning'].includes(message.role)) {
-            const disclosure = element('details'); disclosure.append(element('summary', '', message.role === 'tool' ? 'Tool activity' : ['thinking','reasoning'].includes(message.role) ? 'Recorded thinking' : 'Session instructions'), element('pre', '', message.text)); article.append(header, disclosure);
-          } else article.append(header, message.role === 'user' ? element('div', 'session-message-text', message.text) : renderMarkdown(message.text, 'session-message-text'));
-          for(const activity of message.activities || []) {
-            const disclosure=element('details');disclosure.append(element('summary','',activity.kind==='thinking'?'Recorded thinking':'Tool activity'),element('pre','',activity.text));article.append(disclosure);
-          }
+          if (role === 'notice') article.append(header, element('div', 'session-message-text', message.text));
+          else if (['system','developer','tool','thinking','reasoning'].includes(message.role)) {
+            const disclosure = element('details'); disclosure.append(element('summary', '', message.role === 'tool' ? toolName(message.text) : ['thinking','reasoning'].includes(message.role) ? 'Recorded thinking' : 'Session instructions'), element('pre', '', message.text)); article.append(header, disclosure);
+          } else if (message.text) article.append(header, message.role === 'user' ? element('div', 'session-message-text', message.text) : renderMarkdown(message.text, 'session-message-text'));
+          else article.append(header);
+          appendActivities(article, message.activities || []);
           $('#session-transcript').append(article);
         }
         $('#session-detail-status').textContent = data.parseErrors ? `${data.parseErrors} malformed records skipped; this transcript is partial.` : !offset && !data.messages.length ? 'No readable conversation messages in this history.' : '';
@@ -206,7 +236,9 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     await load(0);
   }
   function back() { if (!$('#session-conversation').hidden) { $('#session-conversation').hidden=true; $('#session-open-conversation').hidden=false; $('#session-back').textContent='← All sessions'; $('.main-content').scrollTop=0; return; } ++generation; history.pushState({}, '', '#sessions'); navigate('sessions'); render(); $('.main-content').scrollTop=listScroll; }
-  $('#session-open-conversation').addEventListener('click',()=>{ $('#session-conversation').hidden=false; $('#session-open-conversation').hidden=true; $('#session-back').textContent='← Session overview'; $('#session-conversation').scrollIntoView({block:'start'}); });
+  $('#session-open-conversation').addEventListener('click',()=>{ $('#session-conversation').hidden=false; $('#session-open-conversation').hidden=true; $('#session-back').textContent='← Session overview'; scrollMainTo($('#session-conversation')); });
+  // Scroll only the page area; scrollIntoView would also shift the window's outer frame.
+  function scrollMainTo(target) { const main=$('.main-content'); main.scrollTop += target.getBoundingClientRect().top - main.getBoundingClientRect().top - 16; }
   $('#session-back').addEventListener('click', back);
   $('#session-refresh').addEventListener('click', () => { if (selected) void open(selected, false); });
   $('#sessions-refresh').addEventListener('click', () => void refresh());

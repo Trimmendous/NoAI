@@ -74,11 +74,14 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
   function closePane(id) {
     if (panes(state.root).length < 2) return;
     state.root = rewrite(state.root, id, () => null);
-    if (state.focused === id) {
-      state.focused = panes(state.root)[0].id;
-      onFocus(focusedPane().conversationId);
-    }
-    save(); draw(true);
+    const refocus = state.focused === id;
+    if (refocus) state.focused = panes(state.root)[0].id;
+    save();
+    // Rebuild the tree first, then fill it: a rebuild after filling leaves
+    // every pane empty (the composer and log parked off-screen) until the next render.
+    draw(true);
+    if (refocus) onFocus(focusedPane().conversationId);
+    sync();
   }
 
   function split(targetId, side, conversationId = null) {

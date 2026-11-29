@@ -1,4 +1,5 @@
-.app-shell { display: flex; width: 100%; min-height: 100dvh; height: 100dvh; overflow: hidden; }
+/* clip, not hidden: a hidden box can still be scrolled by scrollIntoView or focus, which slides the whole window off-screen. */
+.app-shell { display: flex; width: 100%; min-height: 100dvh; height: 100dvh; overflow: clip; }
 
 /* Sidebar: a macOS-style source list. */
 .sidebar { z-index: 30; display: flex; flex: 0 0 236px; flex-direction: column; min-width: 0; height: 100%; padding: 16px 10px 12px; border-right: 1px solid var(--line); background: var(--sidebar); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
@@ -50,7 +51,7 @@
 .runtime-row.is-error .status-dot { background: var(--error); }
 
 /* Main column with a translucent title bar. */
-.main-frame { display: flex; flex: 1; flex-direction: column; min-width: 0; background: var(--canvas); }
+.main-frame { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; background: var(--canvas); }
 .topbar { z-index: 10; display: flex; align-items: center; justify-content: space-between; flex: none; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--topbar); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
 .topbar-leading, .topbar-actions { display: flex; align-items: center; min-width: 0; }
 .topbar-leading { gap: 8px; }

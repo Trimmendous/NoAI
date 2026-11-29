@@ -5,12 +5,12 @@
 //! paragraphs, so Gemini output reads like every other agent's.
 
 use super::{
-    token_event, BoxFuture, Harness, HistoryRoot, Permission, SessionMessage, SessionMeta,
-    SessionUsage, TokenKeys, Tokens,
+    token_event, tool_call_text, tool_output_text, BoxFuture, Harness, HistoryRoot, Permission,
+    SessionMessage, SessionMeta, SessionUsage, TokenKeys, Tokens,
 };
 use crate::adapters::{find_binary, JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::{count, row, timestamp, FileState};
-use crate::providers::{HarnessModel, ProviderUsageSnapshot};
+use crate::providers::{AccountSection, HarnessModel, ProviderUsageSnapshot, SetupStep};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Mutex, time::Duration};
 use tokio::{process::Command, time::timeout};
@@ -136,6 +136,48 @@ impl Harness for Gemini {
 
     fn identity(&self) -> BoxFuture<Option<String>> {
         Box::pin(async { None })
+    }
+
+    fn account_guide(&self) -> Vec<AccountSection> {
+        vec![
+            AccountSection::new(
+                "Check the account",
+                "Gemini CLI signs in with a Google account, a Gemini API key or Vertex AI.",
+                vec![SetupStep::run("Start Gemini CLI and type /about. It shows the sign-in method in use.", "gemini")],
+            ),
+            AccountSection::new(
+                "Change account",
+                "Choose how Gemini CLI signs in. Noai uses it from the next run.",
+                vec![
+                    SetupStep::run("Start Gemini CLI, type /auth signin and pick Sign in with Google, Gemini API key or Vertex AI.", "gemini"),
+                    SetupStep::say("For an API key: create one in Google AI Studio (aistudio.google.com/apikey) and add export GEMINI_API_KEY=… to your shell profile, then restart Noai."),
+                    SetupStep::say("Come back here and press Check again."),
+                ],
+            ),
+            AccountSection::new(
+                "Configure",
+                "Gemini CLI keeps its settings in ~/.gemini/settings.json. Noai reads model.name from there, and GEMINI_MODEL.",
+                vec![SetupStep::run("Start Gemini CLI and type /model to pick the model, or /settings for other settings.", "gemini")],
+            ),
+            AccountSection::new(
+                "Usage checks (Google Cloud)",
+                "Noai reads Gemini usage through the Google Cloud CLI, so the email on this card is gcloud's account. Use the project that owns your API key.",
+                vec![
+                    SetupStep::run("See which Google accounts gcloud has.", "gcloud auth list"),
+                    SetupStep::run("Sign in with another Google account. Your browser opens.", "gcloud auth login"),
+                    SetupStep::run("Pick the project that owns your Gemini API key.", "gcloud config set project PROJECT_ID"),
+                    SetupStep::run("Stop Noai reading usage: sign gcloud out.", "gcloud auth revoke"),
+                ],
+            ),
+            AccountSection::new(
+                "Sign out",
+                "Clears Gemini CLI's cached Google sign-in. Gemini jobs stop with a sign-in error until you sign in again.",
+                vec![
+                    SetupStep::run("Start Gemini CLI and type /auth signout.", "gemini"),
+                    SetupStep::say("Using an API key? Also remove GEMINI_API_KEY from your shell profile."),
+                ],
+            ),
+        ]
     }
 
     fn history_roots(&self, home: &Path) -> Vec<HistoryRoot> {
@@ -296,8 +338,26 @@ fn parse_gemini(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
             events.push(RunEvent::new(
                 request,
                 "activity",
-                value["tool_name"].as_str().map(str::to_owned),
+                Some(tool_call_text(
+                    value["tool_name"].as_str().unwrap_or("Tool"),
+                    &value["parameters"],
+                )),
             ));
+        }
+        "tool_result" => {
+            let failed = value["status"] == "error";
+            let output = if failed {
+                value["error"]["message"].clone()
+            } else {
+                value["output"].clone()
+            };
+            if let Some(text) = tool_output_text(&output) {
+                events.push(RunEvent::new(
+                    request,
+                    if failed { "tool_error" } else { "tool_output" },
+                    Some(text),
+                ));
+            }
         }
         "result" => {
             flush(&mut events);

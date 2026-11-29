@@ -42,23 +42,32 @@ try {
     }, theme);
     await page.goto(process.env.NOAI_PREVIEW || 'http://127.0.0.1:1420');
 
-    const startup = page.locator('#home-startup');
+    const splash = page.locator('#app-splash');
     const dashboard = page.locator('#home-dashboard');
-    await startup.getByRole('status').waitFor();
+    await splash.waitFor();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     assert.equal(await page.locator('html').getAttribute('data-palette'), 'purple');
     if (theme === 'matrix') assert.equal(await page.locator('html').getAttribute('data-skin'), 'matrix');
-    assert.equal(await startup.locator('.home-startup-spinner').evaluate(node => getComputedStyle(node).animationName), 'none');
-    assert.equal(await dashboard.isVisible(), false);
+    assert.equal(await splash.locator('.wordmark-cursor').evaluate(node => getComputedStyle(node).animationName), 'none');
+    assert.equal(await page.locator('#app').getAttribute('inert'), '');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
     await page.evaluate(() => window.restoreWorkspace());
     await page.waitForFunction(() => window.scanningAgents);
-    assert.equal(await startup.isVisible(), true);
-    await page.evaluate(() => window.finishAgentScan());
+    await splash.getByText('Detecting local agents…').waitFor();
+    assert.equal(await splash.isVisible(), true);
+    if (theme === 'matrix') {
+      // Skip opens the app while detection is still running.
+      await splash.getByRole('button', { name: 'Skip agent detection' }).click();
+      await splash.waitFor({ state: 'hidden' });
+      await page.evaluate(() => window.finishAgentScan());
+      await page.getByText('Runtime unavailable', { exact: true }).waitFor({ state: 'attached' });
+    } else {
+      await page.evaluate(() => window.finishAgentScan());
+      await splash.waitFor({ state: 'hidden' });
+    }
+    assert.equal(await page.locator('#app').getAttribute('inert'), null);
     await dashboard.waitFor();
-    assert.equal(await startup.isVisible(), false);
-    if (theme === 'matrix') await page.getByText('Runtime unavailable', { exact: true }).waitFor({ state: 'attached' });
 
     await page.locator('button[data-view="jobs"]').evaluate(button => button.click());
     const job = title => page.locator('.job-table-row').filter({ hasText: title });
@@ -71,7 +80,7 @@ try {
     await job('Paused review').waitFor();
     await page.close();
   }
-  console.log('Dashboard startup and paused jobs passed browser verification.');
+  console.log('Startup screen, skip and paused jobs passed browser verification.');
 } finally {
   await browser.close();
 }

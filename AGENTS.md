@@ -83,7 +83,7 @@ Add it to `ALL` in `harness/mod.rs`. Optionally drop a logo at `src/logos/<id>.s
   - macOS: `~/Library/Application Support/dev.noai.desktop`.
   - Linux: `$XDG_DATA_HOME/dev.noai.desktop`, or `~/.local/share/dev.noai.desktop`.
   - Override it with `NOAI_DATA_DIR` to run an isolated daemon, GUI and CLI.
-  - It holds `control.sock`, `daemon-events.jsonl` (no retention limit), `local-metrics-v2.json` and `claude-limits.json`.
+  - It holds `control.sock`, `daemon-events.jsonl` (no retention limit), `local-metrics-v4.json` and `claude-limits.json`.
 - **Control socket:** send one JSON line, e.g. `{"command":"metrics"}`. Shut down the write side, then read until EOF. The CLI accepts `--socket PATH`.
 - **Finding agent CLIs:** Noai checks PATH first, then the user's login shell, then common install folders (npm, bun, volta, pnpm, nvm, fnm, Homebrew, `~/.local/bin`, `~/.claude/local`, per-OS locations). Children get those folders on PATH so npm CLIs can find `node`.
 - **Codex:**
@@ -100,10 +100,22 @@ Add it to `ALL` in `harness/mod.rs`. Optionally drop a logo at `src/logos/<id>.s
   - Replies stream as `delta` chunks; the harness buffers them per run and emits whole paragraphs at each tool call and at the result.
   - Models come from `gemini models --output-format json`, plus `model.name` in `~/.gemini/settings.json` and `GEMINI_MODEL`.
   - `result.stats.models` gives per-run tokens per model; `input_tokens` includes `cached`. No account usage or limits are reported.
-  - Usage comes from Google Cloud Monitoring (`harness/gemini_usage.rs`), because an API key can't read its own quota. It uses the Google Cloud CLI's sign-in: `gcloud config get-value account|project`, then `gcloud auth print-access-token` for each check. The token stays in memory for that request only and is never logged or saved. It reads `serviceruntime.googleapis.com/quota/rate/net_usage` since midnight Pacific and the `PerDay` limits from `quota/limit` (service `generativelanguage.googleapis.com`). When gcloud is missing, signed out, has no project, or Monitoring is off, the snapshot carries a `setup` guide (`providers::SetupGuide`: title, summary, steps with optional commands). The card then shows a "Needs attention" button that opens a setup window with copy buttons and Check again. Any agent's usage adapter can return a guide the same way.
+  - Usage comes from Google Cloud Monitoring (`harness/gemini_usage.rs`), because an API key can't read its own quota. It uses the Google Cloud CLI's sign-in: `gcloud config get-value account|project`, then `gcloud auth print-access-token` for each check. The token stays in memory for that request only and is never logged or saved. Gemini writes each quota as its own metric pair, `generativelanguage.googleapis.com/quota/<name>/limit` and `/usage` (resource `generativelanguage.googleapis.com/Location`, labels `model` and `limit_name`, e.g. `GenerateRequestsPerDayPerProjectPerModel-FreeTier`); the generic `serviceruntime` consumer-quota metrics never carry the per-model daily limits. Monitoring reads one metric per request, so it lists the `generate_content_*_requests` descriptors, reads their limits over 28 days (Google only records a model's limit while it's in use), then sums today's usage since midnight Pacific for the quotas that have a `PerDay` limit. The plan label ("Free tier", "Paid tier 2") comes from the limit name's suffix. When gcloud is missing, signed out, has no project, or Monitoring is off, the snapshot carries a `setup` guide (`providers::SetupGuide`: title, summary, steps with optional commands). The card then shows a "Needs attention" button that opens a setup window with copy buttons and Check again. Any agent's usage adapter can return a guide the same way.
   - `limit_reset` reads Gemini's own limit messages: "Please retry in 41.2s" (its 429s mention billing as boilerplate) and daily quotas, which reset at midnight Pacific.
   - Transcripts live in `~/.gemini/tmp/<project>/chats/session-*.jsonl`. A reply line is rewritten as its tool calls finish, so it's keyed by its `id`; thinking tokens count as output.
-- **Other providers:** OpenRouter reads `OPENROUTER_API_KEY`. Copilot and Cursor have no usage adapter; the user can set a plan label by hand.
+- **GitHub Copilot CLI:**
+  - Runs as `copilot --output-format json --no-ask-user`, with the prompt on stdin and no `-p` (`-p` makes it ignore stdin). Resume and model use `--resume=ID` and `--model=ID` (`--resume` takes an optional value, so it needs the `=`).
+  - JSONL lines are the Copilot SDK's session events `{type, data}`: `session.start`, `assistant.message`, `tool.execution_start`, `assistant.usage` (`inputTokens` includes cache), `session.error`. The run ends with `{type:"result", sessionId, exitCode}`. Lines with `data.parentToolCallId` come from subagents; their text and tools aren't shown.
+  - Account, quota and models come from the CLI's headless JSON-RPC server (`harness/copilot_usage.rs`): `copilot --headless --no-auto-update --stdio`, `Content-Length`-framed like LSP, the protocol of GitHub's Copilot SDK. Nothing there runs a model. `auth.getStatus` gives the login and `models.list` the models. Quota is what `/usage` shows, `session.quota.get`, which only answers for a session: Noai opens an empty one (`session.create`, no prompt), reads it and deletes it (`session.delete`), so nothing is left in the user's Copilot history. It gives `planTier` (shown as GitHub's plan name; unknown tiers get none) and one bar per quota, named by `providerQuotas[].unit` (Copilot Free: 200 `ai_credits`). A reset shows only when Copilot sends `resetDateEpochMs`. Never use `account.getCurrentAuth`: for token sign-ins it returns the token. Signed out, the card gets a setup guide (`copilot login`).
+  - Configured models: `model` in `~/.copilot/settings.json` (or `$COPILOT_HOME`) and `COPILOT_MODEL`. No history import.
+- **OpenCode:**
+  - Runs as `opencode run --format json`, with the prompt on stdin. Resume `--session ID`, model `--model provider/model`.
+  - Lines are `{type, sessionID, part}`: `step_start`, `text`, `tool_use`, `step_finish` (`part.tokens`: `input` excludes cache, plus `reasoning` and `cache.read/write`), `error`.
+  - Headless runs reject anything OpenCode would ask about; `--auto` (bypass) approves it. Models come from `opencode models`, plus `model`/`small_model` in `~/.config/opencode/opencode.json(c)`. Sessions live in SQLite, so there's no history import. Its curl installer's `~/.opencode/bin` is on the install-folder list.
+- **Startup screen:** `#app-splash` (styles/splash.css, components/splash.js) covers the window from the first paint and keeps `#app` `inert` until main.js calls `splash.done()` after agents and jobs load. The wordmark's last letter sweeps between I and H; the bar steps through workspace → agents → jobs and creeps while each runs. A Skip button appears after 1.5 s and opens the app while detection finishes in the background.
+- **Accounts page:** every installed agent gets a card at the top, with one bar per usage window (what's left, then the reset), or the snapshot's `detail` when it reports none. Only services that aren't installed agents (Cursor, OpenRouter without usage) sit in the list below. A dot stands for connection plus Go / Wait / Stop, and a ⋯ menu holds Account, Stop jobs / Go now and Change name (a label the user types, e.g. their plan). Windows sharing a reset and a trailing ` · kind` are grouped under one heading. Where the numbers come from is in the Account window.
+- **Account window:** clicking an account's name or its Account button opens how to check, change, configure or sign out. Agents describe this in `Harness::account_guide` (sent in `runtime_status` as `account`); Cursor and OpenRouter keep theirs in `services/providers.js`. Noai only shows the steps; it never runs them.
+- **Other providers:** OpenRouter reads `OPENROUTER_API_KEY`. Cursor has no usage adapter; the user can type a name for it with Change name.
 - **Metrics importer:**
   - Scans `~/.codex/sessions`, `~/.codex/archived_sessions`, `~/.claude/projects` and `~/.gemini/tmp`, honouring `CODEX_HOME` and `CLAUDE_CONFIG_DIR`.
   - Reads everything once, then reads only appended bytes every 30 seconds.
@@ -125,13 +137,19 @@ Add it to `ALL` in `harness/mod.rs`. Optionally drop a logo at `src/logos/<id>.s
 | Gemini | `workspace-write` (new-job default) | `auto_edit`: file edits, no shell (tools needing approval are unavailable headless) |
 | Gemini | `read-only` | `plan` mode |
 | Gemini | `provider-default` | `default`: the CLI's own settings and policies |
+| Copilot | `auto-review` (new-job default) | `--assisted-approval`: Copilot's model-based judge reviews each tool request |
+| Copilot | `workspace-write` | `--allow-tool=write`: file edits and read-only commands, other commands refused |
+| Copilot | `read-only` | `--deny-tool=write`, `shell` and `memory` |
+| Copilot | `provider-default` | Saved approvals only |
+| OpenCode | `provider-default` (new-job default) | The default agent and the user's rules (OpenCode's built-ins allow edits and shell) |
+| OpenCode | `read-only` | `--agent plan`: no file edits, but shell commands still run unless rules deny them |
 
 - **Where modes apply:**
   - Chats and older jobs keep their existing behaviour: Codex uses the CLI config, Claude uses `dontAsk`, Gemini uses `default`.
   - Each job and run saves its mode, including timed resumes. Existing jobs are never migrated.
 - **Bypass** (`--dangerously-bypass-permissions true`, or the checkbox):
   - It is a separate opt-in that is off by default.
-  - It sends `--dangerously-bypass-approvals-and-sandbox` to Codex, `--dangerously-skip-permissions` to Claude or `--approval-mode yolo` to Gemini.
+  - It sends `--dangerously-bypass-approvals-and-sandbox` to Codex, `--dangerously-skip-permissions` to Claude, `--approval-mode yolo` to Gemini, `--allow-all` to Copilot or `--auto` to OpenCode.
   - Use it only when the user has explicitly authorised it for that task.
   - Noai never falls back to bypass.
 
@@ -155,7 +173,7 @@ Use `./bin/noai` (run `./bin/noai help` for syntax). It prints JSON, so confirm 
 ```
 
 - **Options:**
-  - `--harness codex|claude|gemini` (Codex is the default) and `--model ID`.
+  - `--harness codex|claude|gemini|copilot|opencode` (Codex is the default) and `--model ID`.
   - `--project` names an existing folder. Leave it out and Noai creates a UUID workspace in `~/.noai`.
   - `--at` takes `now` or a future ISO-8601 time with a timezone.
   - `--every` takes values like `90s`, `30m`, `2h` or `1d`, with a 60-second minimum.

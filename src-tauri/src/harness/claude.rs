@@ -1,13 +1,14 @@
 //! Anthropic Claude Code CLI (`claude --print --output-format stream-json`).
 
 use super::{
-    config_dir, content_text, token_event, BoxFuture, Harness, HistoryRoot, Permission,
-    SessionMessage, SessionMeta, SessionUsage, TokenKeys, Tokens,
+    config_dir, content_text, token_event, tool_call_text, tool_output_text, BoxFuture, Harness,
+    HistoryRoot, Permission, SessionMessage, SessionMeta, SessionUsage, TokenKeys, Tokens,
 };
 use crate::adapters::{find_binary, JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::{count, row, timestamp, FileState};
 use crate::providers::{
-    cache_identity, now, unavailable, HarnessModel, ProviderUsageSnapshot, ProviderUsageWindow,
+    cache_identity, now, unavailable, AccountSection, HarnessModel, ProviderUsageSnapshot,
+    ProviderUsageWindow, SetupStep,
 };
 use serde_json::{json, Value};
 use std::{
@@ -133,6 +134,39 @@ impl Harness for Claude {
         })
     }
 
+    fn account_guide(&self) -> Vec<AccountSection> {
+        vec![
+            AccountSection::new(
+                "Check the account",
+                "See which account and plan Claude Code is signed in with.",
+                vec![SetupStep::run("Run this in Terminal.", "claude auth status --text")],
+            ),
+            AccountSection::new(
+                "Change account",
+                "Sign out, then sign in with the account you want. Noai uses it from the next run.",
+                vec![
+                    SetupStep::run("Sign out of the current account.", "claude auth logout"),
+                    SetupStep::run("Sign in with a Claude subscription. Your browser opens.", "claude auth login"),
+                    SetupStep::run("Or sign in with an Anthropic Console account (billed per use).", "claude auth login --console"),
+                    SetupStep::run("Or sign in through your company's SSO.", "claude auth login --sso"),
+                    SetupStep::say("Come back here and press Check again."),
+                ],
+            ),
+            AccountSection::new(
+                "Configure",
+                "Claude Code keeps its settings in ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR). Noai reads the model and availableModels from there.",
+                vec![
+                    SetupStep::run("Start Claude Code and type /model to pick the default model, or /config for other settings.", "claude"),
+                ],
+            ),
+            AccountSection::new(
+                "Sign out",
+                "Claude Code jobs stop with a sign-in error until you sign in again.",
+                vec![SetupStep::run("Run this in Terminal.", "claude auth logout")],
+            ),
+        ]
+    }
+
     fn exhausted_reset(&self, now_epoch: u64) -> BoxFuture<Option<u64>> {
         Box::pin(async move {
             let (at, info) = read_limits()?;
@@ -168,7 +202,16 @@ impl Harness for Claude {
     }
 
     fn session_message(&self, line: &Value) -> Option<SessionMessage> {
-        if !matches!(line["type"].as_str(), Some("user" | "assistant")) {
+        // Notes Claude Code shows the user, such as a safety filter stopping a response.
+        if line["type"] == "system" && line["subtype"] == "informational" {
+            return line["content"].as_str().map(|text| SessionMessage {
+                role: "notice".into(),
+                text: text.into(),
+                activities: Vec::new(),
+            });
+        }
+        // Text Claude Code adds for the model (reminders, refusal notes) isn't something the user typed.
+        if !matches!(line["type"].as_str(), Some("user" | "assistant")) || line["isMeta"] == true {
             return None;
         }
         let mut activities = Vec::new();
@@ -183,12 +226,15 @@ impl Harness for Claude {
                         }
                     }
                     Some("thinking") => {
-                        if let Some(text) = block["thinking"].as_str() {
+                        // Signed thinking is stored empty: there is nothing to show.
+                        if let Some(text) = block["thinking"].as_str().filter(|text| !text.trim().is_empty()) {
                             activities.push(json!({"kind":"thinking","text":text}));
                         }
                     }
-                    Some("tool_use" | "tool_result") => {
-                        activities.push(json!({"kind":"tool","text":content_text(&json!([block]))}))
+                    Some("tool_use") => activities.push(json!({"kind":"tool","text":tool_call_text(block["name"].as_str().unwrap_or("Tool"), &block["input"])})),
+                    Some("tool_result") => {
+                        let text = content_text(&block["content"]);
+                        activities.push(json!({"kind":"output","isError":block["is_error"] == true,"text":if text.trim().is_empty() { "(no output)".into() } else { text }}));
                     }
                     _ => {} // Encrypted/redacted thinking has no readable text.
                 }
@@ -280,6 +326,13 @@ impl Harness for Claude {
             return;
         }
         s.model = model.into();
+        // A response the safety filter stopped. Snapshots of one message share its id, so it counts once.
+        if m["stop_reason"] == "refusal" {
+            let id = format!("local:claude:refusal:{message}");
+            let mut r = row(&id, harness, session, model, at, "outcome");
+            r["outcome"] = json!("refusal");
+            s.rows.insert(id, r);
+        }
         let id = format!("local:claude:{message}");
         let u = &m["usage"];
         if u.is_object() {
@@ -468,12 +521,44 @@ fn parse_claude(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
                                 events.push(RunEvent::new(request, "text", Some(text.into())));
                             }
                         }
+                        "thinking" => {
+                            if let Some(text) = block["thinking"]
+                                .as_str()
+                                .filter(|text| !text.trim().is_empty())
+                            {
+                                events.push(RunEvent::new(request, "reasoning", Some(text.into())));
+                            }
+                        }
                         "tool_use" => events.push(RunEvent::new(
                             request,
                             "activity",
-                            block.get("name").and_then(Value::as_str).map(str::to_owned),
+                            Some(tool_call_text(
+                                block["name"].as_str().unwrap_or("Tool"),
+                                &block["input"],
+                            )),
                         )),
                         _ => {}
+                    }
+                }
+            }
+            if value["message"]["stop_reason"] == "refusal" {
+                events.push(RunEvent::new(
+                    request,
+                    "safeguard",
+                    Some("Claude’s safety filter stopped one of the agent’s responses. The rest of that response was withheld and its unfinished tool calls didn’t run; the agent carried on from there.".into()),
+                ));
+            }
+        }
+        "user" => {
+            for block in value["message"]["content"].as_array().into_iter().flatten() {
+                if block["type"] == "tool_result" {
+                    if let Some(text) = tool_output_text(&block["content"]) {
+                        let kind = if block["is_error"] == true {
+                            "tool_error"
+                        } else {
+                            "tool_output"
+                        };
+                        events.push(RunEvent::new(request, kind, Some(text)));
                     }
                 }
             }
@@ -870,6 +955,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tool_calls_keep_their_command_output_and_safety_stops() {
+        let r = RunRequest {
+            run_id: "r".into(),
+            conversation_id: "c".into(),
+            harness: "claude".into(),
+            model: None,
+            project_path: "/p".into(),
+            prompt: "hi".into(),
+            resume_id: None,
+            auto_resume: false,
+            dangerously_bypass_permissions: false,
+            permissions: None,
+        };
+        let lines = [
+            json!({"type":"assistant","message":{"content":[{"type":"thinking","thinking":""},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git status"}}]}}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"clean"}]}}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":[{"type":"text","text":"no such file"}]}]}}),
+            json!({"type":"assistant","message":{"content":[],"stop_reason":"refusal"}}),
+        ];
+        let events: Vec<RunEvent> = lines
+            .iter()
+            .flat_map(|line| parse_claude(&r, line))
+            .collect();
+        let kinds: Vec<_> = events.iter().map(|event| event.kind).collect();
+        assert_eq!(
+            kinds,
+            ["activity", "tool_output", "tool_error", "safeguard"]
+        );
+        assert_eq!(events[0].text.as_deref(), Some("Bash\ngit status"));
+        assert_eq!(events[1].text.as_deref(), Some("clean"));
+        assert!(events[3].text.as_deref().unwrap().contains("safety filter"));
+        let long = "x".repeat(5000);
+        let clipped = crate::harness::clip(&long, 1500);
+        assert!(clipped.chars().count() < 1600 && clipped.contains("characters left out"));
+    }
+
+    #[test]
+    fn session_history_names_tools_and_hides_empty_or_injected_lines() {
+        let call = json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":""},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}});
+        let message = Claude.session_message(&call).unwrap();
+        assert_eq!(
+            message.activities,
+            [json!({"kind":"tool","text":"Bash\nls"})]
+        );
+        let result = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"a.txt"}]}});
+        assert_eq!(
+            Claude.session_message(&result).unwrap().activities[0]["kind"],
+            "output"
+        );
+        let injected = json!({"type":"user","isMeta":true,"message":{"role":"user","content":"Your response above was stopped"}});
+        assert!(Claude.session_message(&injected).is_none());
+        let notice = json!({"type":"system","subtype":"informational","content":"safeguards stopped the response"});
+        assert_eq!(Claude.session_message(&notice).unwrap().role, "notice");
+    }
+
+    #[test]
     fn untrusted_workspace_becomes_a_notice() {
         let line = "Ignoring 19 permissions.allow entries from .claude/settings.json: this workspace has not been trusted. Run Claude Code interactively here once";
         let notice = claude_stderr_notice("/p/dojo", line).unwrap();
@@ -980,6 +1121,13 @@ mod tests {
         assert_eq!(state.rows["local:claude:api-error:u1"]["code"], "ENOTFOUND");
         assert_eq!(outcome("local:claude:api-error:u2"), "api_error");
         assert_eq!(state.rows["local:claude:api-error:u2"]["code"], "529");
+        // A refused response is one refusal, however many snapshots of it are written.
+        let refused = json!({"type":"assistant","timestamp":"2026-11-19T10:03:00Z","sessionId":"s","message":{"id":"m1","model":"claude-opus-5-5",
+            "stop_reason":"refusal","content":[{"type":"thinking","thinking":""}],"usage":{"input_tokens":5,"output_tokens":1}}});
+        Claude.metrics_line(&refused, &mut state);
+        Claude.metrics_line(&refused, &mut state);
+        assert_eq!(state.rows["local:claude:refusal:m1"]["outcome"], "refusal");
+        assert_eq!(state.rows.values().filter(|r| r["outcome"] == "refusal").count(), 1);
     }
 
     #[test]

@@ -99,31 +99,122 @@ pub async fn usage() -> ProviderUsageSnapshot {
         );
     };
     let now = now();
-    let start = pacific_midnight_before(now);
-    let usage = query(&token, &project, &usage_params(start, now)).await;
-    let limits = query(&token, &project, &limit_params(now)).await;
+    let result = read_quotas(&token, &project, now).await;
     drop(token);
-    let (usage, limits) = match (usage, limits) {
-        (Ok(usage), Ok(limits)) => (usage, limits),
-        (Err(error), _) | (_, Err(error)) => return error.guide(&project),
+    let (limits, usage) = match result {
+        Ok(found) => found,
+        Err(error) => return error.guide(&project),
     };
     let windows = daily_windows(&usage, &limits, next_pacific_midnight(now));
+    let plan = tier_label(&limits);
     ProviderUsageSnapshot {
         id: ID,
         label: LABEL,
         account_label: account,
-        plan: None,
+        plan,
         source: "provider",
         status: "available",
         fetched_at: Some(now),
         detail: Some(if windows.is_empty() {
-            format!("Google Cloud project {project} reports no daily Gemini API limits")
+            format!("Google Cloud project {project} has no Gemini API requests in the last {LOOKBACK_DAYS} days, so Google hasn't reported its daily limits")
         } else {
             format!("Google Cloud project {project}")
         }),
         windows,
         setup: None,
     }
+}
+
+/// How far back to look for the models a project uses, like AI Studio's
+/// rate-limit page. Google only records a model's limit while it's in use.
+const LOOKBACK_DAYS: u64 = 28;
+
+/// Gemini writes each quota to Cloud Monitoring as its own pair of metrics,
+/// `generativelanguage.googleapis.com/quota/<name>/limit` and `/usage`, labelled
+/// with the model and the limit's name (such as
+/// `GenerateRequestsPerDayPerProjectPerModel-FreeTier`). Monitoring reads one
+/// metric per request, so: list the request quotas, read their limits, then
+/// read today's usage only for the quotas that have a daily limit.
+async fn read_quotas(
+    token: &str,
+    project: &str,
+    now: u64,
+) -> Result<(Vec<Value>, Vec<Value>), QueryError> {
+    let base = format!("https://monitoring.googleapis.com/v3/projects/{project}");
+    let descriptors = query(
+        token,
+        &format!("{base}/metricDescriptors"),
+        &[(
+            "filter",
+            format!("metric.type = starts_with(\"{SERVICE}/quota/generate_content_\")"),
+        )],
+        "metricDescriptors",
+    )
+    .await?;
+    let types: Vec<String> = descriptors
+        .iter()
+        .filter_map(|item| item["type"].as_str().map(str::to_owned))
+        .collect();
+    let quotas = request_quotas(&types);
+    let lookback = now.saturating_sub(LOOKBACK_DAYS * 86_400);
+    let limits = for_each(token, &base, &quotas, "limit", limit_params(lookback, now)).await?;
+    let limited: Vec<String> = quotas
+        .into_iter()
+        .filter(|quota| {
+            limits
+                .iter()
+                .any(|series| quota_of(series) == Some(quota.as_str()))
+        })
+        .collect();
+    let start = pacific_midnight_before(now);
+    let usage = for_each(token, &base, &limited, "usage", usage_params(start, now)).await?;
+    Ok((limits, usage))
+}
+
+/// The request quotas for generating content, one per tier. Google also keeps
+/// `_internal` twins; those count only when the tier has no public quota.
+fn request_quotas(types: &[String]) -> Vec<String> {
+    let prefix = format!("{SERVICE}/quota/");
+    let names: Vec<&str> = types
+        .iter()
+        .filter_map(|kind| kind.strip_prefix(&prefix)?.strip_suffix("/limit"))
+        .filter(|name| name.starts_with("generate_content_"))
+        .collect();
+    let mut quotas: Vec<String> = names
+        .iter()
+        .filter(|name| match name.strip_suffix("_internal") {
+            Some(public) => public.ends_with("_requests") && !names.contains(&public),
+            None => name.ends_with("_requests"),
+        })
+        .map(|name| name.to_string())
+        .collect();
+    quotas.sort();
+    quotas
+}
+
+/// Reads `<quota>/<kind>` for every quota at once.
+async fn for_each(
+    token: &str,
+    base: &str,
+    quotas: &[String],
+    kind: &str,
+    params: Vec<(&'static str, String)>,
+) -> Result<Vec<Value>, QueryError> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for quota in quotas {
+        let mut params = params.clone();
+        params.push((
+            "filter",
+            format!("metric.type = \"{SERVICE}/quota/{quota}/{kind}\" AND resource.type = \"{SERVICE}/Location\""),
+        ));
+        let (token, url) = (token.to_owned(), format!("{base}/timeSeries"));
+        tasks.spawn(async move { query(&token, &url, &params, "timeSeries").await });
+    }
+    let mut series = Vec::new();
+    while let Some(done) = tasks.join_next().await {
+        series.extend(done.map_err(|error| QueryError::Failed(error.to_string()))??);
+    }
+    Ok(series)
 }
 
 /// One `gcloud` call's trimmed output, or `None` when it fails or prints nothing.
@@ -185,18 +276,18 @@ impl QueryError {
 
 async fn query(
     token: &str,
-    project: &str,
+    url: &str,
     params: &[(&str, String)],
+    key: &str,
 ) -> Result<Vec<Value>, QueryError> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|error| QueryError::Failed(error.to_string()))?;
-    let url = format!("https://monitoring.googleapis.com/v3/projects/{project}/timeSeries");
-    let mut series = Vec::new();
+    let mut items = Vec::new();
     let mut page_token: Option<String> = None;
     for _ in 0..10 {
-        let mut request = client.get(&url).bearer_auth(token).query(params);
+        let mut request = client.get(url).bearer_auth(token).query(params);
         if let Some(page) = &page_token {
             request = request.query(&[("pageToken", page)]);
         }
@@ -223,7 +314,7 @@ async fn query(
                 },
             );
         }
-        series.extend(body["timeSeries"].as_array().cloned().unwrap_or_default());
+        items.extend(body[key].as_array().cloned().unwrap_or_default());
         page_token = body["nextPageToken"]
             .as_str()
             .filter(|page| !page.is_empty())
@@ -232,7 +323,7 @@ async fn query(
             break;
         }
     }
-    Ok(series)
+    Ok(items)
 }
 
 fn rfc3339(epoch: u64) -> String {
@@ -242,23 +333,26 @@ fn rfc3339(epoch: u64) -> String {
         .unwrap_or_default()
 }
 
-/// Requests used since midnight Pacific, one total per quota series.
+/// Requests used since midnight Pacific: one sum per series.
 fn usage_params(start: u64, now: u64) -> Vec<(&'static str, String)> {
     vec![
-        ("filter", format!("metric.type=\"serviceruntime.googleapis.com/quota/rate/net_usage\" AND resource.type=\"consumer_quota\" AND resource.labels.service=\"{SERVICE}\"")),
         ("interval.startTime", rfc3339(start)),
         ("interval.endTime", rfc3339(now)),
-        ("aggregation.alignmentPeriod", format!("{}s", now.saturating_sub(start).max(60))),
+        (
+            "aggregation.alignmentPeriod",
+            format!("{}s", now.saturating_sub(start).max(60)),
+        ),
         ("aggregation.perSeriesAligner", "ALIGN_SUM".into()),
     ]
 }
 
-/// The quota limits Google applies, latest value per limit.
-fn limit_params(now: u64) -> Vec<(&'static str, String)> {
+/// Each limit's highest value per day; the newest day comes first.
+fn limit_params(start: u64, now: u64) -> Vec<(&'static str, String)> {
     vec![
-        ("filter", format!("metric.type=\"serviceruntime.googleapis.com/quota/limit\" AND resource.type=\"consumer_quota\" AND resource.labels.service=\"{SERVICE}\"")),
-        ("interval.startTime", rfc3339(now.saturating_sub(86_400))),
+        ("interval.startTime", rfc3339(start)),
         ("interval.endTime", rfc3339(now)),
+        ("aggregation.alignmentPeriod", "86400s".into()),
+        ("aggregation.perSeriesAligner", "ALIGN_MAX".into()),
     ]
 }
 
@@ -271,48 +365,52 @@ fn point_value(series: &Value) -> Option<f64> {
         .or_else(|| value["doubleValue"].as_f64())
 }
 
-/// A quota series' identity: its quota metric plus any dimension (such as the model).
-fn series_key(series: &Value, skip: &[&str]) -> Option<(String, Vec<(String, String)>)> {
-    let labels = series["metric"]["labels"].as_object()?;
-    let metric = labels.get("quota_metric")?.as_str()?.to_owned();
-    let mut dims: Vec<(String, String)> = labels
-        .iter()
-        .filter(|(key, _)| key.as_str() != "quota_metric" && !skip.contains(&key.as_str()))
-        .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
-        .collect();
-    dims.sort();
-    Some((metric, dims))
+/// "generate_content_free_tier_requests" from a series' metric type.
+fn quota_of(series: &Value) -> Option<&str> {
+    let kind = series["metric"]["type"].as_str()?;
+    let name = kind.strip_prefix(SERVICE)?.strip_prefix("/quota/")?;
+    Some(name.rsplit_once('/')?.0)
 }
 
-/// One window per daily limit Google reports, with what's been used against it.
+/// A series' identity: its quota, model and limit name.
+fn series_key(series: &Value) -> Option<(String, String, String)> {
+    let labels = &series["metric"]["labels"];
+    Some((
+        quota_of(series)?.to_owned(),
+        labels["model"].as_str().unwrap_or("").to_owned(),
+        labels["limit_name"].as_str()?.to_owned(),
+    ))
+}
+
+fn is_daily(limit_name: &str) -> bool {
+    limit_name.to_ascii_lowercase().contains("perday")
+}
+
+/// One window per model with a daily request limit, with today's use against it.
 fn daily_windows(usage: &[Value], limits: &[Value], resets_at: u64) -> Vec<ProviderUsageWindow> {
-    let mut used: BTreeMap<(String, Vec<(String, String)>), f64> = BTreeMap::new();
+    let mut used: BTreeMap<(String, String, String), f64> = BTreeMap::new();
     for series in usage {
-        if let (Some(key), Some(value)) = (series_key(series, &["method"]), point_value(series)) {
+        if let (Some(key), Some(value)) = (series_key(series), point_value(series)) {
             *used.entry(key).or_default() += value;
         }
     }
     let mut windows = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for series in limits {
-        let name = series["metric"]["labels"]["limit_name"]
-            .as_str()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if !(name.contains("perday") || name.contains("per_day") || name.contains("per day")) {
-            continue;
-        }
-        let (Some(key), Some(limit)) = (series_key(series, &["limit_name"]), point_value(series))
-        else {
+        let (Some(key), Some(limit)) = (series_key(series), point_value(series)) else {
             continue;
         };
-        // -1 means unlimited; 0 means this tier can't use it at all.
-        if limit <= 0.0 || !seen.insert(key.clone()) {
+        // -1 means unlimited; 0 means this tier can't use the model at all.
+        if !is_daily(&key.2) || limit <= 0.0 || !seen.insert(key.clone()) {
             continue;
         }
         let spent = used.get(&key).copied().unwrap_or(0.0);
         windows.push(ProviderUsageWindow {
-            label: window_label(&key),
+            label: if key.1.is_empty() {
+                "Requests today".into()
+            } else {
+                format!("{} · requests today", key.1)
+            },
             unit: Some("requests"),
             used_percent: Some((spent / limit * 100.0).min(100.0)),
             remaining: Some((limit - spent).max(0.0)),
@@ -326,19 +424,30 @@ fn daily_windows(usage: &[Value], limits: &[Value], resets_at: u64) -> Vec<Provi
     windows
 }
 
-/// "Daily: generate content free tier requests · gemini-2.5-flash".
-fn window_label((metric, dims): &(String, Vec<(String, String)>)) -> String {
-    let name = metric
-        .rsplit('/')
-        .next()
-        .unwrap_or(metric)
-        .replace('_', " ");
-    let mut label = format!("Daily: {name}");
-    for (_, value) in dims {
-        label.push_str(" · ");
-        label.push_str(value);
-    }
-    label
+/// The tier Google names in its daily limits: "…PerModel-FreeTier" → "Free tier".
+fn tier_label(limits: &[Value]) -> Option<String> {
+    let mut tiers: Vec<String> = limits
+        .iter()
+        .filter_map(series_key)
+        .filter(|key| is_daily(&key.2))
+        .filter_map(|key| {
+            let tier = key.2.rsplit_once('-')?.1.to_owned();
+            let mut words = String::new();
+            for (at, ch) in tier.chars().enumerate() {
+                if at > 0
+                    && (ch.is_ascii_uppercase()
+                        || (ch.is_ascii_digit() && !words.ends_with(|c: char| c.is_ascii_digit())))
+                {
+                    words.push(' ');
+                }
+                words.push(if at == 0 { ch } else { ch.to_ascii_lowercase() });
+            }
+            Some(words)
+        })
+        .collect();
+    tiers.sort();
+    tiers.dedup();
+    (!tiers.is_empty()).then(|| tiers.join(" · "))
 }
 
 /// Pacific offset from UTC in seconds at `epoch` (US daylight-saving rules).
@@ -399,26 +508,64 @@ mod tests {
         assert_eq!(next_pacific_midnight(1_772_949_600), 1_772_956_800);
     }
 
+    fn series(quota: &str, kind: &str, model: &str, limit: &str, value: &str) -> Value {
+        json!({"metric":{"type":format!("{SERVICE}/quota/{quota}/{kind}"),"labels":{"model":model,"limit_name":limit,"method":""}},"points":[{"value":{"int64Value":value}}]})
+    }
+
     #[test]
     fn daily_limits_pair_with_their_usage() {
+        let free = "generate_content_free_tier_requests";
+        let day = "GenerateRequestsPerDayPerProjectPerModel-FreeTier";
+        let minute = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier";
         let usage = [
-            json!({"metric":{"labels":{"quota_metric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","method":"a","model":"gemini-x"}},"points":[{"value":{"int64Value":"40"}}]}),
-            json!({"metric":{"labels":{"quota_metric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","method":"b","model":"gemini-x"}},"points":[{"value":{"int64Value":"10"}}]}),
+            series(free, "usage", "gemini-x", day, "4"),
+            series(free, "usage", "gemini-x", minute, "2"),
         ];
         let limits = [
-            json!({"metric":{"labels":{"quota_metric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","limit_name":"GenerateRequestsPerDayPerProjectPerModel-FreeTier","model":"gemini-x"}},"points":[{"value":{"int64Value":"250"}}]}),
-            json!({"metric":{"labels":{"quota_metric":"generativelanguage.googleapis.com/generate_content_free_tier_requests","limit_name":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier","model":"gemini-x"}},"points":[{"value":{"int64Value":"10"}}]}),
-            json!({"metric":{"labels":{"quota_metric":"generativelanguage.googleapis.com/other","limit_name":"PerDay"}},"points":[{"value":{"int64Value":"-1"}}]}),
+            series(free, "limit", "gemini-x", day, "20"),
+            series(free, "limit", "gemini-x", minute, "5"),
+            series(free, "limit", "gemini-lite", day, "500"),
+            series(free, "limit", "gemini-off", day, "-1"),
         ];
         let windows = daily_windows(&usage, &limits, 999);
-        assert_eq!(windows.len(), 1);
-        let window = &windows[0];
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[1].label, "gemini-x · requests today");
+        assert_eq!(windows[1].used_percent, Some(20.0));
+        assert_eq!(windows[1].remaining, Some(16.0));
+        assert_eq!(windows[1].resets_at, Some(999));
+        assert_eq!(windows[0].label, "gemini-lite · requests today");
+        assert_eq!(windows[0].remaining, Some(500.0));
+        assert_eq!(tier_label(&limits).as_deref(), Some("Free tier"));
+        let paid = [series(
+            "generate_content_paid_tier_2_requests",
+            "limit",
+            "m",
+            "GenerateRequestsPerDayPerProjectPerModel-PaidTier2",
+            "9",
+        )];
+        assert_eq!(tier_label(&paid).as_deref(), Some("Paid tier 2"));
+    }
+
+    #[test]
+    fn picks_one_request_quota_per_tier() {
+        let types: Vec<String> = [
+            "generate_content_free_tier_requests",
+            "generate_content_free_tier_requests_internal",
+            "generate_content_free_tier_input_token_count",
+            "generate_content_paid_tier_1_requests_internal",
+            "generate_content_paid_tier_2_requests",
+            "generate_content_batch_active_concurrent_batches_paid_tier_1",
+        ]
+        .iter()
+        .flat_map(|name| ["limit", "usage"].map(|kind| format!("{SERVICE}/quota/{name}/{kind}")))
+        .collect();
         assert_eq!(
-            window.label,
-            "Daily: generate content free tier requests · gemini-x"
+            request_quotas(&types),
+            [
+                "generate_content_free_tier_requests",
+                "generate_content_paid_tier_1_requests_internal",
+                "generate_content_paid_tier_2_requests"
+            ]
         );
-        assert_eq!(window.used_percent, Some(20.0));
-        assert_eq!(window.remaining, Some(200.0));
-        assert_eq!(window.resets_at, Some(999));
     }
 }

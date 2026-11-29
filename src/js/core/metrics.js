@@ -56,11 +56,13 @@ export function recordedCost(row) {
     && Number.isFinite(cost.amount) && cost.amount >= 0 ? cost.amount : null;
 }
 // Outcome rows recorded from agent transcripts, by the field they count into.
-const OUTCOME_KEYS = {tool_ok:'toolOk', tool_error:'toolError', connection_error:'connection', rate_limit:'rateLimit', api_error:'apiError'};
-const emptyOutcomes = () => ({responses:0,toolOk:0,toolError:0,connection:0,rateLimit:0,apiError:0});
-/** Successful calls (model responses + tool calls that worked) and each kind of failure. */
+const OUTCOME_KEYS = {tool_ok:'toolOk', tool_error:'toolError', connection_error:'connection', rate_limit:'rateLimit', api_error:'apiError', refusal:'refusal'};
+const emptyOutcomes = () => ({responses:0,toolOk:0,toolError:0,connection:0,rateLimit:0,apiError:0,refusal:0});
+/** Model responses that weren't refused: a refused response also carries usage, so it is counted once, as a refusal. */
+export const answered = counts => Math.max(0, counts.responses - (counts.refusal || 0));
+/** Successful calls (answered model responses + tool calls that worked) and each kind of failure. */
 export function outcomeTotals(counts) {
-  const ok=counts.responses+counts.toolOk, errors=counts.toolError+counts.connection+counts.rateLimit+counts.apiError;
+  const ok=answered(counts)+counts.toolOk, errors=counts.toolError+counts.connection+counts.rateLimit+counts.apiError+(counts.refusal || 0);
   return {ok,errors,rate:ok+errors ? ok/(ok+errors) : null};
 }
 export function summarizeMetrics(rows, {harness='',model='',range='7d'} = {}, now = Date.now()/1000) {

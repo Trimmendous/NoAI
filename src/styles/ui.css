@@ -76,18 +76,41 @@
 
 /* Accounts. */
 .account-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; margin-bottom: 26px; }
-.account-panel { display: grid; align-content: start; gap: 18px; padding: 18px 20px 14px; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); }
-.account-panel-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.account-panel { display: grid; align-content: start; gap: 16px; min-width: 0; padding: 18px 20px 14px; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); }
+.account-panel-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.account-panel-name { flex: 1 1 140px; min-width: 0; padding: 4px 6px; margin: -4px -6px; border: 0; border-radius: var(--radius-md); color: inherit; background: none; font: inherit; text-align: left; cursor: pointer; }
+.account-panel-name:hover { background: var(--fill); }
+.account-panel-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.account-dialog .dialog-heading #account-identity { margin: 6px 0 0; }
+.account-sections { display: grid; gap: 20px; }
+.account-section { display: grid; gap: 8px; }
+.account-section h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.account-section .dialog-description { margin: 0; }
 .account-panel-name h3 { margin: 0; font-size: 16px; font-weight: 650; }
 .account-panel-name p { margin: 2px 0 0; overflow: hidden; color: var(--ink-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.account-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
-.account-gauge { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px; border-radius: var(--radius-md); background: var(--surface-subtle); }
-.account-gauge-copy { display: grid; gap: 1px; min-width: 0; }
-.account-gauge-copy strong { font-size: 13px; font-weight: 600; }
-.account-gauge-copy span { font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
-.account-gauge-copy small { color: var(--ink-muted); font-size: 11px; }
-.account-panel .account-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
-.account-panel .source-label { overflow: hidden; padding: 0; color: var(--ink-muted); background: none; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.account-bars { display: grid; gap: 12px; }
+.account-bars-heading { margin: 0 0 -4px; color: var(--ink-muted); font-size: 11px; font-weight: 600; }
+.account-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 12px; }
+.account-bar-label { min-width: 0; font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.account-bar-number { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.account-bar-track { grid-column: 1 / -1; height: 6px; overflow: hidden; border-radius: var(--radius-pill); background: var(--fill); }
+.account-bar-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s var(--ease); }
+.account-bar.is-low .account-bar-track i { background: var(--warning); }
+.account-bar.is-empty .account-bar-number { color: var(--error); }
+.account-bar-meta { grid-column: 1 / -1; color: var(--ink-muted); font-size: 11px; }
+.account-checked { margin: -6px 0 0; color: var(--ink-muted); font-size: 11px; }
+.account-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-muted); }
+.account-dot.is-good { background: var(--success); }
+.account-dot.is-warn { background: var(--warning); }
+.account-dot.is-bad { background: var(--error); }
+.account-more { position: relative; flex: none; }
+.account-more-button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; color: var(--ink-muted); background: transparent; }
+.account-more-button:hover, .account-more.is-open .account-more-button { color: var(--ink); background: var(--fill); }
+.account-more-button svg { width: 18px; height: 18px; fill: none; stroke-width: 3; stroke-linecap: round; }
+.account-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; display: none; min-width: 180px; padding: 5px; border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--card-shadow), 0 10px 30px rgba(0, 0, 0, .14); }
+.account-more.is-open .account-menu { display: grid; }
+.account-menu-item { padding: 6px 10px; border: 0; border-radius: 7px; color: var(--ink); background: transparent; font-size: 13px; text-align: left; white-space: nowrap; }
+.account-menu-item:hover, .account-menu-item:focus-visible { outline: none; background: var(--fill); }
 .plan-button.text-button { padding: 4px 8px; border: 0; border-radius: var(--radius-pill); color: var(--accent); background: transparent; font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .plan-button.text-button:hover { background: var(--fill); }
 /* Go / Wait / Stop light of an agent's jobs. */

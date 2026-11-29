@@ -1,13 +1,14 @@
 //! OpenAI Codex CLI (`codex exec --json`).
 
 use super::{
-    config_dir, content_text, token_event, BoxFuture, Harness, HistoryRoot, Permission,
-    SessionMessage, SessionMeta, SessionUsage, TokenKeys, Tokens,
+    config_dir, content_text, token_event, tool_call_text, tool_output_text, BoxFuture, Harness,
+    HistoryRoot, Permission, SessionMessage, SessionMeta, SessionUsage, TokenKeys, Tokens,
 };
 use crate::adapters::{find_binary, JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::{count, row, timestamp, FileState};
 use crate::providers::{
-    cache_identity, now, unavailable, HarnessModel, ProviderUsageSnapshot, ProviderUsageWindow,
+    cache_identity, now, unavailable, AccountSection, HarnessModel, ProviderUsageSnapshot,
+    ProviderUsageWindow, SetupStep,
 };
 use serde_json::{json, Value};
 use std::{path::Path, process::Stdio, time::Duration};
@@ -160,6 +161,42 @@ impl Harness for Codex {
                 .ok()
                 .and_then(|(account, limits)| codex_identity(&account, &limits))
         })
+    }
+
+    fn account_guide(&self) -> Vec<AccountSection> {
+        vec![
+            AccountSection::new(
+                "Check the account",
+                "See which account Codex is signed in with.",
+                vec![SetupStep::run("Run this in Terminal.", "codex login status")],
+            ),
+            AccountSection::new(
+                "Change account",
+                "Sign out, then sign in with the account you want. Noai uses it from the next run.",
+                vec![
+                    SetupStep::run("Sign out of the current account.", "codex logout"),
+                    SetupStep::run("Sign in again. Your browser opens.", "codex login"),
+                    SetupStep::run(
+                        "Or use an OpenAI API key that's set in your shell instead.",
+                        "printenv OPENAI_API_KEY | codex login --with-api-key",
+                    ),
+                    SetupStep::say("Come back here and press Check again."),
+                ],
+            ),
+            AccountSection::new(
+                "Configure",
+                "Codex keeps its settings in ~/.codex/config.toml (or $CODEX_HOME/config.toml). Noai reads the model and profiles from there.",
+                vec![
+                    SetupStep::run("Start Codex and type /model to pick the default model.", "codex"),
+                    SetupStep::say("Or edit config.toml and set model = \"…\" at the top or in a profile."),
+                ],
+            ),
+            AccountSection::new(
+                "Sign out",
+                "Codex jobs stop with a sign-in error until you sign in again.",
+                vec![SetupStep::run("Run this in Terminal.", "codex logout")],
+            ),
+        ]
     }
 
     fn exhausted_reset(&self, now_epoch: u64) -> BoxFuture<Option<u64>> {
@@ -457,20 +494,53 @@ fn parse_codex(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
                     .and_then(Value::as_str)
                     .map(|text| vec![RunEvent::new(request, "text", Some(text.into()))])
                     .unwrap_or_default(),
-                "command_execution" | "file_change" | "mcp_tool_call" | "web_search" => {
-                    vec![RunEvent::new(
-                        request,
-                        "activity",
-                        item.get("type").and_then(Value::as_str).map(str::to_owned),
-                    )]
-                    .into_iter()
-                    .map(|mut event| {
-                        event.usage = Some(
-                            serde_json::json!({"toolId":item.get("id"),"toolStatus":"completed"}),
-                        );
-                        event
-                    })
-                    .collect()
+                kind @ ("command_execution" | "file_change" | "mcp_tool_call" | "web_search") => {
+                    let call = match kind {
+                        "command_execution" => tool_call_text("Shell", item),
+                        "file_change" => {
+                            let files = item["changes"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|change| {
+                                    change["path"].as_str().map(|path| {
+                                        format!(
+                                            "{} {path}",
+                                            change["kind"].as_str().unwrap_or("edit")
+                                        )
+                                    })
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            if files.is_empty() {
+                                "Edit files".into()
+                            } else {
+                                format!("Edit files\n{files}")
+                            }
+                        }
+                        "mcp_tool_call" => tool_call_text(
+                            &format!(
+                                "{} · {}",
+                                item["server"].as_str().unwrap_or("MCP"),
+                                item["tool"].as_str().unwrap_or("tool")
+                            ),
+                            &item["arguments"],
+                        ),
+                        _ => tool_call_text("Web search", item),
+                    };
+                    let mut activity = RunEvent::new(request, "activity", Some(call));
+                    activity.usage =
+                        Some(serde_json::json!({"toolId":item.get("id"),"toolStatus":"completed"}));
+                    let mut events = vec![activity];
+                    if let Some(text) = tool_output_text(&item["aggregated_output"]) {
+                        let failed = item["exit_code"].as_i64().is_some_and(|code| code != 0);
+                        events.push(RunEvent::new(
+                            request,
+                            if failed { "tool_error" } else { "tool_output" },
+                            Some(text),
+                        ));
+                    }
+                    events
                 }
                 _ => Vec::new(),
             }

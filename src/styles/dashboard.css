@@ -3,32 +3,6 @@
 .session-detail-nav { position: sticky; top: 0; z-index: 12; min-height: 56px; padding: 12px 0; margin: 0 0 24px; background: var(--canvas); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .session-detail-view, .job-detail-view, .job-conversation-view { padding-top: 0; }
 .page-view.home-view { width: min(100%, 1180px); }
-.home-startup {
-  display: grid;
-  place-items: center;
-  min-height: clamp(12rem, 52vh, 32rem);
-}
-.home-startup-card {
-  display: grid;
-  justify-items: center;
-  gap: 16px;
-  width: min(100%, 320px);
-  padding: 28px 20px;
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--card-shadow);
-  text-align: center;
-}
-.home-startup-card p { margin: 0; color: var(--ink); font-weight: 600; }
-.home-startup-spinner {
-  width: 28px;
-  height: 28px;
-  border: 3px solid var(--fill);
-  border-top-color: var(--accent);
-  border-radius: var(--radius-pill);
-  animation: home-startup-spin .85s linear infinite;
-}
-@keyframes home-startup-spin { to { transform: rotate(1turn); } }
 .metrics-controls label { font-size: 12px; }
 .metrics-stat { padding: 18px 20px; gap: 6px; }
 .metrics-stat-value { font-family: var(--font-display); font-size: clamp(22px,2.5vw,28px); font-weight: 700; letter-spacing: -.02em; }
@@ -47,7 +21,7 @@
 .chart-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 12px; color: var(--ink-soft); }
 .chart-legend span { display: inline-flex; align-items: center; gap: 7px; }
 .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
-:root { --chart-input: #50749b; --chart-cache: #67834d; --chart-output: #a46797; --outcome-tool: #ec835a; --outcome-connection: #d03b3b; --outcome-api: #fab219; }
+:root { --chart-input: #50749b; --chart-cache: #67834d; --chart-output: #a46797; --outcome-tool: #ec835a; --outcome-connection: #d03b3b; --outcome-api: #fab219; --outcome-refusal: #8e6cc4; }
 :root[data-theme='dark'] { --chart-input: #8eb8e0; --chart-cache: #b0cb89; --chart-output: #d9a4ca; }
 .series-uncached { fill: var(--chart-input); background: var(--chart-input); }
 .series-cached { fill: var(--chart-cache); background: var(--chart-cache); }

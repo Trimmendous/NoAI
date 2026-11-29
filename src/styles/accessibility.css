@@ -8,23 +8,23 @@
 :root[data-vision='red-green'][data-theme] {
   --success: #0072b2; --error: #d55e00; --warning: #b26b00;
   --chart-input: #0072b2; --chart-cache: #e69f00; --chart-output: #56b4e9;
-  --outcome-tool: #e69f00; --outcome-connection: #d55e00; --outcome-api: #cc79a7;
+  --outcome-tool: #e69f00; --outcome-connection: #d55e00; --outcome-api: #cc79a7; --outcome-refusal: #009e73;
 }
 :root[data-vision='red-green'][data-theme='dark'] {
   --success: #5aa9ff; --error: #ff7a45; --warning: #f0a020;
   --chart-input: #006bbb; --chart-cache: #c8800d; --chart-output: #32a0c5;
-  --outcome-tool: #cc7200; --outcome-connection: #af2c1f; --outcome-api: #b9649f;
+  --outcome-tool: #cc7200; --outcome-connection: #af2c1f; --outcome-api: #b9649f; --outcome-refusal: #249c74;
 }
 /* Blue-yellow (tritanopia): red, green and pink; nothing relies on blue vs yellow. */
 :root[data-vision='blue-yellow'][data-theme] {
   --success: #007a59; --error: #d55e00; --warning: #a8467f;
   --chart-input: #d55e00; --chart-cache: #009e73; --chart-output: #cc79a7;
-  --outcome-tool: #d55e00; --outcome-connection: #8e1b5b; --outcome-api: #cc79a7;
+  --outcome-tool: #d55e00; --outcome-connection: #8e1b5b; --outcome-api: #cc79a7; --outcome-refusal: #0072b2;
 }
 :root[data-vision='blue-yellow'][data-theme='dark'] {
   --success: #3cc59a; --error: #ff7a45; --warning: #e08cc8;
   --chart-input: #cc572a; --chart-cache: #249c74; --chart-output: #b55b9a;
-  --outcome-tool: #cc572a; --outcome-connection: #9e366f; --outcome-api: #bb76b5;
+  --outcome-tool: #cc572a; --outcome-connection: #9e366f; --outcome-api: #bb76b5; --outcome-refusal: #3a8fd0;
 }
 
 /* Increase contrast: darker secondary text and visible separators. */
