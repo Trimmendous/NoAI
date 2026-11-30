@@ -17,6 +17,13 @@ use tokio::{process::Command, time::timeout};
 
 pub struct Gemini;
 
+/// Each model's context window (`contextLimits.inputTokens` in the CLI's model list).
+static CONTEXT_LIMITS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+fn context_limit(model: &str) -> Option<u64> {
+    CONTEXT_LIMITS.lock().ok()?.get(model).copied()
+}
+
 /// Reply text streamed so far, per run, until a tool call or the result ends it.
 static REPLIES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
@@ -250,6 +257,24 @@ impl Harness for Gemini {
             .get(id)
             .map_or(call, |previous| previous.max(call));
         usage.calls.insert(id.to_owned(), call);
+        // The latest reply's prompt (cached part included) plus its answer is what the next call carries.
+        let tokens = &line["tokens"];
+        usage.context_used = Some(count(tokens, "input") + count(tokens, "output"));
+        usage.context_window = line["model"].as_str().and_then(context_limit);
+    }
+
+    fn prepare_history(&self) -> BoxFuture<()> {
+        static FETCHED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        Box::pin(async {
+            FETCHED
+                .get_or_init(|| async {
+                    let known = CONTEXT_LIMITS.lock().is_ok_and(|limits| !limits.is_empty());
+                    if !known {
+                        gemini_models().await;
+                    }
+                })
+                .await;
+        })
     }
 
     fn metrics_line(&self, v: &Value, s: &mut FileState) {
@@ -443,6 +468,16 @@ fn models_from_json(text: &str) -> Vec<HarnessModel> {
     let Ok(Value::Array(models)) = serde_json::from_str::<Value>(&text[start..]) else {
         return vec![];
     };
+    if let Ok(mut limits) = CONTEXT_LIMITS.lock() {
+        for model in &models {
+            let window = model["contextLimits"]["inputTokens"].as_u64();
+            for id in [&model["id"], &model["modelId"], &model["name"]] {
+                if let (Some(id), Some(window)) = (id.as_str(), window) {
+                    limits.insert(id.to_owned(), window);
+                }
+            }
+        }
+    }
     models
         .iter()
         .filter_map(|model| {
@@ -619,6 +654,23 @@ mod tests {
         assert_eq!(ids, ["auto", "gemini-x"]);
         assert_eq!(models[0].label, "Auto");
         assert!(models_from_json("not json").is_empty());
+    }
+
+    #[test]
+    fn context_fill_uses_the_model_lists_window() {
+        models_from_json(
+            r#"[{"id":"ctx-test-model","contextLimits":{"inputTokens":1048576,"outputTokens":65536}}]"#,
+        );
+        let reply = |model: &str| json!({"id":"g9","type":"gemini","content":"6","model":model,"tokens":{"input":10543,"output":1,"cached":8512,"thoughts":132}});
+        let mut usage = SessionUsage::default();
+        Gemini.session_usage(&reply("ctx-test-model"), &mut usage);
+        assert_eq!(
+            (usage.context_used, usage.context_window),
+            (Some(10544), Some(1_048_576))
+        );
+        // A model the list doesn't name has no window, so no gauge is shown.
+        Gemini.session_usage(&reply("ctx-unlisted-model"), &mut usage);
+        assert_eq!(usage.context_window, None);
     }
 
     #[test]

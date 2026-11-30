@@ -177,6 +177,11 @@ pub trait Harness: Send + Sync {
     fn metrics_line(&self, _line: &Value, _state: &mut FileState) {}
     /// Adds one transcript line's token use and context fill to a session total.
     fn session_usage(&self, _line: &Value, _usage: &mut SessionUsage) {}
+    /// Fetches what `session_usage` needs from the CLI before transcripts are
+    /// read, such as each model's context window. Runs once per process at most.
+    fn prepare_history(&self) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
     /// The parent session's transcript when `path` is a subagent's transcript.
     fn subagent_parent(&self, _path: &Path) -> Option<PathBuf> {
         None
@@ -213,6 +218,13 @@ pub fn reload_plugins() {
         })
         .collect();
     *PLUGIN_AGENTS.write().unwrap() = agents;
+}
+
+/// Lets every agent fetch what reading its history needs (see `Harness::prepare_history`).
+pub async fn prepare_history() {
+    for agent in all() {
+        agent.prepare_history().await;
+    }
 }
 
 pub fn all() -> Vec<&'static dyn Harness> {

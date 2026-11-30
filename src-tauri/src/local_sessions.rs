@@ -295,6 +295,8 @@ fn detail(id: String, offset: usize) -> Result<Value, String> {
 #[tauri::command]
 pub async fn list_local_sessions(app: AppHandle) -> Result<Value, String> {
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    // Summaries are cached per file, so context windows must be known before the first read.
+    crate::harness::prepare_history().await;
     tokio::task::spawn_blocking(move || list(home))
         .await
         .map_err(|error| error.to_string())?

@@ -1,6 +1,9 @@
 * { box-sizing: border-box; }
-html { min-width: 320px; height: 100%; font-family: var(--font-ui); background: var(--canvas); }
-body { min-width: 320px; min-height: 100%; margin: 0; color: var(--ink); background: var(--canvas); font-size: 13px; line-height: 1.47; letter-spacing: -.003em; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+html { min-width: 320px; height: 100%; overflow: hidden; font-family: var(--font-ui); background: var(--canvas); }
+/* The app shell owns the viewport; only .main-content scrolls. Locking the
+   document here stops the whole window (sidebar and header included) from
+   scrolling when a page is a hair taller than the viewport. */
+body { min-width: 320px; height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; color: var(--ink); background: var(--canvas); font-size: 13px; line-height: 1.47; letter-spacing: -.003em; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 h1, h2, h3, h4 { font-family: var(--font-display); color: var(--ink); }
 button, input, select, textarea { font: inherit; letter-spacing: inherit; }
 button { cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease); }

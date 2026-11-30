@@ -1127,7 +1127,14 @@ mod tests {
         Claude.metrics_line(&refused, &mut state);
         Claude.metrics_line(&refused, &mut state);
         assert_eq!(state.rows["local:claude:refusal:m1"]["outcome"], "refusal");
-        assert_eq!(state.rows.values().filter(|r| r["outcome"] == "refusal").count(), 1);
+        assert_eq!(
+            state
+                .rows
+                .values()
+                .filter(|r| r["outcome"] == "refusal")
+                .count(),
+            1
+        );
     }
 
     #[test]

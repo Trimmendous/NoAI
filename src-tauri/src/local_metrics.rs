@@ -54,7 +54,11 @@ pub fn start(dir: PathBuf, home: PathBuf) {
         .clone();
     std::thread::spawn(move || {
         // v4 counts Claude refusals; rescan history once to pick them up.
-        for old in ["local-metrics-v1.json", "local-metrics-v2.json", "local-metrics-v3.json"] {
+        for old in [
+            "local-metrics-v1.json",
+            "local-metrics-v2.json",
+            "local-metrics-v3.json",
+        ] {
             let _ = fs::remove_file(dir.join(old));
         }
         let path = dir.join("local-metrics-v4.json");
