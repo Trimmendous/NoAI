@@ -97,7 +97,7 @@ export function applyLogo(node, id) {
 }
 
 /** Fixed colour per agent so a harness looks the same on every page. */
-const AGENTS = new Set(['claude', 'codex', 'gemini', 'copilot', 'cursor', 'openrouter', 'noai']);
+const AGENTS = new Set(['claude', 'codex', 'gemini', 'antigravity', 'copilot', 'cursor', 'openrouter', 'noai']);
 export function agentColor(id) {
   return AGENTS.has(id) ? `var(--agent-${id})` : 'var(--tile-settings)';
 }

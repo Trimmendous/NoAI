@@ -76,6 +76,7 @@ pub fn start(dir: PathBuf, home: PathBuf) {
             })
             .collect();
         loop {
+            crate::harness::sync_history(&home);
             let mut errors = 0;
             let mut paths = Vec::new();
             for (root, harness) in &roots {

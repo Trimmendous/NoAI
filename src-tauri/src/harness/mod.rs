@@ -4,12 +4,15 @@
 //! [`ALL`]. Nothing outside this folder names a specific CLI: the engine,
 //! scheduler, usage view, history import, digest and UI all read from here.
 
+mod antigravity;
+mod antigravity_history;
 mod claude;
 mod codex;
 mod copilot;
 mod copilot_usage;
 mod gemini;
 mod gemini_usage;
+mod ollama;
 mod opencode;
 mod plugin_agent;
 
@@ -45,6 +48,8 @@ pub struct HistoryRoot {
 #[derive(Default)]
 pub struct SessionMeta {
     pub session_id: Option<String>,
+    /// The agent's own name for the session, when it keeps one.
+    pub title: Option<String>,
     pub project_path: Option<String>,
     pub model: Option<String>,
 }
@@ -114,6 +119,12 @@ pub trait Harness: Send + Sync {
     fn executable(&self) -> &'static str {
         self.id()
     }
+    /// The program started for a run when it isn't `executable()` itself,
+    /// such as an HTTP client for an agent served locally. Found the same way;
+    /// `executable()` must still be installed.
+    fn runner(&self) -> Option<&'static str> {
+        None
+    }
 
     /// Modes a job may choose, the default first.
     fn permissions(&self) -> &'static [Permission];
@@ -123,6 +134,11 @@ pub trait Harness: Send + Sync {
 
     /// CLI arguments for a headless run; the prompt is written to stdin.
     fn args(&self, request: &RunRequest) -> Vec<String>;
+    /// What is written to the CLI's stdin for this prompt. Most CLIs read the
+    /// prompt as plain text; some want it wrapped in their own input format.
+    fn stdin(&self, _request: &RunRequest, prompt: &str) -> String {
+        prompt.to_owned()
+    }
     /// Normalizes one JSON line of the CLI's output.
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent>;
     /// For CLIs that print plain text: handles a raw output line instead of
@@ -167,6 +183,10 @@ pub trait Harness: Send + Sync {
     fn history_roots(&self, _home: &Path) -> Vec<HistoryRoot> {
         Vec::new()
     }
+    /// For CLIs that don't keep `.jsonl` transcripts: brings Noai's own
+    /// read-only copy in `history_roots` up to date. Blocking; called before
+    /// the Sessions tab and the metrics importer read history.
+    fn sync_history(&self, _home: &Path) {}
     fn session_meta(&self, _line: &Value) -> SessionMeta {
         SessionMeta::default()
     }
@@ -200,6 +220,8 @@ static BUILT_IN: &[&dyn Harness] = &[
     &gemini::Gemini,
     &copilot::Copilot,
     &opencode::OpenCode,
+    &antigravity::Antigravity,
+    &ollama::Ollama,
 ];
 
 /// Agents added by enabled plugins. Each reload leaks the few small agent
@@ -218,6 +240,13 @@ pub fn reload_plugins() {
         })
         .collect();
     *PLUGIN_AGENTS.write().unwrap() = agents;
+}
+
+/// Lets every agent refresh history it copies from elsewhere (see `Harness::sync_history`).
+pub fn sync_history(home: &Path) {
+    for agent in all() {
+        agent.sync_history(home);
+    }
 }
 
 /// Lets every agent fetch what reading its history needs (see `Harness::prepare_history`).

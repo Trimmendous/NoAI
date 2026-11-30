@@ -52,7 +52,7 @@ export function renderOutcomesChart(container, report, { style = 'bar' } = {}) {
     ['Tool failures', number(totals.toolError), 'Commands or tools that failed on this computer', 'outcome-tool'],
     ['Connection errors', number(totals.connection), 'Could not reach the provider; retried', 'outcome-connection'],
     ['API / rate limit', number(totals.apiError + totals.rateLimit), `${number(totals.rateLimit)} rate-limited · ${number(totals.apiError)} other API errors`, 'outcome-api'],
-    ['Refusals', number(totals.refusal), 'Responses the provider’s safety filter stopped (Claude Code reports these)', 'outcome-refusal'],
+    ['Refusals', number(totals.refusal), 'Responses the provider’s safety filter stopped (Claude Code and Antigravity report these)', 'outcome-refusal'],
   ]) {
     const card = element('div', 'metrics-stat'), name = element('span', 'metric-label');
     if (swatch) name.append(element('i', `swatch ${swatch}`));

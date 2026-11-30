@@ -197,6 +197,7 @@ impl Harness for Gemini {
 
     fn session_meta(&self, line: &Value) -> SessionMeta {
         SessionMeta {
+            title: None,
             session_id: line
                 .get("projectHash")
                 .and(line["sessionId"].as_str())

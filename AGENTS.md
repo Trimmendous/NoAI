@@ -113,6 +113,20 @@ Add it to `ALL` in `harness/mod.rs`. Optionally drop a logo at `src/logos/<id>.s
   - Runs as `opencode run --format json`, with the prompt on stdin. Resume `--session ID`, model `--model provider/model`.
   - Lines are `{type, sessionID, part}`: `step_start`, `text`, `tool_use`, `step_finish` (`part.tokens`: `input` excludes cache, plus `reasoning` and `cache.read/write`), `error`.
   - Headless runs reject anything OpenCode would ask about; `--auto` (bypass) approves it. Models come from `opencode models`, plus `model`/`small_model` in `~/.config/opencode/opencode.json(c)`. Sessions live in SQLite, so there's no history import. Its curl installer's `~/.opencode/bin` is on the install-folder list.
+- **Antigravity CLI (`agy`):**
+  - Runs as `agy --input-format stream-json --output-format stream-json --disable-slash-commands`. `agy` never reads a plain prompt from stdin (`-p` only takes it as an argument), so `Harness::stdin` sends it as one input message, `{"event":"user","message":{"content":…}}`. Resume `--conversation ID`, model `--model ID` (IDs carry the effort, e.g. `gemini-3.8-flash-low`).
+  - Lines are `{event, …}`: `init` (`conversation_id`), `step_update` (`agent_response` with `text_delta` chunks, buffered per run and emitted when the step finishes; `tool` with `tool_info` name, Go-cased `parameters` and `output`) and `result` (`status`, `error`, `finished_reason`, `usage`). `input_tokens` excludes `cache_read_tokens`; `thinking_tokens` count as output. Usage comes from `result` only, so steps aren't counted twice. A tool's `error` is text or `{type, message}`. `result.denied_actions` (what headless mode couldn't ask approval for) becomes a `notice`.
+  - Thinking: the stream reports only `thinking_tokens` (a `thinking_delta` field is handled if it ever appears). When a run thought but streamed none, the parser reads that turn's thoughts back through `agy acp` (`antigravity_history::latest_thoughts`, at most 15 s) and emits one `reasoning` event after the reply.
+  - Refusals: a `finished_reason` or error naming `PROHIBITED_CONTENT`, `SAFETY` or `RECITATION` becomes a `safeguard` event, like Claude's `stop_reason: refusal`.
+  - Quota: `agy --output-format json --print=/usage` answers locally (`num_turns: 0`, no model call) with groups of buckets (`remaining_fraction`, `window` `weekly`/`5h`, `reset_time`; an untouched window reports the Unix epoch, meaning no reset). Noai never sends it when `disableSlashCommands` is on, since the text would then reach the model. `limit_reset` reads "out of quota until <time>", and for "You have exhausted your quota on this model." uses the exhausted bucket's reset from a fresh `/usage`. The plan name ("Antigravity Starter Quota") comes from `session/load`'s `_meta.antigravity.tier`.
+  - Models come from `agy models` (`id<TAB>label`), plus `model` in `~/.gemini/antigravity-cli/settings.json`. No account identity is reported.
+  - History: conversations live in SQLite of protobuf steps, so `antigravity_history.rs` copies them through the ACP server (`agy acp`: `session/list`, then `session/load` + `session/close` for each new or changed one) into `<data dir>/agent-history/antigravity/<id>.jsonl`. `Harness::sync_history` runs before the Sessions tab and each metrics scan, and does nothing while `conversation_summaries.db` and `conversations/` are unchanged. `index.json` carries a `version` (`MIRROR_VERSION`); bump it when mirror lines gain something, so older copies are made again. Loading doesn't change the conversation. Replays carry text, thoughts, tool calls and the context fill (`usage_update`: `used` of `size`), but no per-step times or tokens: sessions show "Not reported" for tokens, and tool rows are dated at the conversation's last update.
+- **Ollama:**
+  - Detected by the `ollama` CLI, but runs go to the local server's chat API (`POST /api/chat`, one JSON object per line) through `curl` (`Harness::runner`), because `ollama run` prints only plain text and keeps no conversations. The server is `OLLAMA_HOST` (`host`, `host:port`, `:port` or a URL; `0.0.0.0` means this computer), else `127.0.0.1:11434`.
+  - The API is stateless, so Noai keeps each conversation in `<data dir>/agent-history/ollama/<session>.jsonl` (`session_meta`, then `user` and `assistant` lines). `Harness::stdin` reads the earlier turns from there and sends them with the prompt; the final chunk (`done: true`) appends both turns. New sessions are `ollama-<run id>`; resume IDs that aren't safe file names start a fresh conversation. These files feed Sessions, metrics and resumed chats.
+  - Tokens: `prompt_eval_count` includes `prompt_eval_cached_count`; `eval_count` is output (thinking included). `message.thinking` becomes a `reasoning` event. Context window: `context_length` of loaded models from `/api/ps`.
+  - Models come from `/api/tags`, or the manifests under `OLLAMA_MODELS` / `~/.ollama/models` when the server is down. With no model chosen, a run uses the most recently pulled one. The Accounts card reads `/api/version`, `/api/tags` and `/api/ps`; a server that doesn't answer gets a "Start Ollama" setup guide.
+  - No tools: one permission mode (`provider-default`, chat only), nothing to bypass.
 - **Startup screen:** `#app-splash` (styles/splash.css, components/splash.js) covers the window from the first paint and keeps `#app` `inert` until main.js calls `splash.done()` after agents and jobs load. The wordmark's last letter sweeps between I and H; the bar steps through workspace → agents → jobs and creeps while each runs. A Skip button appears after 1.5 s and opens the app while detection finishes in the background.
 - **Accounts page:** every installed agent gets a card at the top, with one bar per usage window (what's left, then the reset), or the snapshot's `detail` when it reports none. Only services that aren't installed agents (Cursor, OpenRouter without usage) sit in the list below. A dot stands for connection plus Go / Wait / Stop, and a ⋯ menu holds Account, Stop jobs / Go now and Change name (a label the user types, e.g. their plan). Windows sharing a reset and a trailing ` · kind` are grouped under one heading. Where the numbers come from is in the Account window.
 - **Account window:** clicking an account's name or its Account button opens how to check, change, configure or sign out. Agents describe this in `Harness::account_guide` (sent in `runtime_status` as `account`); Cursor and OpenRouter keep theirs in `services/providers.js`. Noai only shows the steps; it never runs them.
@@ -122,7 +136,7 @@ Add it to `ALL` in `harness/mod.rs`. Optionally drop a logo at `src/logos/<id>.s
   - Reads everything once, then reads only appended bytes every 30 seconds.
   - Repeated Claude message snapshots and Codex running totals are counted once.
   - It never modifies agent logs.
-- **Messages:** they arrive as whole assistant blocks, not token deltas.
+- **Messages:** they arrive as whole assistant blocks, not token deltas. A chat reply also keeps its steps in `message.parts` (`text`, `tool`, `output`, `thinking`, in order; tool output and thinking clipped to 8,000 characters), built from `activity`, `tool_output`/`tool_error` and `reasoning` events, and `components/messages.js` shows tools and thinking as collapsed rows between the paragraphs.
 - **Credentials:** never read or copied. Noai reuses each CLI's own login.
 
 ## Permissions
@@ -144,13 +158,17 @@ Add it to `ALL` in `harness/mod.rs`. Optionally drop a logo at `src/logos/<id>.s
 | Copilot | `provider-default` | Saved approvals only |
 | OpenCode | `provider-default` (new-job default) | The default agent and the user's rules (OpenCode's built-ins allow edits and shell) |
 | OpenCode | `read-only` | `--agent plan`: no file edits, but shell commands still run unless rules deny them |
+| Antigravity | `workspace-write` (new-job default) | `--mode accept-edits`: file edits without asking; commands needing approval are refused |
+| Antigravity | `auto-review` | `--mode auto`; accounts without it fall back to the default mode (shown as a notice) |
+| Antigravity | `read-only` | `--settings {"toolPermission":"strict"}`: every edit and command needs approval, so it's refused. Not `--mode plan`, which hands its plan to an execution model |
+| Antigravity | `provider-default` | The user's mode and permission rules |
 
 - **Where modes apply:**
   - Chats and older jobs keep their existing behaviour: Codex uses the CLI config, Claude uses `dontAsk`, Gemini uses `default`.
   - Each job and run saves its mode, including timed resumes. Existing jobs are never migrated.
 - **Bypass** (`--dangerously-bypass-permissions true`, or the checkbox):
   - It is a separate opt-in that is off by default.
-  - It sends `--dangerously-bypass-approvals-and-sandbox` to Codex, `--dangerously-skip-permissions` to Claude, `--approval-mode yolo` to Gemini, `--allow-all` to Copilot or `--auto` to OpenCode.
+  - It sends `--dangerously-bypass-approvals-and-sandbox` to Codex, `--dangerously-skip-permissions` to Claude, `--approval-mode yolo` to Gemini, `--allow-all` to Copilot, `--auto` to OpenCode or `--dangerously-skip-permissions` to Antigravity.
   - Use it only when the user has explicitly authorised it for that task.
   - Noai never falls back to bypass.
 
@@ -174,7 +192,7 @@ Use `./bin/noai` (run `./bin/noai help` for syntax). It prints JSON, so confirm 
 ```
 
 - **Options:**
-  - `--harness codex|claude|gemini|copilot|opencode` (Codex is the default) and `--model ID`.
+  - `--harness codex|claude|gemini|copilot|opencode|antigravity|ollama` (Codex is the default) and `--model ID`.
   - `--project` names an existing folder. Leave it out and Noai creates a UUID workspace in `~/.noai`.
   - `--at` takes `now` or a future ISO-8601 time with a timezone.
   - `--every` takes values like `90s`, `30m`, `2h` or `1d`, with a 60-second minimum.

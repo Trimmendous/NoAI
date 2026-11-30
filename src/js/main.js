@@ -1,7 +1,7 @@
 import { initSessions } from './components/sessions.js';
 import { listLocalSessions, getLocalSession, editScheduledTask, retryScheduledTask } from './services/bridge.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
-import { createStore, createInitialWorkspace, createConversation, createMessage } from './core/state.js';
+import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT, PART_TEXT_LIMIT } from './core/state.js';
 import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel, setHarnesses } from './core/catalog.js';
 import { initTheme } from './core/theme.js';
 import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate } from './services/bridge.js';
@@ -430,6 +430,14 @@ function toolLabel(text) {
   return detail ? `${name}: ${detail.length > 120 ? `${detail.slice(0, 119)}…` : detail}` : name;
 }
 
+/** Adds one step to a reply's parts; text joins the text right before it. */
+function addPart(parts = [], kind, text, joiner = '', isError = false) {
+  const clipped = kind !== 'text' && text.length > PART_TEXT_LIMIT ? `${text.slice(0, PART_TEXT_LIMIT - 1)}…` : text;
+  const last = parts.at(-1);
+  if (kind === 'text' && last?.kind === 'text') return [...parts.slice(0, -1), { ...last, text: `${last.text}${joiner}${clipped}` }];
+  return [...parts, { kind, text: clipped, ...(isError ? { isError: true } : {}) }].slice(-PART_LIMIT);
+}
+
 function onRunEvent(event) {
   if (view === 'home' && !metricsTimer) metricsTimer = setTimeout(() => { metricsTimer = null; void metricsPanel.refresh(); }, 500);
   let run = runs.get(event.runId);
@@ -457,7 +465,10 @@ function onRunEvent(event) {
   } else if (event.type === 'text' && event.text) {
     // Plugin agents print plain text line by line; built-in agents send whole paragraphs.
     const joiner = run.harness?.startsWith('plugin-') ? '\n' : '\n\n';
-    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, content: message.content + (message.content ? joiner : '') + event.text } : message) }));
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, content: message.content + (message.content ? joiner : '') + event.text, parts: addPart(message.parts, 'text', event.text, joiner) } : message) }));
+  } else if (['reasoning', 'thinking', 'tool_output', 'tool_error'].includes(event.type) && event.text) {
+    const kind = event.type.startsWith('tool_') ? 'output' : 'thinking';
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: addPart(message.parts, kind, event.text, '', event.type === 'tool_error') } : message) }));
   } else if (event.type === 'notice' && event.text) {
     toast(event.text, 'error');
   } else if (event.type === 'safeguard' && event.text) {
@@ -465,6 +476,7 @@ function onRunEvent(event) {
     toast(event.text, 'error');
     updateConversation(run.conversationId, item => ({ ...item, messages: [...item.messages, createMessage('system', event.text)] }));
   } else if (event.type === 'activity') {
+    if (event.text) updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: addPart(message.parts, 'tool', event.text) } : message) }));
     activity.unshift({ id: crypto.randomUUID(), text: toolLabel(event.text), title: getHarness(run.harness)?.label, at: new Date().toISOString() });
     if (activity.length > 100) activity.length = 100;
     if (view === 'activity') renderActivity($('#activity-list'), store.getState(), activity);

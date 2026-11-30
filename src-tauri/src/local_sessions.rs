@@ -77,6 +77,7 @@ fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result
     let mut count = 0;
     let mut parse_errors = 0;
     let mut usage = crate::harness::SessionUsage::default();
+    let mut named = false;
     for line in BufReader::new(file).lines() {
         let line = line.map_err(|error| error.to_string())?;
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
@@ -94,6 +95,10 @@ fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result
             if let Some(id) = meta.session_id {
                 summary["sessionId"] = json!(id);
             }
+            if let Some(title) = meta.title.filter(|title| !title.trim().is_empty()) {
+                summary["title"] = json!(title);
+                named = true;
+            }
             if let Some(path) = meta.project_path {
                 summary["projectPath"] = json!(path);
             }
@@ -104,7 +109,8 @@ fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result
         if let Some(message) = message(harness, &value) {
             count += 1;
             let text = message["text"].as_str().unwrap_or("");
-            if summary["title"] == "Untitled session"
+            if !named
+                && summary["title"] == "Untitled session"
                 && message["role"] == "user"
                 && !text.starts_with("<")
                 && !text.starts_with("# AGENTS.md")
@@ -130,6 +136,7 @@ fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result
     Ok(summary)
 }
 pub(crate) fn list(home: PathBuf) -> Result<Value, String> {
+    crate::harness::sync_history(&home);
     let mut files = Vec::new();
     let mut errors = 0;
     for agent in crate::harness::all() {

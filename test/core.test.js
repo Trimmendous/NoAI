@@ -195,3 +195,21 @@ test('black-only logos are detected so dark themes can show them in white', asyn
   assert.equal(isMonochromeSvg('<svg><path fill="#D97757" d="M0 0h1"/></svg>'), false);
   assert.equal(isMonochromeSvg('<svg><linearGradient id="g"/><path fill="url(#g)"/></svg>'), false);
 });
+
+test('reply steps are kept in order, tool output and thinking clipped, text whole', () => {
+  const long = 'x'.repeat(9000);
+  const message = createMessage('assistant', 'Done', { parts: [
+    { kind: 'thinking', text: 'Plan the change.' },
+    { kind: 'tool', text: 'run_command\npwd' },
+    { kind: 'output', text: long, isError: true },
+    { kind: 'text', text: long },
+    { kind: 'bogus', text: 'dropped' },
+    { kind: 'tool', text: '   ' },
+  ] });
+  assert.deepEqual(message.parts.map(part => part.kind), ['thinking', 'tool', 'output', 'text']);
+  assert.equal(message.parts[2].text.length, 8000);
+  assert.equal(message.parts[2].isError, true);
+  assert.equal(message.parts[3].text.length, 9000);
+  // Text alone needs no parts: the content already holds it.
+  assert.equal(createMessage('assistant', 'Hi', { parts: [{ kind: 'text', text: 'Hi' }] }).parts, undefined);
+});

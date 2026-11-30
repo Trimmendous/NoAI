@@ -8,6 +8,11 @@ const ROLES = new Set(['user', 'assistant', 'system']);
 import { HARNESS_ID } from './catalog.js';
 const SAVED_STATUSES = new Set(['complete', 'error', 'interrupted']);
 const TRANSIENT_STATUSES = new Set(['queued', 'running', 'streaming']);
+// What a reply did, in order: its text, tool calls, their output and thinking.
+// Tool output and thinking are clipped; reply text never is.
+const PART_KINDS = new Set(['text', 'tool', 'output', 'thinking']);
+export const PART_LIMIT = 300;
+export const PART_TEXT_LIMIT = 8000;
 
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -63,6 +68,11 @@ export function normalizeMessage(raw, now = new Date().toISOString()) {
   else if (status) normalized.status = 'interrupted';
   if (nullableText(input.runId)) normalized.runId = input.runId;
   if (Number.isSafeInteger(input.lastEventId) && input.lastEventId >= 0) normalized.lastEventId = input.lastEventId;
+  const parts = Array.isArray(input.parts)
+    ? input.parts.map(object).filter(part => PART_KINDS.has(part.kind) && typeof part.text === 'string' && part.text.trim())
+      .slice(-PART_LIMIT).map(part => ({ kind: part.kind, text: part.kind === 'text' ? part.text : part.text.slice(0, PART_TEXT_LIMIT), ...(part.isError === true ? { isError: true } : {}) }))
+    : [];
+  if (parts.some(part => part.kind !== 'text')) normalized.parts = parts;
   return normalized;
 }
 

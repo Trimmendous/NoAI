@@ -4,7 +4,7 @@ Drop a small logo here and Noai uses it instead of the coloured letter tile for
 that agent, everywhere: sidebar lists, Sessions, Accounts, Models and Activity.
 
 - Name the file after the agent's ID: `claude.svg`, `codex.svg`, `gemini.svg`,
-  `copilot.svg`, `cursor.svg`, `openrouter.svg`. Any new agent works the same way.
+  `copilot.svg`, `cursor.svg`, `openrouter.svg`, `antigravity.svg`. Any new agent works the same way.
 - SVG is best. PNG works too (`claude.png`); make it square, at least 64×64.
 - Logos sit on a tile tinted with the agent's colour that follows your theme, so use a
   transparent background (no white box baked in).
@@ -19,6 +19,8 @@ company's brand or press page and follow their guidelines.
 
 - `claude`, `gemini`, `copilot`, `cursor`, `openrouter`: [Simple Icons](https://simpleicons.org) 16.38.0,
   filled with each brand's listed colour (OpenRouter uses its dark mark for contrast).
+- `antigravity`: [LobeHub Icons](https://github.com/lobehub/lobe-icons) 1.106.0 (`antigravity-color`), with
+  its inline size and style removed so it loads under Noai's CSP like the others.
 - `codex`: [LobeHub Icons](https://github.com/lobehub/lobe-icons) 1.104.0 (`codex-color`), with its
   white backing square removed so it sits on the themed tile like the others.
 

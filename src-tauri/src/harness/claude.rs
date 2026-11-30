@@ -192,6 +192,7 @@ impl Harness for Claude {
 
     fn session_meta(&self, line: &Value) -> SessionMeta {
         SessionMeta {
+            title: None,
             session_id: line["sessionId"].as_str().map(str::to_owned),
             project_path: line["cwd"].as_str().map(str::to_owned),
             model: line["message"]["model"]

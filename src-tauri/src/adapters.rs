@@ -251,6 +251,15 @@ pub fn spawn(request: &RunRequest) -> Result<Child, String> {
             harness.label()
         )
     })?;
+    let binary = match harness.runner() {
+        Some(runner) => find_binary(runner).ok_or_else(|| {
+            format!(
+                "{} needs `{runner}`, which was not found on PATH or in common install locations",
+                harness.label()
+            )
+        })?,
+        None => binary,
+    };
     let mut command = Command::new(&binary);
     command.current_dir(project);
     command.env("PATH", crate::platform::child_path(&binary));

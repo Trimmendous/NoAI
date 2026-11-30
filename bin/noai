@@ -12,7 +12,7 @@ const HELP = `Noai CLI — schedule local coding-agent tasks
 Usage:
   noai jobs list [--socket PATH]
   noai jobs create --title TEXT (--prompt TEXT | --prompt-file PATH)
-      [--harness codex|claude|gemini|copilot|opencode] [--model MODEL] [--project DIR]
+      [--harness codex|claude|gemini|copilot|opencode|antigravity|ollama] [--model MODEL] [--project DIR]
       [--at now|ISO-8601] [--every 30m|2h|1d] [--auto-resume true|false]
       [--permissions workspace-network|workspace-write|read-only|provider-default|auto-review]
       [--dangerously-bypass-permissions true|false] [--worktree true|false]
@@ -144,6 +144,10 @@ export function parse(argv) {
     codex: ['workspace-network', 'workspace-write', 'read-only', 'provider-default'],
     claude: ['auto-review', 'provider-default'],
     gemini: ['workspace-write', 'read-only', 'provider-default'],
+    copilot: ['auto-review', 'workspace-write', 'read-only', 'provider-default'],
+    opencode: ['provider-default', 'read-only'],
+    antigravity: ['workspace-write', 'auto-review', 'read-only', 'provider-default'],
+    ollama: ['provider-default'],
   };
   if (!Object.hasOwn(modes, harness)) fail(`--harness must be one of: ${Object.keys(modes).join(', ')}`);
   const supported = modes[harness];

@@ -233,6 +233,7 @@ impl Harness for Codex {
                 session_id: payload["id"].as_str().map(str::to_owned),
                 project_path: Some(payload["cwd"].as_str().unwrap_or("").to_owned()),
                 model: None,
+                title: None,
             },
             Some("turn_context") => SessionMeta {
                 model: payload["model"].as_str().map(str::to_owned),

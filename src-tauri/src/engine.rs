@@ -302,7 +302,9 @@ fn launch_reserved(
                 } else {
                     format!("{stops} times")
                 };
-                ("needs_attention", Some(format!("Finished, but Claude’s safety filter stopped the agent {times}. Some planned work may have been skipped; review the run.")))
+                let agent = crate::harness::get(&request.harness)
+                    .map_or("The agent", |agent| agent.label());
+                ("needs_attention", Some(format!("Finished, but {agent}’s safety filter stopped the agent {times}. Some planned work may have been skipped; review the run.")))
             } else {
                 (status, None)
             };
@@ -604,6 +606,8 @@ async fn execute(
         ));
     };
     let prompt = execution_prompt(&request.prompt, scheduled_run_id);
+    let prompt = crate::harness::get(&request.harness)
+        .map_or_else(|| prompt.clone(), |harness| harness.stdin(request, &prompt));
     let write_result = tokio::select! {
         _ = &mut cancel_rx => {
             kill_tree(child.id());

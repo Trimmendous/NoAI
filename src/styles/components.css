@@ -347,3 +347,10 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 /* First / last page buttons, used by every pager. */
 .pager-edge { display: inline-flex; align-items: center; justify-content: center; width: 30px; padding: 0 !important; }
 .pager-edge svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* A reply's tool calls and thinking, as collapsed rows between its paragraphs. */
+.message-parts { display: flex; flex-direction: column; gap: 6px; white-space: normal; }
+.message-step { min-width: 0; color: var(--ink-muted); font-size: 12.5px; }
+.message-step summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--ink-soft); cursor: pointer; }
+.message-step.is-failed .job-tool-name { color: var(--error); }
+.message-step-label { margin: 10px 0 0; color: var(--ink-muted); font-size: 11px; font-weight: 600; }
