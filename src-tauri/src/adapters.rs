@@ -344,6 +344,88 @@ fn short_reason(message: &str) -> String {
     text
 }
 
+/// How a waiting run's reason starts when it was a connection problem, so the
+/// retry knows what to tell the agent.
+pub const CONNECTION_REASON: &str = "Connection problem";
+
+/// Whether a failed run's message says the agent couldn't reach its service:
+/// no internet, DNS, a dropped or refused connection, a timeout, or the
+/// service being down or overloaded. These are worth trying again later.
+pub fn connection_failure(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    // Problems the user has to fix aren't solved by waiting.
+    let needs_you = [
+        "unauthorized",
+        "invalid api key",
+        "authentication",
+        "not logged in",
+        "permission denied",
+        "insufficient credits",
+        "quota",
+        "rate limit",
+        "usage limit",
+    ];
+    if needs_you.iter().any(|word| lower.contains(word)) {
+        return false;
+    }
+    [
+        "enotfound",
+        "econnreset",
+        "econnrefused",
+        "econnaborted",
+        "etimedout",
+        "eai_again",
+        "ehostunreach",
+        "enetunreach",
+        "enetdown",
+        "getaddrinfo",
+        "could not resolve host",
+        "failed to resolve",
+        "name resolution",
+        "temporary failure in name resolution",
+        "network is unreachable",
+        "network error",
+        "network connection",
+        "no internet",
+        "internet connection",
+        "you appear to be offline",
+        "fetch failed",
+        "failed to fetch",
+        "socket hang up",
+        "connection error",
+        "connection reset",
+        "connection refused",
+        "connection closed",
+        "connection timed out",
+        "connect timeout",
+        "request timed out",
+        "operation timed out",
+        "tls handshake",
+        "unable to connect",
+        "could not connect",
+        "service unavailable",
+        "bad gateway",
+        "gateway timeout",
+        "overloaded",
+        "status 502",
+        "status 503",
+        "status 504",
+        "error 502",
+        "error 503",
+        "error 504",
+        "api_connection_error",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+/// When to try a connection failure again: 2 minutes, doubling with each
+/// attempt, at most 30 minutes.
+pub fn connection_retry_at(attempts: u32, now_epoch: u64) -> u64 {
+    let delay = 120u64.saturating_mul(1 << attempts.saturating_sub(1).min(4));
+    now_epoch + delay.min(30 * 60)
+}
+
 /// Only schedules retries for explicit temporary provider limits with a stated delay.
 pub fn classify_timed_quota(harness: &str, message: &str, now_epoch: u64) -> Option<(u64, String)> {
     let agent = crate::harness::get(harness)?;
@@ -525,6 +607,29 @@ pub(crate) fn parse_duration_seconds(input: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn connection_failures_are_retried_and_account_problems_are_not() {
+        for message in [
+            "request to https://api.anthropic.com failed, reason: getaddrinfo ENOTFOUND api.anthropic.com",
+            "stream error: Connection reset by peer",
+            "TypeError: fetch failed",
+            "API Error: 529 {\"type\":\"overloaded_error\"}",
+            "error sending request: operation timed out",
+        ] {
+            assert!(super::connection_failure(message), "{message}");
+        }
+        for message in [
+            "Invalid API key · Please run /login",
+            "You've hit your usage limit",
+            "Error: cannot find module",
+        ] {
+            assert!(!super::connection_failure(message), "{message}");
+        }
+        assert_eq!(super::connection_retry_at(1, 1000), 1120);
+        assert_eq!(super::connection_retry_at(3, 1000), 1480);
+        assert_eq!(super::connection_retry_at(8, 1000), 2800);
+    }
+
     fn harness_args(request: &RunRequest) -> Vec<String> {
         crate::harness::require(&request.harness)
             .unwrap()

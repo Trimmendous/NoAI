@@ -8,13 +8,14 @@
 .page-actions .primary-button svg { width: 14px; height: 14px; stroke-width: 2.4; }
 
 /* Smart filters. */
-.job-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.job-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .job-filters[hidden] { display: none; }
 .job-filter { --filter: var(--tile-home); display: grid; gap: 8px; min-width: 0; padding: 10px 12px 11px; border: 0; border-radius: var(--radius-md); color: var(--ink); background: var(--surface); box-shadow: var(--card-shadow); text-align: left; font: inherit; cursor: pointer; transition: background .15s var(--ease), transform .15s var(--ease); }
 .job-filter:hover { background: var(--surface-subtle); }
 .job-filter:active { transform: scale(.98); }
 .job-filter.is-attention { --filter: var(--tile-alert); }
 .job-filter.is-running { --filter: var(--tile-chat); }
+.job-filter.is-paused { --filter: var(--tile-accounts); }
 .job-filter.is-completed { --filter: var(--tile-settings); }
 .job-filter-top { display: flex; align-items: center; justify-content: space-between; }
 .job-filter-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: #fff; background: var(--filter); }

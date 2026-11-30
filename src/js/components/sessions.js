@@ -2,7 +2,7 @@ import { element, basename } from './dom.js';
 import { summaryCard } from './summary.js';
 import { renderMarkdown } from './markdown.js';
 import { getHarness } from '../core/catalog.js';
-import { normalizeMetrics } from '../core/metrics.js';
+import { normalizeMetrics, sessionOutcomes } from '../core/metrics.js';
 import { renderSessionStats } from './session-stats.js';
 import { renderItemAnalytics } from './item-analytics.js';
 import { agentColor, agentTile, filterTiles, relativeTime, row } from './ui.js';
@@ -27,9 +27,23 @@ export function contextPercent(session) {
   return used >= 0 && window > 0 ? Math.min(100, used/window*100) : null;
 }
 
+/** A column cell with nothing recorded: a muted dash, explained on hover. */
+function emptyCell(cell, title) {
+  cell.classList.add('is-empty'); cell.append(element('span', '', '—')); cell.title = title;
+  return cell;
+}
+
+// Column headings of the sessions table; each sorts by its column.
+const COLUMNS = [
+  {label:'Session', className:'is-session', sort:'title'},
+  {label:'Errors', className:'is-errors', sort:'errors'},
+  {label:'Context', className:'is-context', sort:'context'},
+  {label:'Tokens', className:'is-tokens', sort:'tokens'},
+];
+
 function contextCell(session) {
   const cell = element('span', 'session-context'), percent = contextPercent(session);
-  if (percent === null) return null;
+  if (percent === null) return emptyCell(cell, 'Context window not reported');
   const {used, window} = session.context;
   const meter = element('span', `context-meter${percent >= 80 ? ' is-high' : ''}`), fill = element('span');
   fill.style.width = `${percent}%`; meter.append(fill);
@@ -41,11 +55,26 @@ function contextCell(session) {
 
 function tokensCell(session) {
   const cell = element('span', 'session-tokens'), tokens = sessionTokens(session);
-  if (!tokens) return null;
-  cell.append(element('strong', '', compact(tokens.total)), document.createTextNode(' tokens'));
+  if (!tokens) return emptyCell(cell, 'Tokens not reported');
+  cell.append(element('strong', '', compact(tokens.total)));
   const t = session.tokens || {};
   cell.title = [`Input ${full(t.input || 0)}`, `Cache read ${full(t.cacheRead || 0)}`, `Cache write ${full(t.cacheWrite || 0)}`, `Output ${full(t.output || 0)}`,
     ...(tokens.subagentCount ? [`Subagents ${full(tokens.subagents)}`] : []), `Total ${full(tokens.total)}`].join('\n');
+  return cell;
+}
+
+/** Share of a session's calls that failed, 0–100; null when no calls were recorded. */
+export function errorPercent(outcome) {
+  return outcome && outcome.ok + outcome.errors > 0 ? outcome.errors / (outcome.ok + outcome.errors) * 100 : null;
+}
+
+function errorCell(outcome) {
+  const percent = errorPercent(outcome);
+  if (percent === null) return emptyCell(element('span', 'session-errors'), 'No calls recorded');
+  const cell = element('span', `session-errors${percent >= 20 ? ' is-high' : percent === 0 ? ' is-none' : ''}`);
+  cell.append(element('strong', '', `${percent < 1 && percent > 0 ? '<1' : percent.toFixed(0)}%`));
+  const calls = outcome.ok + outcome.errors;
+  cell.title = `${full(outcome.errors)} of ${full(calls)} recorded call${calls === 1 ? '' : 's'} failed (tool errors, refusals and API errors)`;
   return cell;
 }
 
@@ -89,6 +118,9 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
   const body = $('#sessions-body'), search = $('#sessions-search'), sort = $('#sessions-sort');
   const modelSelect = $('#sessions-model'), folderSelect = $('#sessions-folder'), periodSelect = $('#sessions-period');
   let agent = '';
+  // Calls and failures per session (`harness:sessionId`), from the metrics importer.
+  let outcomes = new Map();
+  const outcomeOf = session => outcomes.get(`${session.harness}:${session.sessionId}`);
   // Sort and filters are remembered on this device.
   const saved = (() => { try { return JSON.parse(localStorage.getItem('noai.sessionsView') || '{}') || {}; } catch { return {}; } })();
   if ([...sort.options].some(option => option.value === saved.sort)) sort.value = saved.sort;
@@ -132,13 +164,24 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
       oldest:(a,b) => a.updatedAt-b.updatedAt,
       tokens:(a,b) => (sessionTokens(b)?.total ?? -1)-(sessionTokens(a)?.total ?? -1) || b.updatedAt-a.updatedAt,
       context:(a,b) => (contextPercent(b) ?? -1)-(contextPercent(a) ?? -1) || b.updatedAt-a.updatedAt,
+      errors:(a,b) => (errorPercent(outcomeOf(b)) ?? -1)-(errorPercent(outcomeOf(a)) ?? -1) || b.updatedAt-a.updatedAt,
       'fewest-tokens':(a,b) => (sessionTokens(a)?.total ?? Infinity)-(sessionTokens(b)?.total ?? Infinity) || b.updatedAt-a.updatedAt,
       messages:(a,b) => (b.messageCount || 0)-(a.messageCount || 0) || b.updatedAt-a.updatedAt,
       duration:(a,b) => ((b.updatedAt-(b.startedAt || b.updatedAt)) - (a.updatedAt-(a.startedAt || a.updatedAt))) || b.updatedAt-a.updatedAt,
     }[sort.value] || ((a,b) => b.updatedAt-a.updatedAt);
     filtered.sort(order);
     const pages = Math.max(1, Math.ceil(filtered.length/PAGE_SIZE)); page = Math.min(page, pages-1);
-    body.replaceChildren();
+    const head = element('div', 'sessions-head');
+    head.setAttribute('role', 'row');
+    for (const column of COLUMNS) {
+      const button = element('button', `sessions-head-cell ${column.className}${sort.value === column.sort ? ' is-sorted' : ''}`, column.label);
+      button.type = 'button'; button.setAttribute('role', 'columnheader');
+      button.title = `Sort by ${column.label.toLowerCase()}`;
+      if (sort.value === column.sort) button.setAttribute('aria-sort', column.sort === 'title' ? 'ascending' : 'descending');
+      button.addEventListener('click', () => { sort.value = sort.value === column.sort ? 'recent' : column.sort; sort.dispatchEvent(new Event('change')); });
+      head.append(button);
+    }
+    body.replaceChildren(...(filtered.length ? [head] : []));
     for (const session of filtered.slice(page*PAGE_SIZE, (page+1)*PAGE_SIZE)) {
       const label = getHarness(session.harness)?.label || session.harness || 'Agent';
       const where = session.projectPath ? basename(session.projectPath) : '';
@@ -146,7 +189,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
         leading: agentTile(session.harness, label),
         title: session.title || 'Untitled session',
         subtitle: [where, session.model || 'Default model', relativeTime(session.updatedAt), session.archived ? 'Archived' : session.conversation ? 'Noai' : ''].filter(Boolean).join(' · '),
-        trailing: [contextCell(session), tokensCell(session)],
+        trailing: [errorCell(outcomeOf(session)), contextCell(session), tokensCell(session)],
         onClick: () => void open(session),
       });
       item.classList.add('session-row');
@@ -154,7 +197,6 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
       body.append(item);
     }
     $('#sessions-empty').hidden = filtered.length > 0;
-    $('#sessions-count').textContent = `${filtered.length.toLocaleString()} session${filtered.length === 1 ? '' : 's'}`;
     $('#sessions-page').textContent = filtered.length ? `${page*PAGE_SIZE+1}–${Math.min(filtered.length,(page+1)*PAGE_SIZE)} of ${filtered.length} · Page ${page+1} of ${pages}` : '';
     $('#sessions-previous').disabled = $('#sessions-first').disabled = page === 0;
     $('#sessions-next').disabled = $('#sessions-last').disabled = page === pages-1;
@@ -166,19 +208,50 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     $('#sessions-refresh').disabled = true;
     loading = (async () => {
       try {
-        const data = await list(); sessions = combineSessions(data.sessions || [], getConversations()); render();
-        $('#sessions-status').textContent = data.errors || data.parseErrors ? `${data.errors || 0} unreadable files · ${data.parseErrors || 0} malformed records skipped. Partial histories are shown.` : native ? 'Codex, Claude, and Noai · stored on this computer' : 'Showing saved Noai conversations';
+        const [data, metrics] = await Promise.all([list(), fetchMetrics ? fetchMetrics().catch(() => null) : null]);
+        if (metrics) outcomes = sessionOutcomes(normalizeMetrics(metrics.records || []));
+        sessions = combineSessions(data.sessions || [], getConversations()); render();
+        $('#sessions-status').textContent = data.errors || data.parseErrors ? `${data.errors || 0} unreadable files · ${data.parseErrors || 0} malformed records skipped. Partial histories are shown.` : native ? '' : 'Showing saved Noai conversations';
       } catch (error) { $('#sessions-status').textContent = `Could not read sessions: ${String(error)}`; }
       finally { $('#sessions-refresh').disabled = false; loading = null; }
     })();
     return loading;
   }
+  const PAGE = 100;
+  let overview = null, earliest = 0, conversationRequest = 0;
+  /** One page of a session's messages from `offset`, with the total count. */
+  async function fetchPage(session, offset) {
+    if (!session.conversation) return detail(session.id, offset);
+    const messages = session.conversation.messages || [];
+    return {
+      messages: messages.slice(offset, offset + PAGE).map(message => ({ role: message.role, text: message.content, at: Date.parse(message.createdAt) / 1000 })),
+      nextOffset: messages.length > offset + PAGE ? offset + PAGE : null, total: messages.length,
+      records: offset === 0 && fetchMetrics ? (await fetchMetrics()).records || [] : [],
+    };
+  }
+  /** Adds messages to `container` in order; tool-only lines join the agent's turn above them. */
+  function renderTranscript(container, messages, session) {
+    for (const message of messages) {
+      // Tool results arrive as "user" lines and tool calls as text-free agent lines: they belong to the agent's turn above.
+      const last = container.lastElementChild;
+      if (!message.text && message.activities?.length && last?.classList.contains('is-assistant')) { appendActivities(last, message.activities); continue; }
+      const role = ['user','assistant','tool','system','developer','notice'].includes(message.role) ? message.role : 'system';
+      const article = element('article', `session-message is-${role === 'user' && !message.text ? 'assistant' : role}`);
+      const header = element('header'); header.append(element('strong', '', message.role === 'user' && message.text ? 'You' : ['assistant','user'].includes(message.role) ? getHarness(session.harness)?.label || 'Assistant' : message.role === 'notice' ? 'Warning' : message.role), element('time', '', date(message.at)));
+      const copy=element('button','job-copy','Copy');copy.type='button';
+      copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText([message.text,...(message.activities || []).map(item=>item.text)].filter(Boolean).join('\n\n'));copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}});header.append(copy);
+      if (role === 'notice') article.append(header, element('div', 'session-message-text', message.text));
+      else if (['system','developer','tool','thinking','reasoning'].includes(message.role)) {
+        const disclosure = element('details'); disclosure.append(element('summary', '', message.role === 'tool' ? toolName(message.text) : ['thinking','reasoning'].includes(message.role) ? 'Recorded thinking' : 'Session instructions'), element('pre', '', message.text)); article.append(header, disclosure);
+      } else if (message.text) article.append(header, message.role === 'user' ? element('div', 'session-message-text', message.text) : renderMarkdown(message.text, 'session-message-text'));
+      else article.append(header);
+      appendActivities(article, message.activities || []);
+      container.append(article);
+    }
+  }
   async function open(session, push = true) {
     if (!$('#view-sessions').hidden) listScroll = $('.main-content').scrollTop;
-    $('#session-conversation').hidden = true;
-    $('#session-back').textContent = '← All sessions';
-    $('#session-open-conversation').hidden = false;
-    selected = session; const request = ++generation;
+    selected = session; overview = null; const request = ++generation;
     if (push) history.pushState({sessionId:session.id}, '', `#session=${encodeURIComponent(session.id)}`);
     navigate('session');
     $('#session-heading').textContent = session.title || 'Untitled session';
@@ -188,57 +261,86 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     $('#session-meta').textContent = `Started ${date(session.startedAt)} · Updated ${date(session.updatedAt)}`;
     $('#session-source').textContent = `${session.sessionId}\n${session.sourcePath || ''}`;
     $('#session-original-prompt').hidden=true;$('#session-original-prompt').open=false;
-    $('#session-transcript').replaceChildren(); $('#session-statistics').replaceChildren();
+    $('#session-statistics').replaceChildren();
     $('#session-summary').replaceChildren(summaryCard(session.projectPath ? [session.projectPath] : [], { refresh: !push }));
-    $('#session-load-more').hidden = true; $('#session-detail-status').textContent = 'Opening session…';
+    $('#session-detail-status').textContent = 'Opening session…';
     $('.main-content').scrollTop = 0;
     const messages = session.conversation?.messages || [];
-    const load = async offset => {
-      $('#session-load-more').disabled = true;
-      try {
-        const data = session.conversation ? {messages:messages.slice(offset,offset+100).map(message => ({role:message.role,text:message.content,at:Date.parse(message.createdAt)/1000})), nextOffset:messages.length>offset+100 ? offset+100 : null, records:offset === 0 && fetchMetrics ? (await fetchMetrics()).records || [] : []} : await detail(session.id, offset);
-        if (request !== generation) return;
-        if (!offset) {
-          const runIds = new Set(messages.map(message => message.runId).filter(Boolean));
-          const rows = normalizeMetrics(data.records || []).filter(row => !session.conversation || runIds.has(row.runId) || row.harness === session.harness && row.sessionId === session.sessionId).map(row => ({...row, runId:session.id}));
-          const run = {runId:session.id, historyAvailable:false, elapsedLabel:'Session span', startedAt:session.startedAt, finishedAt:session.updatedAt, events:[]};
-          renderSessionStats($('#session-statistics'), session, run, rows, 'Recorded usage for this session.');
-          renderItemAnalytics($('#session-analytics'), rows, { what: 'this session' });
-        }
-        if(!offset) {
-          const prompt=data.messages.find(message=>message.role==='user'&&message.text);
-          $('#session-original-prompt').hidden=!prompt;
-          $('#session-original-prompt p').textContent=prompt?.text || '';
-        }
-        for (const message of data.messages) {
-          // Tool results arrive as "user" lines and tool calls as text-free agent lines: they belong to the agent's turn above.
-          const last = $('#session-transcript').lastElementChild;
-          if (!message.text && message.activities?.length && last?.classList.contains('is-assistant')) { appendActivities(last, message.activities); continue; }
-          const role = ['user','assistant','tool','system','developer','notice'].includes(message.role) ? message.role : 'system';
-          const article = element('article', `session-message is-${role === 'user' && !message.text ? 'assistant' : role}`);
-          const header = element('header'); header.append(element('strong', '', message.role === 'user' && message.text ? 'You' : ['assistant','user'].includes(message.role) ? getHarness(session.harness)?.label || 'Assistant' : message.role === 'notice' ? 'Warning' : message.role), element('time', '', date(message.at)));
-          const copy=element('button','job-copy','Copy');copy.type='button';
-          copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText([message.text,...(message.activities || []).map(item=>item.text)].filter(Boolean).join('\n\n'));copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}});header.append(copy);
-          if (role === 'notice') article.append(header, element('div', 'session-message-text', message.text));
-          else if (['system','developer','tool','thinking','reasoning'].includes(message.role)) {
-            const disclosure = element('details'); disclosure.append(element('summary', '', message.role === 'tool' ? toolName(message.text) : ['thinking','reasoning'].includes(message.role) ? 'Recorded thinking' : 'Session instructions'), element('pre', '', message.text)); article.append(header, disclosure);
-          } else if (message.text) article.append(header, message.role === 'user' ? element('div', 'session-message-text', message.text) : renderMarkdown(message.text, 'session-message-text'));
-          else article.append(header);
-          appendActivities(article, message.activities || []);
-          $('#session-transcript').append(article);
-        }
-        $('#session-detail-status').textContent = data.parseErrors ? `${data.parseErrors} malformed records skipped; this transcript is partial.` : !offset && !data.messages.length ? 'No readable conversation messages in this history.' : '';
-        $('#session-load-more').hidden = data.nextOffset == null;
-        $('#session-load-more').onclick = () => void load(data.nextOffset);
-      } catch (error) { if (request === generation) $('#session-detail-status').textContent = `Could not open session: ${String(error)}. Use Refresh session to retry.`; }
-      finally { if (request === generation) $('#session-load-more').disabled = false; }
-    };
-    await load(0);
+    try {
+      const data = await fetchPage(session, 0);
+      if (request !== generation) return;
+      overview = data;
+      const runIds = new Set(messages.map(message => message.runId).filter(Boolean));
+      const rows = normalizeMetrics(data.records || []).filter(row => !session.conversation || runIds.has(row.runId) || row.harness === session.harness && row.sessionId === session.sessionId).map(row => ({...row, runId:session.id}));
+      const run = {runId:session.id, historyAvailable:false, elapsedLabel:'Session span', startedAt:session.startedAt, finishedAt:session.updatedAt, events:[]};
+      renderSessionStats($('#session-statistics'), session, run, rows, 'Recorded usage for this session.');
+      renderItemAnalytics($('#session-analytics'), rows, { what: 'this session' });
+      const prompt=data.messages.find(message=>message.role==='user'&&message.text);
+      $('#session-original-prompt').hidden=!prompt;
+      $('#session-original-prompt p').textContent=prompt?.text || '';
+      $('#session-detail-status').textContent = data.parseErrors ? `${data.parseErrors} malformed records skipped; this transcript is partial.` : !data.messages.length ? 'No readable conversation messages in this history.' : '';
+    } catch (error) { if (request === generation) $('#session-detail-status').textContent = `Could not open session: ${String(error)}. Use Refresh session to retry.`; }
   }
-  function back() { if (!$('#session-conversation').hidden) { $('#session-conversation').hidden=true; $('#session-open-conversation').hidden=false; $('#session-back').textContent='← All sessions'; $('.main-content').scrollTop=0; return; } ++generation; history.pushState({}, '', '#sessions'); navigate('sessions'); render(); $('.main-content').scrollTop=listScroll; }
-  $('#session-open-conversation').addEventListener('click',()=>{ $('#session-conversation').hidden=false; $('#session-open-conversation').hidden=true; $('#session-back').textContent='← Session overview'; scrollMainTo($('#session-conversation')); });
-  // Scroll only the page area; scrollIntoView would also shift the window's outer frame.
-  function scrollMainTo(target) { const main=$('.main-content'); main.scrollTop += target.getBoundingClientRect().top - main.getBoundingClientRect().top - 16; }
+  /** The conversation on its own page, opened at the newest messages. */
+  async function openConversation() {
+    const session = selected; if (!session) return;
+    const request = ++conversationRequest;
+    navigate('session-conversation');
+    $('#session-conversation-heading').textContent = session.title || 'Untitled session';
+    $('#session-conversation-agent').textContent = `${getHarness(session.harness)?.label || session.harness} · ${session.model || 'Default model'}`;
+    $('#session-conversation-id').textContent = session.sessionId || session.id || '';
+    const transcript = $('#session-transcript');
+    transcript.replaceChildren();
+    $('#session-load-earlier').hidden = $('#session-load-more').hidden = true;
+    $('#session-conversation-status').textContent = 'Opening conversation…';
+    try {
+      const total = overview?.total ?? overview?.messages?.length ?? null;
+      const start = total == null ? 0 : Math.max(0, total - PAGE);
+      const data = start === 0 && overview ? overview : await fetchPage(session, start);
+      if (request !== conversationRequest) return;
+      earliest = start;
+      renderTranscript(transcript, data.messages, session);
+      $('#session-conversation-status').textContent = data.parseErrors ? `${data.parseErrors} malformed records skipped; this transcript is partial.` : !data.messages.length ? 'No readable conversation messages in this history.' : '';
+      showNewer(data, session);
+      $('#session-load-earlier').hidden = earliest === 0;
+      $('#session-load-earlier').textContent = `Load earlier messages (${earliest})`;
+      toBottom();
+      $('#session-conversation-heading').focus({ preventScroll: true });
+    } catch (error) { if (request === conversationRequest) $('#session-conversation-status').textContent = `Could not open the conversation: ${String(error)}`; }
+  }
+  function showNewer(data, session) {
+    $('#session-load-more').hidden = data.nextOffset == null;
+    $('#session-load-more').onclick = async () => {
+      $('#session-load-more').disabled = true;
+      try { const next = await fetchPage(session, data.nextOffset); renderTranscript($('#session-transcript'), next.messages, session); showNewer(next, session); }
+      catch (error) { $('#session-conversation-status').textContent = `Could not load more messages: ${String(error)}`; }
+      finally { $('#session-load-more').disabled = false; }
+    };
+  }
+  // Earlier messages go above, keeping the messages on screen where they were.
+  $('#session-load-earlier').addEventListener('click', async () => {
+    const session = selected, button = $('#session-load-earlier'); if (!session || !earliest) return;
+    button.disabled = true;
+    try {
+      const offset = Math.max(0, earliest - PAGE);
+      const data = await fetchPage(session, offset);
+      const page = element('div'); renderTranscript(page, data.messages.slice(0, earliest - offset), session);
+      const main = $('.main-content'), before = main.scrollHeight;
+      $('#session-transcript').prepend(...page.children);
+      main.scrollTop += main.scrollHeight - before;
+      earliest = offset;
+      button.hidden = earliest === 0;
+      button.textContent = `Load earlier messages (${earliest})`;
+    } catch (error) { $('#session-conversation-status').textContent = `Could not load earlier messages: ${String(error)}`; }
+    finally { button.disabled = false; }
+  });
+  function toTop() { $('.main-content').scrollTop = 0; }
+  function toBottom() { const main = $('.main-content'); main.scrollTop = main.scrollHeight; requestAnimationFrame(() => { main.scrollTop = main.scrollHeight; }); }
+  $('#session-conversation-top').addEventListener('click', toTop);
+  $('#session-conversation-bottom').addEventListener('click', toBottom);
+  $('#session-conversation-back').addEventListener('click', () => { ++conversationRequest; navigate('session'); $('#session-open-conversation').focus({ preventScroll: true }); });
+  function back() { ++generation; history.pushState({}, '', '#sessions'); navigate('sessions'); render(); $('.main-content').scrollTop=listScroll; }
+  $('#session-open-conversation').addEventListener('click', () => void openConversation());
   $('#session-back').addEventListener('click', back);
   $('#session-refresh').addEventListener('click', () => { if (selected) void open(selected, false); });
   $('#sessions-refresh').addEventListener('click', () => void refresh());

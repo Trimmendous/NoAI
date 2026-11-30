@@ -72,6 +72,7 @@ const FILTERS = [
   { id: 'scheduled', label: 'Scheduled', icon: 'clock' },
   { id: 'attention', label: 'Needs you', icon: 'alert' },
   { id: 'running', label: 'Running', icon: 'play' },
+  { id: 'paused', label: 'Paused', icon: 'pause' },
   { id: 'completed', label: 'Completed', icon: 'done' },
 ];
 const NEEDS_YOU = new Set(['needs_attention', 'failed']);
@@ -83,6 +84,7 @@ const ICONS = {
   done: ['M5 12.5l4.5 4.5L19 7.5'],
   alert: ['M12 8v5', 'M12 16.5v.01', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z'],
   play: ['M8 5.5v13l10.5-6.5z'],
+  pause: ['M9 6.5v11', 'M15 6.5v11'],
   chevron: ['M9 6l6 6-6 6'],
   search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'M20 20l-4-4'],
 };
@@ -156,7 +158,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   let runView = false;
   let copying = null;
   // A job's runs are shown in pages, newest first, each led by its run number.
-  const RUNS_PER_PAGE = 20;
+  const RUNS_PER_PAGE = 10;
   let runPage = 0;
   let conversationOpen = false;
   let detailSignature = '';
@@ -637,7 +639,8 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       conversationOpen = true;
       $('#job-conversation-stream').replaceChildren();
       renderConversation(task, run); navigate('job-conversation');
-      $('#view-job-conversation').parentElement.scrollTop = 0;
+      // Opens at the newest output.
+      conversationToBottom();
       $('#job-conversation-heading').focus({ preventScroll: true });
     }, 'primary-button');
     conversation.id = 'job-open-conversation';
@@ -716,8 +719,20 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       message(role, event.text, !['text', 'error', 'notice', 'safeguard'].includes(event.type));
     }
     if (!(run?.events || []).some(event => event.text)) fragment.append(element('p', 'scheduled-empty', runErrors.has(task.id) ? 'Could not load saved history. Return to the job and refresh to retry.' : run && ['running', 'waiting'].includes(run.status) ? 'No conversation output recorded yet.' : 'No conversation history was saved for this occurrence. A transcript cannot be displayed.'));
+    // A running job's new output keeps the page at the bottom if the reader was already there.
+    const main = $('#view-job-conversation').parentElement;
+    const following = !$('#view-job-conversation').hidden && main.scrollHeight - main.scrollTop - main.clientHeight < 80;
     stream.replaceChildren(fragment);
+    if (following) main.scrollTop = main.scrollHeight;
   }
+
+  function conversationToBottom() {
+    const main = $('#view-job-conversation').parentElement;
+    main.scrollTop = main.scrollHeight;
+    requestAnimationFrame(() => { main.scrollTop = main.scrollHeight; });
+  }
+  $('#job-conversation-top').addEventListener('click', () => { $('#view-job-conversation').parentElement.scrollTop = 0; });
+  $('#job-conversation-bottom').addEventListener('click', conversationToBottom);
 
   $('#job-back').addEventListener('click', () => {
     conversationOpen = false;
@@ -837,11 +852,12 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     return {
       scheduled: active.filter(task => task.status !== 'paused').map(task => ({ task })),
       attention: tasks.filter(task => {
-        if (task.status === 'paused' || NEEDS_YOU.has(task.status)) return true;
+        if (NEEDS_YOU.has(task.status)) return true;
         const latest = runCache.get(task.id)?.find(run => run.runId === task.lastRunId);
         return task.status === 'scheduled' && latest && NEEDS_YOU.has(runStatus(latest));
       }).map(task => ({ task })),
       running: active.filter(task => ['running', 'waiting'].includes(task.status)).map(task => ({ task })),
+      paused: tasks.filter(task => task.status === 'paused').map(task => ({ task })),
       completed,
     };
   }
@@ -909,7 +925,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     }
     if (!items.length) {
       const none = element('div', 'job-list job-list-empty');
-      none.append(element('p', '', query ? `No jobs match “${query}”.` : filter === 'attention' ? 'Nothing needs you. Nice.' : filter === 'running' ? 'Nothing is running right now.' : filter === 'completed' ? 'Finished jobs and runs will show up here.' : 'No upcoming jobs.'));
+      none.append(element('p', '', query ? `No jobs match “${query}”.` : filter === 'attention' ? 'Nothing needs you. Nice.' : filter === 'running' ? 'Nothing is running right now.' : filter === 'paused' ? 'No paused jobs. Pause a scheduled job to hold it here until you resume it.' : filter === 'completed' ? 'Finished jobs and runs will show up here.' : 'No upcoming jobs.'));
       fragment.append(none);
     }
     if (pages > 1) {

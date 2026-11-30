@@ -81,6 +81,57 @@ pub fn close_chat_window(app: AppHandle, conversation_id: String) -> Result<(), 
     Ok(())
 }
 
+/// Percent-encodes a query value (everything but unreserved characters).
+fn query_value(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// Opens (or brings forward) a window showing the whole SUMMARY.md / README.md
+/// that `read_summary` finds in `dirs`. The window reads it the same way, so it
+/// can't be pointed at any other file.
+#[tauri::command]
+pub fn open_summary_window(app: AppHandle, dirs: Vec<String>, title: String) -> Result<(), String> {
+    use std::hash::{Hash, Hasher};
+    if dirs.is_empty() || dirs.len() > 8 {
+        return Err("No folder to read".into());
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    dirs.hash(&mut hasher);
+    let label = format!("doc-{:016x}", hasher.finish());
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+    let encoded = serde_json::to_string(&dirs).map_err(|error| error.to_string())?;
+    let title: String = title
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
+    WebviewWindowBuilder::new(
+        &app,
+        &label,
+        WebviewUrl::App(format!("summary-window.html?dirs={}", query_value(&encoded)).into()),
+    )
+    .title(if title.is_empty() {
+        "Noai".to_owned()
+    } else {
+        title
+    })
+    .inner_size(760.0, 820.0)
+    .min_inner_size(360.0, 360.0)
+    .build()
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -88,5 +139,13 @@ mod tests {
         assert_eq!(super::label("1f2e-ab").unwrap(), "chat-1f2e-ab");
         assert!(super::label("../x").is_err());
         assert!(super::label("").is_err());
+    }
+
+    #[test]
+    fn query_values_are_percent_encoded() {
+        assert_eq!(
+            super::query_value(r#"["/a b/ü"]"#),
+            "%5B%22%2Fa%20b%2F%C3%BC%22%5D"
+        );
     }
 }

@@ -145,10 +145,14 @@ impl Scheduler {
         };
         let now = now_epoch();
         let mut recovered = false;
+        let booted = crate::platform::boot_time();
         for job in &mut journal.jobs {
             if job.public.status == "running" {
                 job.public.status = "needs_attention".into();
-                job.public.reason = "Noai closed during this run. Review before retrying.".into();
+                job.public.reason = format!(
+                    "{} Review before retrying.",
+                    crate::scheduled_tasks::interrupted_cause(booted, job.public.updated_at)
+                );
                 job.public.retry_at = None;
                 job.public.updated_at = now;
                 recovered = true;
@@ -327,7 +331,12 @@ impl Scheduler {
                     job.public.attempts += 1;
                     let mut request = job.request.clone();
                     if request.resume_id.is_some() {
-                        request.prompt = "Continue the request interrupted by a usage limit. Reconcile completed actions and do not repeat completed work.".into();
+                        let cause = if job.public.reason.starts_with(crate::adapters::CONNECTION_REASON) {
+                            "a lost connection"
+                        } else {
+                            "a usage limit"
+                        };
+                        request.prompt = format!("Continue the request interrupted by {cause}. Reconcile completed actions and do not repeat completed work.");
                     }
                     claimed.push(RetryClaim {
                         job: job.public.clone(),

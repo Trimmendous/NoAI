@@ -4,9 +4,12 @@ import { renderMarkdown } from './markdown.js';
 // A rendered SUMMARY.md / README.md card for a job run or session. It fills in
 // when the file has been read, and stays hidden when the folder has neither.
 
-let reader = null;
-/** `read(dirs)` resolves to { name, path, text, modified } or null. */
-export function setSummaryReader(read) { reader = read; }
+let reader = null, opener = null;
+/**
+ * `read(dirs)` resolves to { name, path, text, modified } or null.
+ * `open(dirs, title)` shows the whole file in its own window (desktop app only).
+ */
+export function setSummaryReader(read, open = null) { reader = read; opener = open; }
 
 const cache = new Map();
 
@@ -28,12 +31,23 @@ export function summaryCard(dirs, { refresh = false } = {}) {
     const when = summary.modified ? new Date(summary.modified * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
     head.append(element('strong', '', summary.name), element('span', '', [summary.path.replace(/[\\/][^\\/]+$/, ''), when && `edited ${when}`].filter(Boolean).join(' · ')));
     card.title = summary.path;
+    // Only the beginning shows here; Read more opens the whole file.
     const body = renderMarkdown(summary.text, 'run-summary-body');
-    // Keyboard users can focus the box to scroll it.
-    body.tabIndex = 0;
-    body.setAttribute('aria-label', `${summary.name} contents`);
-    card.append(head, body);
+    const more = element('button', 'secondary-button is-compact run-summary-more', 'Read more');
+    more.type = 'button';
+    more.hidden = true;
+    more.addEventListener('click', () => {
+      if (opener) void opener(dirs, `${summary.name} · ${summary.path.replace(/[\\/][^\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1) || ''}`);
+      else { body.classList.add('is-expanded'); more.hidden = true; }
+    });
+    card.append(head, body, more);
     card.hidden = false;
+    // Measured once shown: a short file needs no button and no fade.
+    requestAnimationFrame(() => {
+      const clipped = body.scrollHeight > body.clientHeight + 2;
+      body.classList.toggle('is-clipped', clipped);
+      more.hidden = !clipped;
+    });
   });
   return card;
 }

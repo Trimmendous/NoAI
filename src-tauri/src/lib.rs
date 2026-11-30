@@ -100,6 +100,7 @@ pub fn run() {
             chat_windows::open_chat_window,
             chat_windows::focus_chat_window,
             chat_windows::close_chat_window,
+            chat_windows::open_summary_window,
             runtime::get_wake_status,
             runtime::set_wake_for_jobs,
             runtime::get_digest,

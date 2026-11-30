@@ -151,6 +151,7 @@ export async function getRateGates() { return isNative() ? invoke('get_rate_gate
 export async function setRateGate(harness, light) { return invoke('set_rate_gate', { harness, light }); }
 export async function listChanges() { return isNative() ? invoke('list_changes') : []; }
 export async function changeDiff(runId) { return invoke('change_diff', { runId }); }
+export async function openSummaryWindow(dirs, title) { return invoke('open_summary_window', { dirs, title }); }
 export async function readSummary(dirs) { return isNative() ? invoke('read_summary', { dirs }) : null; }
 export async function reviewChange(runId, action) { return invoke('review_change', { runId, action }); }
 export async function runDigestNow() { return invoke('run_digest_now'); }

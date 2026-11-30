@@ -59,7 +59,7 @@ try {
     window.__TAURI__ = {
       core: { invoke: async (command, args) => {
         if (command === 'list_local_sessions') return {sessions:Array.from({length:28}, (_, i) => ({id:`local-${i}`,sessionId:`provider-${i}`,title:i === 0 ? 'Design the garden tracker' : `Local session ${i}`,harness:i % 2 ? 'claude' : 'codex',model:i % 2 ? 'claude-model' : 'codex-model',projectPath:'/home/fixture/garden',messageCount:102,startedAt:1800000000,updatedAt:1800000000-i,sourcePath:`/history/session-${i}.jsonl`,archived:i===2}))};
-        if (command === 'get_local_session') return {messages:args.offset ? [{role:'assistant',text:'Final page',at:1800000010}] : [{role:'user',text:'Build a garden tracker <script>unsafe()</script>',at:1800000000},{role:'assistant',text:'Here is the plan.',at:1800000001}],nextOffset:args.offset ? null : 100,records:[{id:'session-usage',runId:'local:codex:provider-0',sessionId:'provider-0',harness:'codex',model:'codex-model',at:1800000000,type:'usage',usage:{kind:'tokens',scope:'turn',inputTokens:120,outputTokens:40,cacheReadTokens:30}}]};
+        if (command === 'get_local_session') return {messages:args.offset ? [{role:'assistant',text:'Final page',at:1800000010}] : [{role:'user',text:'Build a garden tracker <script>unsafe()</script>',at:1800000000},{role:'assistant',text:'Here is the plan.',at:1800000001}],nextOffset:args.offset ? null : 100,total:102,records:[{id:'session-usage',runId:'local:codex:provider-0',sessionId:'provider-0',harness:'codex',model:'codex-model',at:1800000000,type:'usage',usage:{kind:'tokens',scope:'turn',inputTokens:120,outputTokens:40,cacheReadTokens:30}}]};
         if (command === 'runtime_status') return { platform: 'linux', harnesses: [{ id: 'codex', label: 'Codex', installed: true, version: 'fixture', bypassDescription: 'Skip tool approvals and the Codex sandbox.', permissions: [{ id: 'workspace-network', label: 'Project + network', description: 'Fixture' }, { id: 'workspace-write', label: 'Project only · offline', description: 'Fixture' }, { id: 'read-only', label: 'Read only', description: 'Fixture' }, { id: 'provider-default', label: 'Existing CLI settings', description: 'Fixture' }] }, { id: 'claude', label: 'Claude Code', installed: true, bypassDescription: 'Skip Claude Code tool permission checks.', permissions: [{ id: 'auto-review', label: 'Automatic permission review', description: 'Fixture' }, { id: 'provider-default', label: 'Existing CLI settings', description: 'Fixture' }] }] };
         if (command === 'load_workspace') return JSON.parse(localStorage.getItem('test.workspace') || 'null');
         if (command === 'save_workspace') { localStorage.setItem('test.workspace', JSON.stringify(args.workspace)); return; }
@@ -430,23 +430,32 @@ try {
   assert.equal(await chat.locator('#sessions-body .session-row').count(), 1);
   await chat.screenshot({path:'/tmp/noai-check/sessions-table.png',fullPage:true,animations:'disabled'});
   await chat.locator('#sessions-body .session-row').filter({hasText:'Design the garden tracker'}).click();
-  if (await chat.locator('#session-open-conversation').isVisible()) await chat.locator('#session-open-conversation').click();
-  await chat.locator('#session-transcript').getByText('Here is the plan.', {exact:true}).waitFor();
-  assert.equal(await chat.locator('#view-session').isVisible(), true);
+  await chat.locator('#session-statistics').getByText('Total tokens',{exact:true}).first().waitFor();
+  assert.equal(await chat.locator('#session-statistics .session-stats-grid > div').filter({has:chat.getByText('Total tokens',{exact:true})}).locator('dd').innerText(), '160');
+  await chat.locator('.main-content').evaluate(node => {node.scrollTop = 0;});
+  await chat.screenshot({path:'/tmp/noai-check/session-detail.png',fullPage:true,animations:'disabled'});
   await chat.goBack();
   await chat.locator('#view-sessions').waitFor({state:'visible'});
   await chat.goForward();
-  if (await chat.locator('#session-open-conversation').isVisible()) await chat.locator('#session-open-conversation').click();
-  await chat.locator('#session-transcript').getByText('Here is the plan.', {exact:true}).waitFor();
-
-  assert.equal(await chat.locator('#session-transcript script').count(), 0);
-  assert.equal(await chat.locator('#session-statistics .session-stats-grid > div').filter({has:chat.getByText('Total tokens',{exact:true})}).locator('dd').innerText(), '160');
-  await chat.locator('#session-load-more').click();
+  // The conversation opens on its own page, at the newest messages.
+  await chat.locator('#session-open-conversation').click();
+  await chat.locator('#view-session-conversation').waitFor({state:'visible'});
+  assert.equal(await chat.locator('#view-session').isVisible(), false);
   await chat.locator('#session-transcript').getByText('Final page',{exact:true}).waitFor();
   assert.equal(await chat.locator('#session-load-more').isVisible(), false);
-  await chat.locator('.main-content').evaluate(node => {node.scrollTop = 0;});
-  await chat.screenshot({path:'/tmp/noai-check/session-detail.png',fullPage:true,animations:'disabled'});
-  await chat.locator('#session-back').click();
+  assert.ok(await chat.locator('.main-content').evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight < 4), 'opens scrolled to the bottom');
+  await chat.locator('#session-load-earlier').click();
+  await chat.locator('#session-transcript').getByText('Here is the plan.', {exact:true}).waitFor();
+  assert.equal(await chat.locator('#session-load-earlier').isVisible(), false);
+  assert.equal(await chat.locator('#session-transcript script').count(), 0);
+  assert.equal(await chat.locator('#session-transcript .session-message').first().innerText().then(text => text.includes('Build a garden tracker')), true);
+  await chat.locator('#session-conversation-top').click();
+  assert.equal(await chat.locator('.main-content').evaluate(node => node.scrollTop), 0);
+  await chat.locator('#session-conversation-bottom').click();
+  assert.ok(await chat.locator('.main-content').evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight < 4));
+  await chat.screenshot({path:'/tmp/noai-check/session-conversation.png',fullPage:true,animations:'disabled'});
+  await chat.locator('#session-conversation-back').click();
+  await chat.locator('#view-session').waitFor({state:'visible'});
   await chat.locator('#session-back').click();
   assert.equal(await chat.locator('#sessions-search').inputValue(), 'Design the garden');
   await chat.locator('#sessions-search').fill('');

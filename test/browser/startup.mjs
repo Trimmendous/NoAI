@@ -74,6 +74,8 @@ try {
     await job('Next review').waitFor();
     assert.equal(await job('Paused review').count(), 0);
     await page.locator('.job-filter.is-attention').click();
+    assert.equal(await job('Paused review').count(), 0);
+    await page.locator('.job-filter.is-paused').click();
     await job('Paused review').getByRole('button', { name: 'Resume', exact: true }).click();
     await job('Paused review').waitFor({ state: 'detached' });
     await page.locator('.job-filter.is-scheduled').click();

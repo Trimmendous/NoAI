@@ -161,7 +161,13 @@
 .run-summary-head strong { font-size: 13.5px; }
 .run-summary-head span { min-width: 0; color: var(--ink-muted); font-size: 12px; overflow-wrap: anywhere; }
 .run-summary[open] .run-summary-head { border-bottom: 1px solid var(--line); }
-/* A short scrollable box, so a long SUMMARY.md or README.md doesn't push the run off the page. */
-.run-summary-body { max-height: min(280px, 40vh); margin: 0 -20px; padding: 8px 20px 14px; overflow-y: auto; overscroll-behavior: contain; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
-.run-summary-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+/* Only the beginning of a long SUMMARY.md or README.md, fading out; Read more opens the rest. */
+.run-summary-body { max-height: min(220px, 34vh); margin: 0 -20px; padding: 8px 20px 14px; overflow: hidden; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.run-summary-body.is-clipped { mask-image: linear-gradient(to bottom, #000 65%, transparent); }
+.run-summary-body.is-expanded { max-height: none; mask-image: none; }
+.run-summary-more { margin: 0 0 14px; }
+.run-summary-more[hidden] { display: none; }
+/* The whole file, in its own window. */
+.summary-window-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px max(20px, calc((100% - 720px) / 2)) 32px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.summary-window-body:focus-visible { outline: none; }
 .page-heading > p.page-id:empty { display: none; }

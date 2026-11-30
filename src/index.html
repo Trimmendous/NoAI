@@ -217,7 +217,7 @@
               <div id="sessions-filters" class="sessions-filters"></div>
               <div class="ui-toolbar">
                 <label class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg><span class="sr-only">Search sessions</span><input id="sessions-search" type="search" placeholder="Search sessions, projects, models" spellcheck="false" /></label>
-                <label><span class="sr-only">Sort sessions</span><select id="sessions-sort" class="ui-popup"><option value="recent">Recent</option><option value="oldest">Oldest</option><option value="title">Name</option><option value="tokens">Most tokens</option><option value="fewest-tokens">Fewest tokens</option><option value="messages">Most messages</option><option value="duration">Longest</option><option value="context">Fullest context</option></select></label>
+                <label><span class="sr-only">Sort sessions</span><select id="sessions-sort" class="ui-popup"><option value="recent">Recent</option><option value="oldest">Oldest</option><option value="title">Name</option><option value="tokens">Most tokens</option><option value="fewest-tokens">Fewest tokens</option><option value="messages">Most messages</option><option value="duration">Longest</option><option value="context">Fullest context</option><option value="errors">Most errors</option></select></label>
               </div>
               <div class="ui-toolbar sessions-filter-bar">
                 <label><span class="sr-only">Model</span><select id="sessions-model" class="ui-popup"><option value="">All models</option></select></label>
@@ -225,7 +225,7 @@
                 <label><span class="sr-only">Updated</span><select id="sessions-period" class="ui-popup"><option value="">Any time</option><option value="1">Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
                 <button id="sessions-clear" class="text-button" type="button" hidden>Clear filters</button>
               </div>
-              <div class="sessions-list-meta"><span id="sessions-count"></span><span id="sessions-status" role="status"></span></div>
+              <p id="sessions-status" class="sessions-status" role="status"></p>
               <div id="sessions-body" class="ui-list sessions-list" aria-label="Sessions"></div>
               <p id="sessions-empty" class="scheduled-empty" hidden>No sessions match. Try a different search or agent.</p>
               <nav class="run-pager sessions-pagination" aria-label="Session pages"><button id="sessions-first" class="secondary-button is-compact pager-edge" type="button" aria-label="First page" title="First page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12" /><path d="M17 6l-6 6 6 6" /></svg></button><button id="sessions-previous" class="secondary-button is-compact" type="button">‹ Previous</button><span id="sessions-page" class="run-pager-label" aria-live="polite"></span><button id="sessions-next" class="secondary-button is-compact" type="button">Next ›</button><button id="sessions-last" class="secondary-button is-compact pager-edge" type="button" aria-label="Last page" title="Last page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 6v12" /><path d="M7 6l6 6-6 6" /></svg></button></nav>
@@ -239,8 +239,14 @@
               <section id="session-statistics" class="session-stats" aria-label="Session stats"></section>
               <section id="session-analytics" class="item-analytics" aria-label="Session usage charts"></section>
               <details class="session-file"><summary>Session details</summary><p id="session-source"></p></details>
-              <div id="session-conversation" hidden><h3 class="session-conversation-heading">Conversation</h3>
-              <p id="session-detail-status" role="status"></p><div id="session-transcript"></div><button id="session-load-more" class="secondary-button" type="button" hidden>Load more messages</button></div>
+              <p id="session-detail-status" role="status"></p>
+            </section>
+            <section id="view-session-conversation" class="page-view session-detail-view session-conversation-view" aria-labelledby="session-conversation-heading" hidden>
+              <div class="session-detail-nav"><button id="session-conversation-back" class="secondary-button" type="button">← Session overview</button></div>
+              <div class="page-heading"><p id="session-conversation-agent" class="page-kicker"></p><h2 id="session-conversation-heading" tabindex="-1"></h2><p id="session-conversation-id" class="page-id"></p></div>
+              <button id="session-load-earlier" class="secondary-button" type="button" hidden>Load earlier messages</button>
+              <p id="session-conversation-status" role="status"></p><div id="session-transcript"></div><button id="session-load-more" class="secondary-button" type="button" hidden>Load newer messages</button>
+              <div class="conversation-jump" role="group" aria-label="Scroll the conversation"><button id="session-conversation-top" class="secondary-button is-compact" type="button" title="Scroll to the top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg><span class="sr-only">Top</span></button><button id="session-conversation-bottom" class="secondary-button is-compact" type="button" title="Scroll to the newest message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m6-6-6 6-6-6" /></svg><span class="sr-only">Bottom</span></button></div>
             </section>
             <section id="view-job" class="page-view job-detail-view" aria-labelledby="job-heading" hidden>
               <div class="session-detail-nav"><button id="job-back" class="secondary-button" type="button">← Back to Jobs</button><button id="job-refresh" class="secondary-button" type="button">Refresh job</button></div>
@@ -251,6 +257,7 @@
               <div class="session-detail-nav"><button id="job-conversation-back" class="secondary-button" type="button">← Back to job</button></div>
               <div class="page-heading"><h2 id="job-conversation-heading" tabindex="-1"></h2><p id="job-conversation-id" class="page-id"></p></div>
               <div id="job-conversation-stream" class="job-conversation-stream"></div>
+              <div class="conversation-jump" role="group" aria-label="Scroll the conversation"><button id="job-conversation-top" class="secondary-button is-compact" type="button" title="Scroll to the top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg><span class="sr-only">Top</span></button><button id="job-conversation-bottom" class="secondary-button is-compact" type="button" title="Scroll to the newest message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m6-6-6 6-6-6" /></svg><span class="sr-only">Bottom</span></button></div>
             </section>
             <section id="view-jobs" class="page-view scheduled-view" aria-labelledby="scheduled-title" hidden>
               <div class="page-heading page-heading-actions"><div><h2 id="scheduled-title">Jobs</h2><p>Work your agents do on a schedule, even while Noai is closed.</p></div><div class="page-actions"><button id="scheduled-refresh" class="secondary-button" type="button">Refresh</button><button id="scheduled-new-job" class="primary-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New job</button></div></div>

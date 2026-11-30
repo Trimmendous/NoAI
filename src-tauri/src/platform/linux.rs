@@ -184,6 +184,17 @@ pub fn notify(title: &str, body: &str) {
         .spawn();
 }
 
+/// When the computer last started (Unix seconds), from `btime` in /proc/stat.
+pub fn boot_time() -> Option<u64> {
+    std::fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("btime "))?
+        .trim()
+        .parse()
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

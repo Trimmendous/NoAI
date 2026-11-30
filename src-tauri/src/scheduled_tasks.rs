@@ -297,6 +297,16 @@ pub struct ScheduledTasks {
     journal: Mutex<Journal>,
 }
 
+/// Why a run was still marked running when Noai started: the computer
+/// restarted (or lost power) after it began, or Noai itself stopped.
+pub fn interrupted_cause(booted: Option<u64>, started_at: u64) -> &'static str {
+    if booted.is_some_and(|boot| started_at > 0 && boot > started_at) {
+        "The computer restarted or lost power during this run."
+    } else {
+        "Noai stopped during this run (it was quit, crashed or was updated)."
+    }
+}
+
 impl ScheduledTasks {
     pub fn open_in_dir(dir: &Path) -> Result<Self, String> {
         fs::create_dir_all(dir).map_err(|error| error.to_string())?;
@@ -308,11 +318,14 @@ impl ScheduledTasks {
             Err(error) => return Err(format!("Cannot read scheduled tasks: {error}")),
         };
         let mut changed = false;
+        let booted = crate::platform::boot_time();
         for run in &mut journal.runs {
             if run.status == "running" {
                 run.status = "needs_attention".into();
-                run.result =
-                    Some("Noai closed during this run. Review its output before retrying.".into());
+                run.result = Some(format!(
+                    "{} Review its output before retrying.",
+                    interrupted_cause(booted, run.started_at)
+                ));
                 run.finished_at = Some(now());
                 changed = true;
             }
@@ -326,9 +339,18 @@ impl ScheduledTasks {
                         .any(|run| run.run_id == id && run.status == "waiting")
                 });
                 if !waiting {
+                    let started = task.last_run_id.as_deref().and_then(|id| {
+                        journal
+                            .runs
+                            .iter()
+                            .find(|run| run.run_id == id)
+                            .map(|run| run.started_at)
+                    });
                     task.status = "needs_attention".into();
-                    task.last_result =
-                        Some("Noai closed during this run. Review before scheduling again.".into());
+                    task.last_result = Some(format!(
+                        "{} Review before scheduling again.",
+                        interrupted_cause(booted, started.unwrap_or(0))
+                    ));
                     changed = true;
                 }
             }
@@ -1145,6 +1167,13 @@ fn save(path: &Path, journal: &Journal) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn interrupted_runs_say_whether_the_computer_restarted() {
+        assert!(super::interrupted_cause(Some(2_000), 1_000).contains("computer restarted"));
+        assert!(super::interrupted_cause(Some(500), 1_000).contains("Noai stopped"));
+        assert!(super::interrupted_cause(None, 1_000).contains("Noai stopped"));
+    }
+
     use super::*;
 
     #[test]

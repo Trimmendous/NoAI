@@ -25,8 +25,8 @@ import { initChanges } from './components/changes.js';
 import { createSplash } from './components/splash.js';
 import { setSummaryReader } from './components/summary.js';
 import { initHelp, sectionForView, HELP_SECTIONS } from './components/help.js';
-import { getAutomation, setAutomation, listChanges, changeDiff, reviewChange, readSummary } from './services/bridge.js';
-setSummaryReader(readSummary);
+import { getAutomation, setAutomation, listChanges, changeDiff, reviewChange, readSummary, openSummaryWindow } from './services/bridge.js';
+setSummaryReader(readSummary, isNative() ? (dirs, title) => openSummaryWindow(dirs, title).catch(error => toast(String(error.message || error), 'error')) : null);
 import { setPluginThemes } from './core/theme.js';
 import { normalizeMetrics, summarizeMetrics, outcomeTotals } from './core/metrics.js';
 import { listPlugins, setPluginEnabled, createExamplePlugin, openPluginsFolder, deletePlugin } from './services/bridge.js';
@@ -162,7 +162,7 @@ function setView(next) {
     const heading = view === 'chat' ? '' : document.querySelector(`#view-${view} h2`)?.textContent.trim();
     settingsReturn = { view, hash: location.hash, title: heading || $('#main-title').textContent };
   }
-  if (next !== 'session' && location.hash.startsWith('#session=')) history.replaceState({}, '', next === 'sessions' ? '#sessions' : `#${next}`);
+  if (!['session', 'session-conversation'].includes(next) && location.hash.startsWith('#session=')) history.replaceState({}, '', next === 'sessions' ? '#sessions' : `#${next}`);
   viewScroll.set(view, $('.main-content').scrollTop);
   view = next;
   setSidebar(false);
@@ -250,14 +250,14 @@ async function loadModels(harness) {
 function render() {
   const state = store.getState();
   const conversation = active();
-  for (const name of ['home', 'chat', 'help', 'changes', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
+  for (const name of ['home', 'chat', 'help', 'changes', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
   document.querySelectorAll('.nav-item[data-view]').forEach(button => {
-    const selected = button.dataset.view === view || view === 'session' && button.dataset.view === 'sessions' || ['job', 'job-conversation'].includes(view) && button.dataset.view === 'jobs';
+    const selected = button.dataset.view === view || ['session', 'session-conversation'].includes(view) && button.dataset.view === 'sessions' || ['job', 'job-conversation'].includes(view) && button.dataset.view === 'jobs';
     button.classList.toggle('is-active', selected);
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
-  $('#main-title').textContent = view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : view === 'session' ? 'Session' : 'Activity';
+  $('#main-title').textContent = view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
   // The chat box shows the folder this chat works in (or new chats will).
   const chatFolder = conversation ? conversation.projectPath : state.projectPath;
   $('#project-label').textContent = folderName(chatFolder);

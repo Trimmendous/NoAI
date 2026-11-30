@@ -181,6 +181,23 @@ pub fn notify(title: &str, body: &str) {
         .spawn();
 }
 
+/// When the computer last started (Unix seconds), from `sysctl kern.boottime`.
+pub fn boot_time() -> Option<u64> {
+    let output = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "kern.boottime"])
+        .output()
+        .ok()?;
+    // "{ sec = 1795042239, usec = 48919 } Wed Nov 18 17:50:39 2026"
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.split("sec =")
+        .nth(1)?
+        .split(',')
+        .next()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -248,3 +248,9 @@ pub fn notify(title: &str, body: &str) {
         .stderr(Stdio::null())
         .spawn();
 }
+
+/// When the computer last started. Not read on Windows yet, so an interrupted
+/// run is described without telling a restart from Noai stopping.
+pub fn boot_time() -> Option<u64> {
+    None
+}

@@ -3,8 +3,6 @@
 .sessions-search { flex: 1 1 260px; }
 .sessions-search input { width: 100%; }
 .sessions-toolbar select { min-height: 36px; }
-.sessions-list-meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 18px 4px 10px; color: var(--ink-muted); font-size: 12px; }
-#sessions-count { color: var(--ink-soft); font-weight: 600; }
 .sessions-table-wrap { overflow-x: auto; }
 .sessions-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
 .sessions-table th { padding: 11px 16px; border-bottom: 1px solid var(--line); color: var(--ink-muted); background: transparent; font-size: 12px; font-weight: 500; white-space: nowrap; }
@@ -68,3 +66,10 @@
 .sessions-filter-bar { flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .sessions-filter-bar select { max-width: 240px; }
 .sessions-filter-bar label { flex: none; margin: 0; }
+
+/* A conversation on its own page: Top and Bottom float at the lower right while it scrolls. */
+.conversation-jump { position: sticky; bottom: 16px; z-index: 11; display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; pointer-events: none; }
+.conversation-jump button { display: inline-flex; align-items: center; gap: 5px; box-shadow: var(--card-shadow); pointer-events: auto; }
+.conversation-jump svg { width: 13px; height: 13px; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#session-load-earlier { display: block; margin: 0 auto 24px; }
+#session-load-earlier[hidden] { display: none; }

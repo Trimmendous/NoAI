@@ -65,6 +65,22 @@ export function outcomeTotals(counts) {
   const ok=answered(counts)+counts.toolOk, errors=counts.toolError+counts.connection+counts.rateLimit+counts.apiError+(counts.refusal || 0);
   return {ok,errors,rate:ok+errors ? ok/(ok+errors) : null};
 }
+/**
+ * Each session's calls and failures, keyed `harness:sessionId`: model responses
+ * and tool calls that worked, against failed tools, refusals and API errors.
+ */
+export function sessionOutcomes(rows) {
+  const sessions = new Map();
+  for (const row of rows) {
+    if (!row.sessionId) continue;
+    const key = `${row.harness}:${row.sessionId}`;
+    if (!sessions.has(key)) sessions.set(key, emptyOutcomes());
+    const counts = sessions.get(key);
+    if (row.reported) counts.responses++;
+    if (row.type === 'outcome' && OUTCOME_KEYS[row.outcome]) counts[OUTCOME_KEYS[row.outcome]]++;
+  }
+  return new Map([...sessions].map(([key, counts]) => [key, outcomeTotals(counts)]));
+}
 export function summarizeMetrics(rows, {harness='',model='',range='7d'} = {}, now = Date.now()/1000) {
   const matches = row => (!harness || row.harness===harness) && (!model || (row.model || '__default__')===model);
   const eligible = rows.filter(row => Number.isFinite(row.at) && row.at > 0 && row.at <= now && matches(row));

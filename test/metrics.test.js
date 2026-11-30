@@ -56,3 +56,21 @@ test('daily totals use local calendar dates and include cached input without add
   assert.equal(new Date(report.daily[0].at*1000).getHours(),0);
  } finally {if(original===undefined)delete process.env.TZ;else process.env.TZ=original;}
 });
+
+test('each session gets its calls and failures for the error column', async () => {
+  const { sessionOutcomes } = await import('../src/js/core/metrics.js');
+  const { errorPercent } = await import('../src/js/components/sessions.js');
+  const rows = [
+    { harness: 'codex', sessionId: 's1', type: 'usage', reported: true },
+    { harness: 'codex', sessionId: 's1', type: 'outcome', outcome: 'tool_ok' },
+    { harness: 'codex', sessionId: 's1', type: 'outcome', outcome: 'tool_ok' },
+    { harness: 'codex', sessionId: 's1', type: 'outcome', outcome: 'tool_error' },
+    { harness: 'claude', sessionId: 's2', type: 'usage', reported: false },
+  ];
+  const outcomes = sessionOutcomes(rows);
+  assert.deepEqual(outcomes.get('codex:s1'), { ok: 3, errors: 1, rate: 0.75 });
+  assert.equal(errorPercent(outcomes.get('codex:s1')), 25);
+  // No recorded calls: no percentage, rather than a made-up 0%.
+  assert.equal(errorPercent(outcomes.get('claude:s2')), null);
+  assert.equal(errorPercent(undefined), null);
+});

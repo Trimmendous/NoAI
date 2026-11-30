@@ -848,6 +848,23 @@ async fn finish_run(
             (Some(text), None) => Some(text),
             (None, structured) => structured,
         };
+        // No internet, a dropped connection or the service being down: try again
+        // after a short wait, longer with each attempt, like a timed limit.
+        let timed_quota = timed_quota.or_else(|| {
+            terminal
+                .text
+                .as_deref()
+                .filter(|message| adapters::connection_failure(message))
+                .map(|message| {
+                    let attempts = scheduler.job(&request.run_id).map_or(1, |job| job.attempts);
+                    let first_line = message.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+                    let detail: String = first_line.chars().take(160).collect();
+                    (
+                        adapters::connection_retry_at(attempts, scheduler::now_epoch()),
+                        format!("{}: the agent couldn’t reach its service ({detail}). Noai will try again automatically.", adapters::CONNECTION_REASON),
+                    )
+                })
+        });
         if let Some((reset_at, reason)) = timed_quota {
             let retry_at = scheduler::after_reset(reset_at);
             if let Some(fingerprint) = start_fingerprint {
@@ -890,10 +907,14 @@ async fn finish_run(
                         }
                     }
                 } else {
-                    terminal = RunEvent::new(request, "error", Some("Timed limit detected, but this run has activity and no native session to resume safely".into()));
+                    terminal = RunEvent::new(request, "error", Some("Automatic retry skipped: this run did work but left no saved session to continue safely".into()));
                 }
             } else {
-                terminal = RunEvent::new(request, "error", Some("Timed limit detected, but account identity could not be verified for automatic resume".into()));
+                terminal = RunEvent::new(
+                    request,
+                    "error",
+                    Some("Automatic retry skipped: the account couldn’t be verified".into()),
+                );
             }
         }
     }

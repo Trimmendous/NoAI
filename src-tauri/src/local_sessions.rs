@@ -231,6 +231,9 @@ fn with_subagents(index: &BTreeMap<String, Entry>) -> Vec<Value> {
         })
         .collect()
 }
+/// Messages per page of a session's conversation.
+const PAGE: usize = 100;
+
 fn detail(id: String, offset: usize) -> Result<Value, String> {
     let entry = INDEX
         .get_or_init(Default::default)
@@ -251,6 +254,7 @@ fn detail(id: String, offset: usize) -> Result<Value, String> {
     let mut messages = Vec::new();
     let mut skipped = 0;
     let mut more = false;
+    let mut total = 0;
     let mut parse_errors = 0;
     for line in BufReader::new(file).lines() {
         let line = line.map_err(|error| error.to_string())?;
@@ -259,13 +263,15 @@ fn detail(id: String, offset: usize) -> Result<Value, String> {
             continue;
         };
         if let Some(message) = message(&entry.harness, &value) {
+            // Every message is counted, so a reader can open on the last page.
+            total += 1;
             if skipped < offset {
                 skipped += 1;
                 continue;
             }
-            if messages.len() == 100 {
+            if messages.len() == PAGE {
                 more = true;
-                break;
+                continue;
             }
             messages.push(message);
         }
@@ -296,7 +302,7 @@ fn detail(id: String, offset: usize) -> Result<Value, String> {
         Vec::new()
     };
     Ok(
-        json!({"session":entry.summary,"messages":messages,"nextOffset":if more {Some(offset + messages.len())} else {None},"records":metrics,"parseErrors":parse_errors}),
+        json!({"session":entry.summary,"messages":messages,"nextOffset":if more {Some(offset + messages.len())} else {None},"total":total,"records":metrics,"parseErrors":parse_errors}),
     )
 }
 #[tauri::command]
@@ -388,9 +394,11 @@ mod tests {
         let first = detail(id.clone(), 0).unwrap();
         assert_eq!(first["messages"].as_array().unwrap().len(), 100);
         assert_eq!(first["nextOffset"], 100);
+        assert_eq!(first["total"], 102);
         let last = detail(id.clone(), 100).unwrap();
         assert_eq!(last["messages"].as_array().unwrap().len(), 2);
         assert!(last["nextOffset"].is_null());
+        assert_eq!(last["total"], 102);
         INDEX.get().unwrap().lock().unwrap().remove(&id);
         fs::remove_dir_all(dir).unwrap();
     }
