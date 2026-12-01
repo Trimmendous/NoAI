@@ -16,7 +16,7 @@ export function countdown(seconds) {
   return `${sec}s`;
 }
 
-const duration = seconds => {
+export const duration = seconds => {
   const s = Math.max(0, Math.round(seconds));
   if (s >= 86400) return `${Math.round(s / 3600 / 24 * 10) / 10} days`;
   if (s >= 3600) { const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60); return m ? `${h} h ${m} min` : `${h} h`; }

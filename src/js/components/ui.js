@@ -74,7 +74,10 @@ export function agentLogo(id) {
     const svg = `logos/${id}.svg`;
     try {
       const response = await fetch(svg);
-      if (response.ok) return { url: svg, mono: isMonochromeSvg(await response.text()) };
+      // The packaged app answers a missing file with index.html (200 OK), so
+      // only an actual SVG counts as a logo.
+      const text = response.ok ? await response.text() : '';
+      if (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text)) return { url: svg, mono: isMonochromeSvg(text) };
     } catch { /* fall through to PNG */ }
     const png = `logos/${id}.png`;
     return await probe(png) ? { url: png, mono: false } : null;

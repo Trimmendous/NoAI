@@ -2,6 +2,7 @@ import { element, basename, timeLabel } from './dom.js';
 import { buildProviderCards } from '../services/providers.js';
 import { getHarness } from '../core/catalog.js';
 import { countdown } from './jobs.js';
+import { duration, windowPace } from './plans.js';
 import { agentTile, group, icon, pill, row, tile } from './ui.js';
 
 /** "Resets in 2h 5m" when soon, otherwise "Resets Tue 9:00 PM". */
@@ -103,9 +104,10 @@ function moreMenu(label, items) {
 const amount = value => Math.round(value).toLocaleString();
 
 /**
- * One bar per usage window: its name, the one number you act on (what's left),
- * and when it resets. Windows that share a reset and a trailing " · kind"
- * (Gemini's "model · requests today") sit under one heading instead.
+ * One bar per usage window: its name, how much is used (the bar fills up from
+ * empty, like the Dashboard's plans), when it resets and, when the provider
+ * reports the window's length, when it runs out at the current pace. Windows
+ * that share a reset and a trailing " · kind" (Gemini's "model · requests today") sit under one heading instead.
  */
 function usageBars(windows, detail) {
   const list = element('div', 'account-bars');
@@ -118,27 +120,35 @@ function usageBars(windows, detail) {
     list.append(element('p', 'account-bars-heading', windows[0].resetsAt ? `${heading} · ${resetLabel(windows[0].resetsAt).toLowerCase()}` : heading));
   }
   for (const window of windows) {
-    const left = Number.isFinite(window.usedPercent) ? 100 - Math.max(0, Math.min(100, window.usedPercent)) : null;
+    const used = Number.isFinite(window.usedPercent) ? Math.max(0, Math.min(100, window.usedPercent)) : null;
     const hasCount = Number.isFinite(window.remaining) && Number.isFinite(window.limit);
-    const number = hasCount ? `${amount(window.remaining)} of ${amount(window.limit)}`
-      : left !== null ? `${Math.round(left)}% left`
+    const number = used !== null ? `${Math.round(used)}% used`
+      : hasCount ? `${amount(window.limit - window.remaining)} of ${amount(window.limit)} used`
         : Number.isFinite(window.remaining) ? `${amount(window.remaining)}${window.unit ? ` ${window.unit}` : ''} left` : 'Not reported';
-    const item = element('div', `account-bar${left === null ? '' : left <= 0 ? ' is-empty' : left < 20 ? ' is-low' : ''}`);
+    const item = element('div', `account-bar${used === null ? '' : used >= 100 ? ' is-empty' : used >= 90 ? ' is-bad' : used >= 75 ? ' is-low' : ''}`);
     const label = grouped ? window.label.slice(0, window.label.lastIndexOf(' · ')) : window.label;
     item.append(element('span', 'account-bar-label', label), element('span', 'account-bar-number', number));
-    if (left !== null) {
+    const pace = used !== null ? windowPace(window, Date.now() / 1000) : null;
+    if (used !== null) {
       const track = element('span', 'account-bar-track');
       track.setAttribute('role', 'meter');
-      track.setAttribute('aria-label', `${window.label}: ${Math.round(left)}% left`);
+      track.setAttribute('aria-label', `${window.label}: ${Math.round(used)}% used`);
       track.setAttribute('aria-valuemin', '0');
       track.setAttribute('aria-valuemax', '100');
-      track.setAttribute('aria-valuenow', String(Math.round(left)));
+      track.setAttribute('aria-valuenow', String(Math.round(used)));
       const fill = element('i', '');
-      fill.style.width = `${left}%`;
+      fill.style.width = `${used}%`;
       track.append(fill);
+      // How far through the window you are, as on the Dashboard.
+      if (pace.elapsed !== null) {
+        const mark = element('span', 'account-bar-time');
+        mark.style.left = `${pace.elapsed * 100}%`;
+        track.append(mark);
+      }
       item.append(track);
     }
-    if (!grouped && window.resetsAt) item.append(element('span', 'account-bar-meta', resetLabel(window.resetsAt)));
+    const meta = [!grouped && window.resetsAt ? resetLabel(window.resetsAt) : '', pace?.runsOutIn != null ? `runs out in about ${duration(pace.runsOutIn)} at this pace` : ''].filter(Boolean).join(' · ');
+    if (meta) item.append(element('span', `account-bar-meta${pace?.runsOutIn != null ? ' is-pace' : ''}`, meta[0].toUpperCase() + meta.slice(1)));
     if (window.resetsAt) item.title = `Resets ${new Date(window.resetsAt * 1000).toLocaleString()}`;
     list.append(item);
   }
