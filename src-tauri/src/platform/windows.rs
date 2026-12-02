@@ -216,6 +216,42 @@ pub fn disable_wake() -> Result<(), String> {
     }
 }
 
+/// Installers Windows can use, best first: an .msi, then a setup .exe.
+pub fn installer_rank(name: &str) -> Option<u8> {
+    let name = name.to_ascii_lowercase();
+    if name.ends_with(".msi") {
+        Some(2)
+    } else if name.ends_with("-setup.exe") || name.ends_with("_setup.exe") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Starts the downloaded installer (Windows asks to approve it as usual).
+pub fn open_installer(path: &Path) -> std::io::Result<()> {
+    let msi = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("msi"));
+    let mut command = if msi {
+        let mut command = Command::new("msiexec");
+        command.arg("/i").arg(path);
+        command
+    } else {
+        Command::new(path)
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+}
+
+/// WebView2 already checks spelling in text fields with the Windows spell
+/// checker, so there is nothing to turn on.
+pub fn enable_spellcheck() {}
+
 /// A Windows toast, shown through PowerShell's registered app identity.
 pub fn notify(title: &str, body: &str) {
     let xml = |text: &str| {

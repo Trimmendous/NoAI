@@ -10,6 +10,9 @@ import { agentColor, agentLogo, agentTile } from './ui.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const WIDTH = 760;
+const HEIGHT = 260; // the sky never grows: flocks take turns crossing it
+const AIRBORNE = 3; // most flocks in the sky at once
+const ENTRY_GAP = 140; // a new flock waits until the last one is this far in
 const SIZE = 1.5; // every bird and gap, so flocks read at card width
 const compact = value => Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 
@@ -128,14 +131,14 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
   details.setAttribute('role', 'dialog');
   details.setAttribute('aria-live', 'polite');
   const toolbar = element('div', 'flock-toolbar');
-  const hint = element('span', 'flock-hint', 'Select a bird to pause and see its model.');
+  const restingHint = flocks.length > AIRBORNE ? `${flocks.length} agents take turns flying across. Select a bird to pause and see its model.` : 'Select a bird to pause and see its model.';
+  const hint = element('span', 'flock-hint', restingHint);
   const pauseButton = element('button', 'secondary-button flock-pause');
   pauseButton.type = 'button';
   toolbar.append(hint, pauseButton);
 
   let userPaused = reducedMotion, selected = null, t = 0, last = performance.now();
   const flying = [];
-  let y = 24;
 
   flocks.forEach((flock, index) => {
     const { agent, models } = flock;
@@ -172,11 +175,13 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
     lane.append(tag);
     lanes.append(lane);
 
-    const span = ranks * gap + 60;
-    flying.push({ lane, birds, agent, species, y: y + half, x: 80 + ((index * 233) % (WIDTH - 120)), span, phase: index * 1.7, hover: false });
+    // A big flock is shrunk to fit the sky's height (with room for its label and bobbing).
+    const fit = Math.min(1, (HEIGHT - 56) / (half * 2));
+    const span = (ranks * gap + 60) * fit;
+    flying.push({ lane, birds, agent, species, fit, half: half * fit, y: HEIGHT / 2, x: -WIDTH, span, phase: index * 1.7, hover: false, airborne: false });
+    lane.style.display = 'none';
     lane.addEventListener('pointerenter', () => { flying[index].hover = true; });
     lane.addEventListener('pointerleave', () => { flying[index].hover = false; });
-    y += half * 2 + 8;
 
     void agentLogo(agent.id).then(logo => {
       for (const bird of birds) bird.node.append(drawBird(species, { logo, delay: bird.delay }));
@@ -187,10 +192,9 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
     });
   });
 
-  const height = Math.max(240, y + 16);
-  sky.setAttribute('viewBox', `0 0 ${WIDTH} ${height}`);
-  for (let i = 0; i < Math.max(3, Math.round(height / 110)); i++) {
-    const cx = 60 + ((i * 271) % (WIDTH - 120)), cy = 30 + ((i * 137) % Math.max(1, height - 60));
+  sky.setAttribute('viewBox', `0 0 ${WIDTH} ${HEIGHT}`);
+  for (let i = 0; i < 4; i++) {
+    const cx = 60 + ((i * 271) % (WIDTH - 120)), cy = 30 + ((i * 137) % (HEIGHT - 60));
     clouds.append(svg('ellipse', { cx, cy, rx: 70, ry: 13 }), svg('ellipse', { cx: cx + 36, cy: cy - 9, rx: 38, ry: 11 }));
   }
 
@@ -222,7 +226,7 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
     for (const flock of flying) flock.lane.classList.remove('is-dimmed');
     details.hidden = true;
     details.replaceChildren();
-    hint.textContent = 'Select a bird to pause and see its model.';
+    hint.textContent = restingHint;
     setPaused();
   }
 
@@ -324,6 +328,47 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
     ];
   }
 
+  // Taking turns: a few flocks fly at once, each at its own height; one that
+  // leaves on the right waits at the back of the line while the next comes in.
+  const waiting = [];
+  let lastLaunched = null;
+  function altitude(flock) {
+    const low = flock.half + 30, high = HEIGHT - flock.half - 12;
+    if (high <= low) return HEIGHT / 2;
+    const others = flying.filter(item => item.airborne && item !== flock).map(item => item.y);
+    let best = low + Math.random() * (high - low), bestDistance = -1;
+    for (let i = 0; i < 12; i++) {
+      const y = low + Math.random() * (high - low);
+      const distance = others.length ? Math.min(...others.map(other => Math.abs(other - y))) : 0;
+      if (distance > bestDistance) { best = y; bestDistance = distance; }
+    }
+    return best;
+  }
+  function launch(flock, x) {
+    flock.airborne = true;
+    flock.x = x;
+    flock.y = altitude(flock);
+    flock.lane.style.display = '';
+    lastLaunched = flock;
+  }
+  function land(flock) {
+    flock.airborne = false;
+    flock.lane.style.display = 'none';
+    waiting.push(flock);
+  }
+  // Start with the first few already across the sky, spread out, so it isn't empty.
+  const first = Math.min(AIRBORNE, flying.length);
+  flying.forEach((flock, index) => {
+    if (index < first) launch(flock, WIDTH * (.82 - index * (.7 / first)) + flock.span * .3);
+    else waiting.push(flock);
+  });
+  function schedule() {
+    for (const flock of flying) if (flock.airborne && flock.lane !== selected?.lane && flock.x - flock.span > WIDTH + 40) land(flock);
+    const airborne = flying.filter(flock => flock.airborne).length;
+    const roomToEnter = !lastLaunched || !lastLaunched.airborne || lastLaunched.x - lastLaunched.span > ENTRY_GAP;
+    if (waiting.length && airborne < AIRBORNE && roomToEnter) launch(waiting.shift(), -20);
+  }
+
   sky.addEventListener('click', clear);
   pauseButton.addEventListener('click', () => { userPaused = !userPaused; setPaused(); });
   card.addEventListener('keydown', event => { if (event.key === 'Escape' && selected) { event.stopPropagation(); clear(); } });
@@ -331,7 +376,8 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
 
   function draw() {
     for (const flock of flying) {
-      flock.lane.setAttribute('transform', `translate(${flock.x.toFixed(1)} ${(flock.y + Math.sin(t * .4 + flock.phase) * 8).toFixed(1)})`);
+      if (!flock.airborne) continue;
+      flock.lane.setAttribute('transform', `translate(${flock.x.toFixed(1)} ${(flock.y + Math.sin(t * .4 + flock.phase) * 8).toFixed(1)}) scale(${flock.fit.toFixed(3)})`);
       for (const bird of flock.birds) bird.node.setAttribute('transform', `translate(${bird.x.toFixed(1)} ${(bird.y + Math.sin(t * 2.2 + bird.phase) * 1.6).toFixed(2)}) scale(${(bird.scale * SIZE).toFixed(2)})`);
     }
   }
@@ -343,10 +389,8 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
     last = now;
     if (!userPaused && !selected && card.offsetParent !== null) {
       t += dt;
-      for (const flock of flying) {
-        flock.x += flock.species.speed * (flock.hover ? .3 : 1) * dt;
-        if (flock.x - flock.span > WIDTH + 40) flock.x = -40;
-      }
+      for (const flock of flying) if (flock.airborne) flock.x += flock.species.speed * (flock.hover ? .3 : 1) * dt;
+      schedule();
       draw();
     }
     requestAnimationFrame(frame);

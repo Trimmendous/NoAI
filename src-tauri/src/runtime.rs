@@ -50,6 +50,20 @@ pub async fn start_run(app: AppHandle, request: RunRequest) -> Result<(), String
     .map_err(|e| e.to_string())?
 }
 
+/// Answers a chat's approval question (Allow, Deny…) through the daemon.
+#[tauri::command]
+pub fn respond_approval(
+    app: AppHandle,
+    run_id: String,
+    request_id: Value,
+    option_id: String,
+) -> Result<(), String> {
+    ipc::request(
+        &app,
+        json!({"command":"respond_approval","run_id":run_id,"request_id":request_id,"option_id":option_id}),
+    )
+}
+
 #[tauri::command]
 pub fn cancel_run(app: AppHandle, run_id: String) -> Result<(), String> {
     ipc::request(&app, json!({"command":"cancel_run", "run_id":run_id}))
@@ -174,6 +188,18 @@ pub async fn delete_plugin(
 #[tauri::command]
 pub async fn create_example_plugin() -> Result<String, String> {
     off_main(crate::plugins::create_example).await
+}
+
+/// Shows a session's or job run's working directory in Finder / Files /
+/// Explorer. Only an existing absolute folder is opened, never a file.
+#[tauri::command]
+pub fn open_working_directory(path: String) -> Result<(), String> {
+    let dir = std::path::PathBuf::from(&path);
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err("That folder no longer exists.".into());
+    }
+    crate::platform::open_folder(&dir)
+        .map_err(|error| format!("Could not open the folder: {error}"))
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 import { parseLocalTime } from '../core/schedule-time.js';
 import { summaryCard, runFolders } from './summary.js';
+import { workdirRow } from './workdir.js';
 import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel } from '../core/catalog.js';
 import { basename, element } from './dom.js';
 import { renderMarkdown } from './markdown.js';
@@ -103,7 +104,7 @@ function jobTile(kind, status) {
   return tile;
 }
 
-export function initScheduledTasks({ list, create, edit, retry, cancel, pause, resume, getRuns, getResumeJobs, fetchMetrics, ensureProject, getModels, native, getProjectPath, getAutoResume, getCustomModels, getRuntime = () => null, toast, navigate }) {
+export function initScheduledTasks({ list, create, edit, retry, cancel, pause, resume, getRuns, getResumeJobs, fetchMetrics, findSession = async () => null, ensureProject, getModels, native, getProjectPath, getAutoResume, getCustomModels, getRuntime = () => null, toast, navigate }) {
   const form = $('#scheduled-form');
   const listNode = $('#scheduled-list');
   const harnessNode = $('#scheduled-harness');
@@ -146,7 +147,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     return normalizeMetrics(runs.flatMap(run => (run.events || []).map((event, index) => ({
       ...event, id: `${run.runId}:${event.eventId ?? index}`, runId: run.runId,
       harness: run.harness || task.harness, model: event.model || run.model || task.model || '',
-      sessionId: event.resumeId, at: event.at || run.startedAt, tool: event.type === 'activity' ? event.text : undefined,
+      sessionId: event.resumeId, at: event.at || run.startedAt, tool: event.type === 'activity' ? String(event.text || '').split('\n')[0].trim() || undefined : undefined,
     }))));
   }
   const analytics = element('section', 'item-analytics job-analytics');
@@ -565,7 +566,11 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
         className: 'job-run-row',
       });
     });
-    content.replaceChildren(summary, actions, stats, prompt, analytics);
+    // The newest run's SUMMARY.md / README.md and folder, as on a run's own page.
+    const latest = runs[0];
+    const workdir = workdirRow(latest?.worktree?.workdir || latest?.projectPath || task.projectPath || '', latest?.worktree?.workdir ? `Newest run's git worktree of ${latest.projectPath || task.projectPath}` : '');
+    const readme = summaryCard(runFolders(task, latest), { refresh: !!latest && !['running', 'waiting'].includes(latest.status) && latest.finishedAt > Date.now() / 1000 - 60 });
+    content.replaceChildren(summary, actions, stats, prompt, workdir, readme, analytics);
     // The same charts as the Dashboard, for this job only.
     renderItemAnalytics(analytics, jobRows(task, runs, metricsCache), { what: 'this job' });
     void sessionMetrics().then(metrics => { if (analytics.isConnected) renderItemAnalytics(analytics, jobRows(task, runs, metrics), { what: 'this job' }); }).catch(() => {});
@@ -621,15 +626,25 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const prompt = element('details', 'job-prompt');
     prompt.open = promptOpen;
     prompt.append(element('summary', '', run?.prompt != null ? 'Original prompt' : 'Current job prompt'), element('p', 'scheduled-card-instructions', run?.prompt ?? task.prompt));
-    content.replaceChildren(meta, prompt);
+    // Where the agent ran: the run's own worktree when it had one, else the project folder.
+    const project = run?.projectPath || task.projectPath || '';
+    const workdir = workdirRow(run?.worktree?.workdir || project, run?.worktree?.workdir && project ? `Git worktree of ${project}` : '');
+    content.replaceChildren(meta, workdir, prompt);
     if (runErrors.has(task.id)) content.append(element('p', '', runErrors.get(task.id)));
     if (run) {
       const stats = element('section', 'session-stats'); stats.setAttribute('aria-label', 'Session stats');
+      let shown = run, metrics = metricsCache, note = '';
+      const draw = () => { if (stats.isConnected) renderSessionStats(stats, task, shown, metrics, note); };
       renderSessionStats(stats, task, run, metricsCache);
       content.append(stats);
-      void sessionMetrics().then(metrics => {
-        if (stats.isConnected) renderSessionStats(stats, task, run, metrics);
-      }).catch(() => { if (stats.isConnected) renderSessionStats(stats, task, run, [], 'Metrics unavailable; showing saved run data.'); });
+      void sessionMetrics().then(rows => { metrics = rows; draw(); })
+        .catch(() => { metrics = []; note = 'Metrics unavailable; showing saved run data.'; draw(); });
+      // Compactions are counted per provider session, from the agent's own history.
+      const sessionId = [...(run.events || [])].reverse().find(event => event.resumeId)?.resumeId;
+      if (sessionId) void findSession(run.harness || task.harness, sessionId).then(session => {
+        if (session?.compactions == null) return;
+        shown = { ...run, compactions: session.compactions }; draw();
+      }).catch(() => {});
       if (run.result) content.append(element('p', 'scheduled-run-result', run.result));
       // Re-read once the run is over, in case it wrote its summary at the end.
       content.append(summaryCard(runFolders(task, run), { refresh: !['running', 'waiting'].includes(run.status) && run.finishedAt > Date.now() / 1000 - 60 }));

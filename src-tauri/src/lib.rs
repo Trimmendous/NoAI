@@ -18,6 +18,7 @@ mod scheduled_tasks;
 mod scheduler;
 mod storage;
 mod summaries;
+mod updater;
 mod worktrees;
 
 use tauri::Manager;
@@ -27,6 +28,8 @@ use tauri::{
 };
 
 pub fn run() {
+    // Before any webview starts: native spelling underlines in chat boxes.
+    crate::platform::enable_spellcheck();
     tauri::Builder::default()
         // Plugin pages and files: noaiplugin://localhost/<id>/<file>
         .register_uri_scheme_protocol("noaiplugin", |_context, request| {
@@ -66,6 +69,7 @@ pub fn run() {
             projects::ensure_project,
             runtime::start_run,
             runtime::cancel_run,
+            runtime::respond_approval,
             runtime::get_resume_jobs,
             runtime::cancel_resume_job,
             runtime::set_background_mode,
@@ -74,6 +78,12 @@ pub fn run() {
             runtime::get_activity_metrics,
             local_sessions::list_local_sessions,
             local_sessions::get_local_session,
+            local_sessions::find_local_session,
+            runtime::open_working_directory,
+            updater::check_for_update,
+            updater::install_update,
+            updater::list_releases,
+            updater::notify_user,
             runtime::get_job_instructions,
             runtime::set_job_instructions,
             runtime::list_scheduled_tasks,

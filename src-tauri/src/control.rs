@@ -59,6 +59,11 @@ mod unix {
         CancelRun {
             run_id: String,
         },
+        RespondApproval {
+            run_id: String,
+            request_id: serde_json::Value,
+            option_id: String,
+        },
         ResumeJobs,
         CancelResumeJob {
             job_id: String,
@@ -331,7 +336,7 @@ mod unix {
                 let kind = event.payload["type"].as_str()?;
                 if !matches!(kind, "session" | "usage" | "activity" | "done" | "error" | "waiting") { return None; }
                 let p = &event.payload;
-                Some(json!({"id":event.sequence,"at":event.at,"runId":p["runId"],"eventId":p["eventId"],"harness":p["harness"],"model":p["model"],"type":kind,"sessionId":p["resumeId"],"usage":p["usage"],"cancelled":p["text"] == "Cancelled","tool":if kind == "activity" {p["text"].clone()} else {Value::Null}}))
+                Some(json!({"id":event.sequence,"at":event.at,"runId":p["runId"],"eventId":p["eventId"],"harness":p["harness"],"model":p["model"],"type":kind,"sessionId":p["resumeId"],"usage":p["usage"],"cancelled":p["text"] == "Cancelled","tool":if kind == "activity" {tool_name(&p["text"])} else {Value::Null}}))
             }).collect();
             drop(buffer);
             crate::local_metrics::merge(rows)
@@ -500,6 +505,13 @@ mod unix {
                 result(handle.block_on(engine::start_run(engine, request)))
             }
             Request::CancelRun { run_id } => result(engine::cancel_run(engine, run_id)),
+            Request::RespondApproval {
+                run_id,
+                request_id,
+                option_id,
+            } => result(engine::respond_approval(
+                engine, run_id, request_id, option_id,
+            )),
             Request::ResumeJobs => json!({"ok": true, "data": engine::get_resume_jobs(engine)}),
             Request::CancelResumeJob { job_id } => {
                 result(engine::cancel_resume_job(engine, job_id))
@@ -525,6 +537,16 @@ mod unix {
                 json!({"ok":true,"data":null})
             }
         }
+    }
+
+    /// A tool step's name: the first line of its text ("Shell" from
+    /// "Shell\necho hi"), so tool counts group by tool, not by command.
+    fn tool_name(text: &Value) -> Value {
+        text.as_str()
+            .and_then(|text| text.lines().next())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map_or(Value::Null, |name| json!(name))
     }
 
     fn result<T: Serialize>(value: Result<T, String>) -> Value {
@@ -557,6 +579,7 @@ mod unix {
                     usage: None,
                     harness: None,
                     model: None,
+                    approval: None,
                 })
             };
             sink(event("text", Some("Saved output".into())));

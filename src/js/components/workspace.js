@@ -50,7 +50,7 @@ export function dropZone(rect, x, y) {
   return edges[0][1] < .25 ? edges[0][0] : 'center';
 }
 
-export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRunning, onFocus, onNewChat, isDetached = () => false, onTearOff = () => {}, onShowDetached = () => {}, onDock = () => {} }) {
+export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRunning, onFocus, onNewChat, isDetached = () => false, onTearOff = () => {}, onShowDetached = () => {}, onDock = () => {}, onRename = () => {}, onTogglePin = () => {} }) {
   let state = load();
   const renderers = new Map(); // pane id -> { el, messages, render }
   let signature = '';
@@ -238,9 +238,66 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
     layoutEl.classList.toggle('is-split', list.length > 1);
   }
 
+  /** Rename in place: the tab's title becomes a text field (Enter saves, Escape cancels). */
+  function renameInTab(tab, conversation) {
+    const title = tab.querySelector('.chat-tab-title');
+    if (!title) return;
+    const input = element('input', 'chat-tab-rename');
+    input.type = 'text'; input.value = conversation.title; input.maxLength = 120;
+    input.setAttribute('aria-label', 'Chat name');
+    let done = false;
+    const finish = save => {
+      if (done) return; done = true;
+      const value = input.value.replace(/\s+/g, ' ').trim();
+      if (save && value && value !== conversation.title) onRename(conversation.id, value);
+      else drawTabs(getState().conversations);
+    };
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+      else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+      event.stopPropagation();
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('click', event => event.stopPropagation());
+    title.replaceWith(input);
+    tab.draggable = false;
+    input.focus(); input.select();
+  }
+
+  let menu = null;
+  function closeMenu() { menu?.remove(); menu = null; }
+  /** Right-click a tab: rename, pin, open in a window, close. */
+  function openTabMenu(event, tab, conversation) {
+    event.preventDefault();
+    closeMenu();
+    menu = element('div', 'project-menu tab-menu');
+    menu.setAttribute('role', 'menu');
+    const item = (label, action) => {
+      const button = element('button', 'project-menu-item tab-menu-item', label);
+      button.type = 'button'; button.setAttribute('role', 'menuitem');
+      button.addEventListener('click', () => { closeMenu(); action(); });
+      menu.append(button);
+    };
+    item('Rename…', () => renameInTab(tab, conversation));
+    item(conversation.pinned ? 'Unpin' : 'Pin', () => onTogglePin(conversation.id));
+    if (!isDetached(conversation.id)) item('Open in new window', () => onTearOff(conversation.id));
+    if (!conversation.pinned) item('Close tab', () => closeTab(conversation.id));
+    document.body.append(menu);
+    const { innerWidth, innerHeight } = window, rect = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(event.clientX, innerWidth - rect.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(event.clientY, innerHeight - rect.height - 8))}px`;
+    menu.querySelector('button')?.focus();
+  }
+  document.addEventListener('pointerdown', event => { if (menu && !menu.contains(event.target)) closeMenu(); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenu(); });
+  window.addEventListener('blur', closeMenu);
+
   function drawTabs(conversations) {
     const focused = focusedPane();
     const fragment = document.createDocumentFragment();
+    // Pinned chats come first and always keep a tab.
+    const pinned = conversations.filter(item => item.pinned).map(item => item.id);
+    state.tabs = [...pinned, ...state.tabs.filter(id => !pinned.includes(id))];
     for (const id of state.tabs) {
       const conversation = conversations.find(item => item.id === id);
       if (!conversation) continue;
@@ -252,6 +309,7 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
       open.type = 'button';
       open.title = detached ? `${conversation.title} — open in its own window` : `${conversation.title} — drag onto a pane to split, or out of the window to open it on its own`;
       if (isRunning(id)) open.append(element('span', 'chat-tab-dot'));
+      if (conversation.pinned) tab.classList.add('is-pinned');
       open.append(element('span', 'chat-tab-title', titleOf(conversation)));
       if (detached) open.append(element('span', 'chat-tab-window', '↗'));
       open.addEventListener('click', () => {
@@ -259,10 +317,23 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
         const shown = paneShowing(id);
         if (shown) setFocus(shown.id); else show(focused.id, id);
       });
-      const close = element('button', 'chat-tab-close', '×');
+      open.addEventListener('dblclick', event => { event.preventDefault(); renameInTab(tab, conversation); });
+      tab.addEventListener('contextmenu', event => openTabMenu(event, tab, conversation));
+      // A pinned tab has a pin in place of ×: clicking it unpins.
+      const close = element('button', conversation.pinned ? 'chat-tab-close chat-tab-pin' : 'chat-tab-close', conversation.pinned ? '' : '×');
       close.type = 'button';
-      close.setAttribute('aria-label', `Close ${conversation.title}`);
-      close.addEventListener('click', () => closeTab(id));
+      if (conversation.pinned) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+        path.setAttribute('d', 'M9 4h6l-1 6 3 3v1H7v-1l3-3zM12 14v6');
+        svg.append(path); close.append(svg);
+        close.setAttribute('aria-label', `Unpin ${conversation.title}`);
+        close.title = 'Pinned · click to unpin';
+        close.addEventListener('click', () => onTogglePin(id));
+      } else {
+        close.setAttribute('aria-label', `Close ${conversation.title}`);
+        close.addEventListener('click', () => closeTab(id));
+      }
       tab.append(open, close);
       makeDraggable(tab, id);
       fragment.append(tab);

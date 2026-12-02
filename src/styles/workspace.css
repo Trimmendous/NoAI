@@ -15,6 +15,12 @@
 .chat-tab-close { flex: none; width: 22px; height: 22px; margin-right: 5px; border: 0; border-radius: 6px; color: var(--ink-muted); background: transparent; font-size: 15px; line-height: 1; opacity: 0; }
 .chat-tab:hover .chat-tab-close, .chat-tab.is-active .chat-tab-close, .chat-tab-close:focus-visible { opacity: 1; }
 .chat-tab-close:hover { color: var(--ink); background: var(--fill-hover); }
+.chat-tab-pin { display: inline-flex; align-items: center; justify-content: center; opacity: 1; color: var(--accent); }
+.chat-tab-pin svg { width: 13px; height: 13px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.chat-tab.is-pinned { flex-basis: 170px; }
+.chat-tab-rename { flex: 1; min-width: 0; margin: 4px 0 4px 8px; padding: 3px 6px; border: 0; border-radius: 6px; outline: 2px solid var(--focus); color: var(--ink); background: var(--surface); font: inherit; font-size: 12.5px; }
+.tab-menu { width: 190px; }
+.tab-menu-item { padding: 7px 10px; font-size: 12.5px; }
 .chat-tab-new { flex: none; width: 30px; height: 30px; margin: 0 0 3px 4px; border: 0; border-radius: 8px; color: var(--ink-muted); background: transparent; font-size: 18px; }
 .chat-tab-new:hover { color: var(--ink); background: var(--fill); }
 .chat-tab[draggable='true'] { cursor: grab; }
@@ -76,7 +82,7 @@ body.is-dragging-chat .chat-pane > * { pointer-events: none; }
   body.sidebar-collapsed .sidebar { flex-basis: 64px; padding-inline: 8px; overflow-x: hidden; }
   body.sidebar-collapsed .sidebar .nav-item span, body.sidebar-collapsed .nav-group-label, body.sidebar-collapsed .conversation-section,
   body.sidebar-collapsed .project-copy, body.sidebar-collapsed .project-chevron, body.sidebar-collapsed #runtime-label,
-  body.sidebar-collapsed .version-button, body.sidebar-collapsed .wordmark-prompt { display: none; }
+  body.sidebar-collapsed .version-button, body.sidebar-collapsed .wordmark-prompt, body.sidebar-collapsed .github-link, body.sidebar-collapsed .sidebar-chats { display: none; }
   body.sidebar-collapsed .nav-item { justify-content: center; padding-inline: 0; }
   body.sidebar-collapsed .nav-group-label + .nav-item, body.sidebar-collapsed .primary-nav .nav-item:first-of-type { margin-top: 8px; }
   body.sidebar-collapsed .brand-row { flex-direction: column; justify-content: center; gap: 10px; padding: 0; }
@@ -91,6 +97,24 @@ body.is-dragging-chat .chat-pane > * { pointer-events: none; }
 .brand-stack { display: grid; gap: 3px; }
 .version-button { width: fit-content; margin-left: 1px; padding: 1px 7px; border: 0; border-radius: var(--radius-pill); color: var(--ink-muted); background: var(--fill); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; }
 .version-button:hover { color: var(--ink); background: var(--fill-hover); }
+/* A newer release: the version tag gets a dot and flashes. How often depends
+   on the size of the update: major every few seconds, minor now and then,
+   patch once in a blue moon (each flash is the first few % of its cycle). */
+.version-button.has-update { position: relative; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.version-button.has-update::after { content: ''; position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--sidebar, var(--canvas)); }
+.version-button.update-major { animation: version-flash 4s ease-in-out infinite; }
+.version-button.update-minor { animation: version-flash-rare 30s ease-in-out infinite; }
+.version-button.update-patch { animation: version-flash-blue-moon 300s ease-in-out infinite; }
+@keyframes version-flash { 0%, 30%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } 10%, 20% { background: var(--accent); color: var(--accent-ink); } }
+@keyframes version-flash-rare { 0%, 6%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } 2%, 4% { background: var(--accent); color: var(--accent-ink); } }
+@keyframes version-flash-blue-moon { 0%, 1%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } .3%, .7% { background: var(--accent); color: var(--accent-ink); } }
+:root[data-motion='reduce'] .version-button.has-update { animation: none; }
+@media (prefers-reduced-motion: reduce) { .version-button.has-update { animation: none; } }
+.update-dialog { width: min(560px, calc(100vw - 32px)); }
+.update-notes { max-height: 50vh; overflow: auto; }
+.update-notes:empty { display: none; }
+.update-status { margin: 0 20px; }
+.update-status:empty { display: none; }
 .changelog-dialog .dialog-heading p { margin: 2px 0 0; }
 .changelog-body { gap: 14px; }
 .changelog-entry { padding: 14px 16px; border-radius: var(--radius-md); background: var(--surface-subtle); }
@@ -147,3 +171,45 @@ body.sidebar-collapsed .sidebar .nav-item .plugin-nav-icon { display: inline-gri
 body.sidebar-collapsed .plugin-nav-head { display: none; }
 .plugin-row .ui-row-trailing { gap: 10px; }
 .plugin-busy { color: var(--ink-muted); font-size: 12px; white-space: nowrap; }
+
+/* ---- GitHub link beside the version ------------------------------------- */
+.version-row { display: flex; align-items: center; gap: 6px; }
+.github-link { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; color: var(--ink-muted); background: transparent; cursor: pointer; }
+.github-link svg { width: 14px; height: 14px; }
+.github-link .github-mark { fill: currentColor; stroke: none; }
+.github-link:hover { color: var(--ink); background: var(--fill); }
+
+/* ---- Recent chats under Chat in the sidebar ------------------------------ */
+.sidebar-chats { display: grid; gap: 1px; margin: 2px 0 6px 24px; padding-left: 8px; border-left: 1px solid var(--line); }
+.sidebar-chats[hidden] { display: none; }
+.sidebar-chats-toggle { display: flex; align-items: center; gap: 4px; width: fit-content; margin: 2px 0 2px 2px; padding: 2px 6px; border: 0; border-radius: 6px; color: var(--ink-muted); background: transparent; font-size: 11px; font-weight: 600; cursor: pointer; }
+.sidebar-chats-toggle:hover { color: var(--ink); background: var(--fill); }
+.sidebar-chats-toggle svg { width: 11px; height: 11px; stroke-width: 2.2; transform: rotate(90deg); transition: transform .15s var(--ease); }
+.sidebar-chats-toggle[aria-expanded='false'] svg { transform: none; }
+.sidebar-chats-list { display: grid; gap: 1px; }
+.sidebar-chats-list[hidden] { display: none; }
+.sidebar-chat { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 3px 8px; border: 0; border-radius: 7px; color: var(--ink-soft); background: transparent; text-align: left; font-size: 12.5px; cursor: pointer; }
+.sidebar-chat:hover { color: var(--ink); background: var(--fill); }
+.sidebar-chat.is-active { color: var(--ink); background: var(--fill); font-weight: 600; }
+.sidebar-chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-chat.is-pinned::before { content: ''; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.sidebar-chats-all { color: var(--ink-muted); font-size: 12px; }
+
+/* ---- All chats page ------------------------------------------------------ */
+.chats-view { width: min(100%, 880px); }
+.chats-view .ui-toolbar { margin-bottom: 14px; }
+.chats-body { display: grid; gap: 18px; }
+
+/* ---- Builds in What's new ------------------------------------------------ */
+.changelog-builds { display: grid; gap: 8px; }
+.changelog-builds[hidden] { display: none; }
+.changelog-builds-title { margin: 0; font-size: 14px; font-weight: 650; }
+.changelog-builds .field-help { margin: 0; }
+.changelog-build { display: flex; align-items: flex-start; gap: 12px; padding: 10px 14px; }
+.changelog-build + .changelog-build { border-top: 1px solid var(--line); }
+.changelog-build-copy { display: grid; flex: 1; gap: 2px; min-width: 0; font-size: 13px; }
+.changelog-build-copy > span { color: var(--ink-muted); font-size: 12px; }
+.changelog-build.is-newer .changelog-build-copy > span { color: var(--accent); }
+.changelog-build-notes summary { width: fit-content; margin-top: 4px; color: var(--ink-soft); font-size: 12px; cursor: pointer; }
+.changelog-build-notes .message-markdown { margin-top: 6px; font-size: 13px; }
+#changelog-body { display: grid; gap: 14px; }

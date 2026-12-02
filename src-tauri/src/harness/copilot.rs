@@ -238,6 +238,7 @@ mod tests {
             auto_resume: false,
             dangerously_bypass_permissions: false,
             permissions: None,
+            interactive: false,
         }
     }
 

@@ -142,7 +142,8 @@ try {
   const metrics = await sendRequest(path.join(dataDir,'control.sock'),{command:'metrics'});
   assert.equal(metrics.ok,true);
   assert.ok(metrics.data.records.some(row=>row.harness==='codex' && row.usage?.inputTokens===100 && row.usage?.outputTokens===20));
-  assert.ok(metrics.data.records.some(row=>row.type==='activity' && row.tool==='command_execution'));
+  // Codex shell steps are recorded under their readable name ("Shell"), as shown in chat.
+  assert.ok(metrics.data.records.some(row=>row.type==='activity' && row.harness==='codex' && row.tool==='Shell'));
   assert.ok(metrics.data.records.every(row=>row.at>0));
   const journal=JSON.parse(await readFile(path.join(dataDir,'scheduled-tasks.json'),'utf8'));
   assert.equal(journal.tasks.length,7);

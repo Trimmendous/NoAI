@@ -146,6 +146,7 @@ mod tests {
             auto_resume: false,
             dangerously_bypass_permissions: false,
             permissions: None,
+            interactive: false,
         };
         assert_eq!(agent("text").args(&request), ["--dir", "/p"]);
         request.model = Some("m1".into());

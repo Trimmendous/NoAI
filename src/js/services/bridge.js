@@ -116,6 +116,8 @@ export async function activityMetrics() { return isNative() ? invoke('get_activi
 
 export async function listLocalSessions() { return isNative() ? invoke('list_local_sessions') : {sessions:[]}; }
 export async function getLocalSession(id, offset = 0) { return invoke('get_local_session', {id, offset}); }
+/** A chat's or job run's session in local history (context fill, compactions); null when not found. */
+export async function findLocalSession(harness, sessionId) { return isNative() && harness && sessionId ? invoke('find_local_session', {harness, sessionId}) : null; }
 
 export async function editScheduledTask(id, input, expectedLastRunId) { return invoke('edit_scheduled_task', {id, input, expectedLastRunId}); }
 
@@ -155,3 +157,15 @@ export async function openSummaryWindow(dirs, title) { return invoke('open_summa
 export async function readSummary(dirs) { return isNative() ? invoke('read_summary', { dirs }) : null; }
 export async function reviewChange(runId, action) { return invoke('review_change', { runId, action }); }
 export async function runDigestNow() { return invoke('run_digest_now'); }
+
+/** The newest GitHub release and whether it's newer than this build (`level`: major, minor, patch or null). */
+export async function checkForUpdate() { return isNative() ? invoke('check_for_update') : null; }
+/** Downloads a release installer to ~/Downloads and opens it; returns the saved path. */
+export async function installUpdate(url, name) { return invoke('install_update', {url, name}); }
+export async function listReleases() { return isNative() ? invoke('list_releases') : []; }
+/** A desktop notification (Notification Center, notify-send, a Windows toast). */
+export async function notifyUser(title, body) { if (isNative()) await invoke('notify_user', {title, body}); }
+/** Shows a working directory in the file manager (existing folders only). */
+export async function openWorkingDirectory(path) { return invoke('open_working_directory', {path}); }
+/** Answers a chat's approval question with one of its options (Allow, Deny…). */
+export async function respondApproval(runId, requestId, optionId) { return invoke('respond_approval', {runId, requestId, optionId}); }

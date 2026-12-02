@@ -1,7 +1,9 @@
 // A chat torn off into its own window. It owns nothing: the main Noai
 // window sends it the chat (`noai:chat-window-sync`) and does whatever is
 // asked here (`noai:chat-window-action`: ready, send, stop, dock).
-import { createMessageRenderer } from './components/messages.js';
+import { createMessageRenderer, setApprovalHandler } from './components/messages.js';
+import { renderContextMeter, openContextMenu } from './components/context-meter.js';
+import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { setLinkHandler } from './components/markdown.js';
 import { applyTheme } from './core/theme.js';
 import { applyAccessibility } from './core/accessibility.js';
@@ -21,9 +23,12 @@ function render() {
   $('#chat-window-title').textContent = chat?.title || 'Chat not found';
   $('#chat-window-meta').textContent = chat ? [chat.agent, chat.model, chat.project].filter(Boolean).join(' · ') : '';
   renderMessages(chat ? { id: chat.id, harness: chat.harness, agentLabel: chat.agent, messages: chat.messages } : null);
+  renderContextMeter($('#chat-window-context'), chat?.context, chat?.resumeId);
   $('#chat-window-stop').hidden = !chat?.running;
-  $('#chat-window-send').disabled = !chat || chat.running || !$('#chat-window-input').value.trim();
-  $('#chat-window-status').textContent = !chat ? 'This chat is no longer in Noai.' : chat.status;
+  // While the agent works, sending queues the message in the main window.
+  $('#chat-window-send').disabled = !chat || !$('#chat-window-input').value.trim();
+  $('#chat-window-send').title = chat?.running ? 'Queue message — sent when the agent finishes' : 'Send message';
+  $('#chat-window-status').textContent = !chat ? 'This chat is no longer in Noai.' : [chat.status, chat.queued ? `${chat.queued} queued` : ''].filter(Boolean).join(' · ');
 }
 
 applyTheme();
@@ -48,18 +53,26 @@ if (!/^[\w-]{1,64}$/.test(id) || !tauri) {
 }
 
 $('#chat-window-input').addEventListener('input', render);
+autoGrow($('#chat-window-input'));
 $('#chat-window-input').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('#chat-window-form').requestSubmit(); }
 });
 $('#chat-window-form').addEventListener('submit', event => {
   event.preventDefault();
   const prompt = $('#chat-window-input').value.trim();
-  if (!prompt || !chat || chat.running) return;
+  if (!prompt || !chat) return;
   $('#chat-window-input').value = '';
+  fitTextarea($('#chat-window-input'));
   send('send', { prompt });
   render();
 });
 $('#chat-window-stop').addEventListener('click', () => send('stop'));
+// Approval answers go through the main window, which talks to the agent.
+setApprovalHandler(async (runId, requestId, option) => { await send('approve', { runId, requestId, option: { id: option.id, label: option.label } }); });
+// Compact and Clear are done by the main window (Clear asks there first).
+$('#chat-window-context').addEventListener('click', event => {
+  if (chat) openContextMenu(event.currentTarget, { busy: chat.running, onCompact: () => send('compact'), onClear: () => send('clear'), confirmClear: true });
+});
 // Dragging the handle over the main window docks the chat where it's dropped;
 // a click docks it beside the current chat.
 $('#dock-handle').addEventListener('dragstart', event => {

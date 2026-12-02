@@ -4,7 +4,8 @@ Drop a small logo here and Noai uses it instead of the coloured letter tile for
 that agent, everywhere: sidebar lists, Sessions, Accounts, Models and Activity.
 
 - Name the file after the agent's ID: `claude.svg`, `codex.svg`, `gemini.svg`,
-  `copilot.svg`, `cursor.svg`, `openrouter.svg`, `antigravity.svg`, `ollama.svg`. Any new agent works the same way.
+  `copilot.svg`, `cursor.svg`, `openrouter.svg`, `antigravity.svg`, `ollama.svg`,
+  `qwen.svg`, `kimi.svg`, `bedrock.svg`. Any new agent works the same way.
 - SVG is best. PNG works too (`claude.png`); make it square, at least 64×64.
 - Logos sit on a tile tinted with the agent's colour that follows your theme, so use a
   transparent background (no white box baked in).
@@ -24,5 +25,10 @@ company's brand or press page and follow their guidelines.
 - `codex`: [LobeHub Icons](https://github.com/lobehub/lobe-icons) 1.104.0 (`codex-color`), with its
   white backing square removed so it sits on the themed tile like the others.
 
-The marks themselves belong to Anthropic, Google, GitHub, Anysphere, OpenRouter, OpenAI and Ollama.
+- `qwen` (`qwen-color`), `kimi` (`kimi`, the one-colour mark, so it turns white on dark themes) and `bedrock`
+  (`bedrock-color`): [LobeHub Icons](https://github.com/lobehub/lobe-icons) 1.107.0 (`@lobehub/icons-static-svg`),
+  with the inline size and style removed, like `antigravity`.
+
+The marks themselves belong to Anthropic, Google, GitHub, Anysphere, OpenRouter, OpenAI, Ollama,
+Alibaba Cloud (Qwen), Moonshot AI (Kimi) and Amazon Web Services (Bedrock).
 They're used only to identify each tool; Noai isn't affiliated with or endorsed by them.

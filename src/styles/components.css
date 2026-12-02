@@ -31,7 +31,7 @@
 /* Composer. */
 .composer { overflow: visible; border: 0; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--raised-shadow); }
 .composer:focus-within { box-shadow: 0 0 0 3px var(--focus), var(--raised-shadow); }
-.composer textarea { display: block; width: 100%; min-height: 72px; max-height: 40vh; resize: none; padding: 14px 16px 6px; border: 0; outline: 0; color: var(--ink); background: transparent; font-size: 14px; line-height: 1.5; }
+.composer textarea { display: block; width: 100%; min-height: 0; max-height: min(232px, 40vh); overflow-y: hidden; resize: none; padding: 13px 16px 4px; border: 0; outline: 0; color: var(--ink); background: transparent; font-size: 14px; line-height: 1.5; }
 .composer textarea::placeholder { color: var(--ink-muted); }
 .composer-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 0 10px 10px 12px; }
 .composer-selects, .composer-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -47,23 +47,52 @@
 .send-button svg { width: 16px; height: 16px; stroke-width: 2.2; }
 .stop-button { min-height: 28px; padding: 4px 12px; border: 0; border-radius: var(--radius-pill); color: var(--ink); background: var(--fill); font-size: 12px; font-weight: 500; }
 .stop-button:hover { background: var(--fill-hover); }
+/* Messages queued while the agent works, above the composer. */
+.composer-queue { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; padding: 8px 10px; border-radius: var(--radius-md); background: var(--fill); font-size: 12.5px; }
+.composer-queue[hidden] { display: none; }
+.composer-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink-muted); font-size: 11.5px; }
+.composer-queue-send { padding: 2px 10px; border: 0; border-radius: var(--radius-pill); color: var(--accent-ink); background: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.composer-queue-list { display: flex; flex-direction: column; gap: 4px; max-height: 132px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.composer-queue-item { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 11px; border-radius: 10px; color: var(--ink); background: var(--surface); box-shadow: var(--card-shadow); }
+.composer-queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-queue-remove { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; color: var(--ink-muted); background: transparent; font-size: 15px; line-height: 1; cursor: pointer; }
+.composer-queue-remove:hover { color: var(--ink); background: var(--fill-hover); }
+/* The chat's context fill, beside Stop and Send. */
+.composer-context { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 0; border-radius: var(--radius-pill); color: var(--ink-muted); background: var(--fill); font: inherit; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.composer-context:hover { color: var(--ink); background: var(--fill-hover); }
+.context-menu { width: 280px; }
+.context-menu .project-menu-item { padding-left: 10px; }
+.context-menu .project-menu-item:disabled { opacity: .5; cursor: default; }
+.context-menu .project-menu-item.is-confirming strong { color: var(--error); }
+.composer-context[hidden] { display: none; }
+.composer-context .context-meter { width: 36px; }
+.composer-context.is-high { color: var(--warning); }
+.composer-context-compactions { color: var(--ink-soft); }
 .composer-status { min-height: 14px; margin: 8px 4px 0; color: var(--ink-muted); font-size: 11px; text-align: center; }
 
-/* Chat messages: the user's turns are accent bubbles, the agent's are plain text. */
-.message { width: 100%; max-width: 760px; margin: 0 auto 22px; }
+/* Chat messages, matching the conversation pages (conversation.css): your
+   turns are accent bubbles on the right, the agent's replies are full-width
+   cards, and every message box has a Copy pill in its top-right corner. */
+.message { position: relative; width: 100%; max-width: 760px; margin: 0 auto 16px; }
 .messages:empty { display: none; }
-.message-header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--ink-muted); font-size: 12px; font-weight: 600; }
+.message-header { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; padding-right: 64px; color: var(--ink-soft); font-size: 12px; font-weight: 600; }
+.message-header time { color: var(--ink-muted); font-weight: 400; }
 .message-content { overflow-wrap: anywhere; padding: 0; border: 0; color: var(--ink); background: transparent; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+.message.role-assistant { padding: 12px 16px 14px; border: 1px solid var(--line); border-radius: 18px 18px 18px 6px; background: var(--surface); box-shadow: var(--card-shadow); }
 .message.role-user { display: flex; flex-direction: column; align-items: flex-end; }
 .message.role-user .message-header { display: none; }
-.message.role-user .message-content { max-width: 85%; padding: 10px 15px; border-radius: 18px 18px 5px 18px; color: var(--accent-ink); background: var(--accent); }
-/* Plugin themes can put a picture behind the app, so the agent's turns get a solid bubble to stay readable. */
-:root[data-skin='plugin'] .message:not(.role-user):not(.role-system) .message-content { padding: 12px 16px; border-radius: 18px 18px 18px 5px; background: var(--surface); }
+.message.role-user .message-content { max-width: min(78%, 560px); padding: 9px 44px 10px 14px; border-radius: 20px 20px 6px 20px; color: var(--accent-ink); background: var(--accent); }
+/* Plugin themes can put a picture behind the app, so the agent's turns keep a solid background to stay readable. */
 :root[data-skin='plugin'] .session-message:not(.is-user), :root[data-skin='plugin'] .job-message:not(.is-user) { background: var(--surface); }
 .message.role-system .message-content { padding: 10px 14px; border-radius: var(--radius-md); color: var(--ink-soft); background: var(--fill); font-size: 13px; }
+.message.role-system .message-header { display: none; }
 .message-avatar { display: none; }
 .message-status { display: block; margin: 6px 2px 0; color: var(--ink-muted); font-size: 12px; }
 .message-status:empty { display: none; }
+.message-copy { position: absolute; top: 8px; right: 8px; padding: 2px 9px; border: 0; border-radius: var(--radius-pill); color: var(--ink-soft); background: var(--fill); font: inherit; font-size: 11.5px; line-height: 1.5; opacity: 0; cursor: pointer; transition: opacity .15s var(--ease), background .15s var(--ease); }
+.message:hover .message-copy, .message-copy:focus-visible { opacity: 1; }
+.message-copy:hover { color: var(--ink); background: var(--surface-hover); }
+.message.role-user .message-copy { top: 6px; color: var(--accent-ink); background: color-mix(in srgb, var(--accent-ink) 18%, transparent); }
 .message-prose { white-space: pre-wrap; }
 .notice { padding: 12px 16px; border: 0; border-radius: var(--radius-md); color: var(--ink-soft); background: var(--surface); box-shadow: var(--card-shadow); font-size: 13px; line-height: 1.5; }
 
@@ -147,6 +176,7 @@
 .setup-copy { flex: none; padding: 3px 9px; border: 0; border-radius: var(--radius-pill); color: var(--accent); background: var(--surface); font-size: 12px; font-weight: 500; cursor: pointer; }
 .setup-copy:hover { background: var(--line); }
 .setup-dialog .field-help code { font-family: var(--font-mono); }
+.setup-dialog .dialog-heading #setup-agent { margin: 6px 0 0; }
 .dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 20px 22px 4px; }
 .dialog-heading h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
 .dialog-body { display: grid; gap: 20px; padding: 14px 22px 22px; }
@@ -351,6 +381,23 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 /* A reply's tool calls and thinking, as collapsed rows between its paragraphs. */
 .message-parts { display: flex; flex-direction: column; gap: 6px; white-space: normal; }
 .message-step { min-width: 0; color: var(--ink-muted); font-size: 12.5px; }
-.message-step summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--ink-soft); cursor: pointer; }
+.message-step > summary { display: flex; align-items: baseline; gap: 8px; width: fit-content; max-width: 100%; min-width: 0; padding: 5px 11px; border-radius: 10px; color: var(--ink-soft); background: var(--fill); list-style: none; cursor: pointer; }
+.message-step > summary::-webkit-details-marker { display: none; }
+.message-step > summary::before { content: '›'; flex: none; color: var(--ink-muted); font-weight: 600; transition: transform .15s var(--ease); }
+.message-step[open] > summary::before { transform: rotate(90deg); }
 .message-step.is-failed .job-tool-name { color: var(--error); }
+.message-approval { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); white-space: normal; }
+.message-approval.is-answered { border-color: var(--line); background: var(--fill); }
+.message-approval-title { margin: 0; color: var(--ink); font-size: 13px; font-weight: 600; }
+.message-approval .job-tool-io { margin: 0; max-height: 180px; }
+.message-approval-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.message-approval-answer { margin: 0; color: var(--ink-muted); font-size: 12px; }
 .message-step-label { margin: 10px 0 0; color: var(--ink-muted); font-size: 11px; font-weight: 600; }
+
+/* Chat: Top and Bottom as small round buttons floating above the composer. */
+.composer-dock { position: relative; }
+.chat-jump { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); z-index: 2; display: flex; gap: 6px; pointer-events: none; }
+.chat-jump-button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 50%; color: var(--ink); background: var(--surface-hover); box-shadow: var(--card-shadow); cursor: pointer; pointer-events: auto; }
+.chat-jump-button[hidden] { display: none; }
+.chat-jump-button:hover { background: var(--fill-hover); }
+.chat-jump-button svg { width: 15px; height: 15px; stroke-width: 2; }

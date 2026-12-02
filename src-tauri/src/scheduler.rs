@@ -497,6 +497,7 @@ mod tests {
             auto_resume: true,
             dangerously_bypass_permissions: false,
             permissions: None,
+            interactive: false,
         }
     }
 

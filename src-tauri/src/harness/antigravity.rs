@@ -16,8 +16,14 @@
 //! lives in SQLite and protobuf, so Noai copies it through `agy acp` instead
 //! (see `antigravity_history`).
 
+/// Antigravity's ACP mode reports input tokens without the cached part.
+const ACP: acp::AcpAgent = acp::AcpAgent {
+    label: "Antigravity",
+    input_counts_cache: false,
+};
+
 use super::{
-    antigravity_history, token_event, tool_call_text, tool_output_text, BoxFuture, Harness,
+    acp, antigravity_history, token_event, tool_call_text, tool_output_text, BoxFuture, Harness,
     HistoryRoot, Permission, SessionMessage, SessionMeta, SessionUsage, TokenKeys,
 };
 use crate::adapters::{find_binary, JobPermissions, RunEvent, RunRequest};
@@ -108,6 +114,10 @@ impl Harness for Antigravity {
     }
 
     fn args(&self, request: &RunRequest) -> Vec<String> {
+        // A chat that asks you before acting talks ACP instead (`acp.rs`).
+        if acp::wanted(request) {
+            return vec!["acp".into()];
+        }
         // A prompt that starts with "/" is the user's text, not a CLI command.
         let mut args: Vec<String> = [
             "--input-format",
@@ -143,14 +153,45 @@ impl Harness for Antigravity {
         args
     }
 
-    fn stdin(&self, _request: &RunRequest, prompt: &str) -> String {
+    fn stdin(&self, request: &RunRequest, prompt: &str) -> String {
+        if acp::wanted(request) {
+            return acp::start(request, prompt);
+        }
         format!(
             "{}\n",
             json!({"event": "user", "message": {"content": prompt}})
         )
     }
 
+    fn approvals(&self) -> bool {
+        true
+    }
+
+    fn respond(&self, request: &RunRequest, value: &Value) -> Vec<String> {
+        if acp::wanted(request) {
+            acp::respond(request, value)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn turn_finished(&self, request: &RunRequest, value: &Value) -> bool {
+        acp::wanted(request) && acp::turn_finished(request, value)
+    }
+
+    fn approval_reply(
+        &self,
+        _request: &RunRequest,
+        request_id: &Value,
+        option_id: &str,
+    ) -> Option<String> {
+        acp::approval_reply(request_id, option_id)
+    }
+
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent> {
+        if acp::wanted(request) {
+            return acp::parse(&ACP, request, value);
+        }
         parse_antigravity(request, value)
     }
 
@@ -950,6 +991,7 @@ mod tests {
             auto_resume: false,
             dangerously_bypass_permissions: false,
             permissions: None,
+            interactive: false,
         }
     }
 

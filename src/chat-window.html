@@ -22,10 +22,11 @@
       <div class="composer-dock">
         <form id="chat-window-form" class="composer" autocomplete="off">
           <label for="chat-window-input" class="sr-only">Message</label>
-          <textarea id="chat-window-input" rows="3" placeholder="Reply…" aria-describedby="chat-window-status"></textarea>
+          <textarea id="chat-window-input" rows="1" spellcheck="true" placeholder="Reply…" aria-describedby="chat-window-status"></textarea>
           <div class="composer-toolbar">
             <div class="composer-selects"></div>
             <div class="composer-actions">
+              <button id="chat-window-context" class="composer-context" type="button" aria-haspopup="menu" hidden></button>
               <button id="chat-window-stop" class="stop-button" type="button" hidden>Stop</button>
               <button id="chat-window-send" class="send-button" type="submit" aria-label="Send message" title="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg></button>
             </div>

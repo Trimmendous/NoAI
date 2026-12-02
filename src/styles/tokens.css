@@ -172,6 +172,9 @@
   --agent-cursor: #3a3a3c;
   --agent-openrouter: #6467f2;
   --agent-noai: #007aff;
+  --agent-qwen: #615ced;
+  --agent-kimi: #1783ff;
+  --agent-bedrock: #ff9900;
   /* Models › Flocks: the selected bird's outline, and logos printed on a bird's body. */
   --flock-highlight: #ffd60a;
   --flock-mark: #ffffff;

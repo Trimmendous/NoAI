@@ -10,7 +10,7 @@ export function summarizeSession(task, run, metrics = [], now = Date.now() / 100
   const saved = normalizeMetrics((run.events || []).map((event, index) => ({
     ...event, id: `${run.runId}:${event.eventId ?? index}`, runId: run.runId,
     harness, model: event.model || run.model || task.model || '', sessionId: event.resumeId,
-    at: event.at || run.startedAt, tool: event.type === 'activity' ? event.text : undefined,
+    at: event.at || run.startedAt, tool: event.type === 'activity' ? String(event.text || '').split('\n')[0].trim() || undefined : undefined,
   })));
   // Prefer imported/recorded metrics per event type; never add them to the same saved events.
   const usage = (matched.some(row => row.type === 'usage') ? matched : saved).filter(row => row.type === 'usage');
@@ -53,6 +53,8 @@ function duration(seconds) {
 export function renderSessionStats(container, task, run, metrics, note = '') {
   const stats = summarizeSession(task, run, metrics);
   const number = value => value.toLocaleString();
+  // Times the agent summarised the conversation to free context, from its own history.
+  const compactions = run.compactions ?? task.compactions ?? null;
   const tokens = value => stats.reported ? number(value) : 'Not reported';
   const fragment = document.createDocumentFragment();
   fragment.append(element('h3', '', 'At a glance'));
@@ -66,10 +68,11 @@ export function renderSessionStats(container, task, run, metrics, note = '') {
     ['Output tokens', tokens(stats.output)], ['Cached input', tokens(stats.cached)],
     [run.elapsedLabel || 'Elapsed (including waits)', duration(stats.elapsed)], ['Tool events', number(stats.toolCount)],
     ['Resume attempts', run.historyAvailable === false ? 'Not reported' : number(stats.resumes)], ['Token waits', run.historyAvailable === false ? 'Not reported' : number(stats.waits)],
+    ['Compactions', compactions == null ? 'Not reported' : number(compactions)],
     ['Recorded errors', run.historyAvailable === false ? 'Not reported' : number(stats.errors)], ['Usage reports', number(stats.reports)], ['Cost', 'Not reported'],
   ]) {
     const cell = element('div'); cell.append(element('dt', '', label), element('dd', '', value));
-    (['Total tokens', run.elapsedLabel || 'Elapsed (including waits)', 'Tool events'].includes(label) ? grid : extra).append(cell);
+    (['Total tokens', run.elapsedLabel || 'Elapsed (including waits)', 'Tool events', 'Compactions'].includes(label) ? grid : extra).append(cell);
   }
   more.append(extra);
   fragment.append(grid);

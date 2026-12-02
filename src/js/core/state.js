@@ -10,7 +10,18 @@ const SAVED_STATUSES = new Set(['complete', 'error', 'interrupted']);
 const TRANSIENT_STATUSES = new Set(['queued', 'running', 'streaming']);
 // What a reply did, in order: its text, tool calls, their output and thinking.
 // Tool output and thinking are clipped; reply text never is.
-const PART_KINDS = new Set(['text', 'tool', 'output', 'thinking']);
+const PART_KINDS = new Set(['text', 'tool', 'output', 'thinking', 'approval']);
+
+/** An approval question in a reply: what the agent asked, its options and your answer. */
+function approvalPart(part) {
+  const requestId = typeof part.requestId === 'string' || Number.isFinite(part.requestId) ? part.requestId : null;
+  return {
+    kind: 'approval', text: part.text.slice(0, 500), title: text(part.title, part.text).slice(0, 500), detail: text(part.detail).slice(0, PART_TEXT_LIMIT), requestId,
+    options: (Array.isArray(part.options) ? part.options : []).map(object).filter(option => typeof option.id === 'string').slice(0, 6)
+      .map(option => ({ id: option.id.slice(0, 80), label: text(option.label, option.id).slice(0, 80), kind: text(option.kind).slice(0, 40) })),
+    answer: typeof part.answer === 'string' ? part.answer.slice(0, 80) : null,
+  };
+}
 export const PART_LIMIT = 300;
 export const PART_TEXT_LIMIT = 8000;
 
@@ -70,10 +81,26 @@ export function normalizeMessage(raw, now = new Date().toISOString()) {
   if (Number.isSafeInteger(input.lastEventId) && input.lastEventId >= 0) normalized.lastEventId = input.lastEventId;
   const parts = Array.isArray(input.parts)
     ? input.parts.map(object).filter(part => PART_KINDS.has(part.kind) && typeof part.text === 'string' && part.text.trim())
-      .slice(-PART_LIMIT).map(part => ({ kind: part.kind, text: part.kind === 'text' ? part.text : part.text.slice(0, PART_TEXT_LIMIT), ...(part.isError === true ? { isError: true } : {}) }))
+      .slice(-PART_LIMIT).map(part => part.kind === 'approval' ? approvalPart(part) : ({ kind: part.kind, text: part.kind === 'text' ? part.text : part.text.slice(0, PART_TEXT_LIMIT), ...(part.isError === true ? { isError: true } : {}) }))
     : [];
   if (parts.some(part => part.kind !== 'text')) normalized.parts = parts;
   return normalized;
+}
+
+/** Update reminders: a version the person dismissed, and when to ask again. */
+function normalizeUpdates(raw) {
+  const input = object(raw);
+  return {
+    dismissedVersion: typeof input.dismissedVersion === 'string' ? input.dismissedVersion.slice(0, 40) : '',
+    remindAt: Number.isFinite(input.remindAt) && input.remindAt > 0 ? input.remindAt : 0,
+  };
+}
+
+/** The last context reading of a chat's session; null when there is none. */
+function normalizeContext(raw) {
+  const input = object(raw), count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const sessionId = nullableText(input.sessionId);
+  return sessionId ? { sessionId, used: count(input.used), window: count(input.window), compactions: count(input.compactions) } : null;
 }
 
 export function normalizeConversation(raw, now = new Date().toISOString()) {
@@ -96,6 +123,16 @@ export function normalizeConversation(raw, now = new Date().toISOString()) {
     resumeId: nullableText(input.resumeId),
     dangerouslyBypassPermissions: input.dangerouslyBypassPermissions === true,
     draft: text(input.draft),
+    context: normalizeContext(input.context),
+    pinned: input.pinned === true,
+    // Messages typed while the agent was working, sent in order once it finishes.
+    queue: (Array.isArray(input.queue) ? input.queue : []).flatMap(item => {
+      const queued = object(item), body = text(queued.text).slice(0, 100000);
+      return body.trim() ? [{ id: nullableText(queued.id) ?? newId(), text: body }] : [];
+    }).slice(0, 50),
+    queuePaused: input.queuePaused === true,
+    // A compacted summary waiting to be sent ahead of the next message.
+    pendingSummary: text(input.pendingSummary).slice(0, 60000),
     messages,
     createdAt,
     updatedAt: timestamp(input.updatedAt, createdAt),
@@ -128,6 +165,9 @@ export function normalizeWorkspace(raw) {
       backgroundMode: preferences.backgroundMode !== false,
       manualPlans: Object.fromEntries(Object.entries(object(preferences.manualPlans)).filter(([key, value]) => /^[a-z]+$/.test(key) && typeof value === 'string').map(([key, value]) => [key, value.slice(0, 80)])),
       customModels: customModels(preferences.customModels),
+      chatNotifications: preferences.chatNotifications !== false,
+      askApprovals: preferences.askApprovals !== false,
+      updates: normalizeUpdates(preferences.updates),
     },
   };
 }

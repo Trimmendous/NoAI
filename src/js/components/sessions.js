@@ -6,6 +6,7 @@ import { normalizeMetrics, sessionOutcomes } from '../core/metrics.js';
 import { renderSessionStats } from './session-stats.js';
 import { renderItemAnalytics } from './item-analytics.js';
 import { agentColor, agentTile, filterTiles, relativeTime, row } from './ui.js';
+import { workdirRow } from './workdir.js';
 
 const $ = selector => document.querySelector(selector);
 const date = value => value ? new Date(value * 1000).toLocaleString(undefined, {month:'short', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit'}) : '—';
@@ -257,7 +258,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     $('#session-heading').textContent = session.title || 'Untitled session';
     $('#session-id').textContent = session.sessionId || session.id || '';
     $('#session-agent').textContent = `${getHarness(session.harness)?.label || session.harness} · ${session.model || 'Default model'}`;
-    $('#session-project').textContent = session.projectPath || 'No project recorded';
+    $('#session-workdir').replaceChildren(workdirRow(session.projectPath || ''));
     $('#session-meta').textContent = `Started ${date(session.startedAt)} · Updated ${date(session.updatedAt)}`;
     $('#session-source').textContent = `${session.sessionId}\n${session.sourcePath || ''}`;
     $('#session-original-prompt').hidden=true;$('#session-original-prompt').open=false;

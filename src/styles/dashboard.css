@@ -41,7 +41,7 @@
 .metrics-tool-label, .metrics-table, .metrics-tool { font-size: 12px; }
 .metrics-table th { color: var(--ink-soft); }
 .session-stats { border: 0; padding: 24px 0; margin: 0; }
-.session-stats > .session-stats-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 24px; padding: 20px 0; }
+.session-stats > .session-stats-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 24px; padding: 20px 0; }
 .session-stats > .session-stats-grid dd, #job-content .session-stats > .session-stats-grid dd { font-size: 26px; margin-top: 8px; }
 .session-stats dt { font-size: 12px; color: var(--ink-soft); }
 .session-stats-more { font-size: 13px; border-block: 1px solid var(--line); padding: 12px 0; margin-top: 28px; }

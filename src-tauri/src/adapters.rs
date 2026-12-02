@@ -58,6 +58,10 @@ pub struct RunRequest {
     pub dangerously_bypass_permissions: bool,
     #[serde(default)]
     pub permissions: Option<crate::adapters::JobPermissions>,
+    /// A chat whose agent asks you before acting (`Harness::approvals`):
+    /// stdin stays open so answers can be sent back. Never set for jobs.
+    #[serde(default)]
+    pub interactive: bool,
 }
 
 fn default_auto_resume() -> bool {
@@ -73,6 +77,8 @@ pub struct HarnessStatus {
     /// Job permission modes, the default first.
     pub permissions: &'static [crate::harness::Permission],
     pub bypass_description: &'static str,
+    /// Whether chats can ask you to approve this agent's actions.
+    pub approvals: bool,
     /// Steps to check, change, configure or sign out of the account.
     pub account: Vec<crate::providers::AccountSection>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,6 +117,10 @@ pub struct RunEvent {
     pub harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// An `approval` event's question: `{requestId, title, detail, options:
+    /// [{id, label, kind}]}`. Answered with `respond_approval`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Value>,
 }
 
 impl RunEvent {
@@ -126,6 +136,7 @@ impl RunEvent {
             usage: None,
             harness: Some(request.harness.clone()),
             model: Some(request.model.clone().unwrap_or_default()),
+            approval: None,
         }
     }
 }
@@ -146,6 +157,7 @@ pub fn status() -> RuntimeStatus {
                 installed: path.is_some(),
                 permissions: harness.permissions(),
                 bypass_description: harness.bypass_description(),
+                approvals: harness.approvals(),
                 account: harness.account_guide(),
                 version,
                 path: path.map(|path| path.to_string_lossy().into_owned()),
@@ -650,6 +662,7 @@ mod tests {
             auto_resume: true,
             dangerously_bypass_permissions: false,
             permissions: None,
+            interactive: false,
         }
     }
 

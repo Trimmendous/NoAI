@@ -906,7 +906,14 @@ impl ScheduledTasks {
             return Err("Choose a time for the digest".into());
         }
         // Read-only: the digest only summarizes data embedded in its prompt.
-        let permissions = crate::harness::require(&input.harness)?.read_only();
+        let agent = crate::harness::require(&input.harness)?;
+        if !agent.read_only_is_enforced() {
+            return Err(format!(
+                "{} can't run read-only, so it can't write the digest. Choose another agent.",
+                agent.label()
+            ));
+        }
+        let permissions = agent.read_only();
         let model = input.model.filter(|value| !value.trim().is_empty());
         let prompt = match input.instructions.as_deref().map(str::trim) {
             Some(text) if text.chars().count() > 4000 => {
@@ -1031,6 +1038,7 @@ impl ScheduledTasks {
                     auto_resume: task.auto_resume,
                     dangerously_bypass_permissions: task.dangerously_bypass_permissions,
                     permissions: task.permissions,
+                    interactive: false,
                 };
                 task.status = "running".into();
                 task.last_run_id = Some(run_id.clone());

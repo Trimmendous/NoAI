@@ -17,6 +17,8 @@ export function setHarnesses(list = []) {
     available: true,
     defaultModel: '',
     permissions: Object.freeze(Array.isArray(item.permissions) && item.permissions.length ? item.permissions.filter(mode => mode && typeof mode.id === 'string') : FALLBACK_PERMISSIONS),
+    // Whether chats can ask you to approve this agent's actions.
+    approvals: item.approvals === true,
     bypassDescription: typeof item.bypassDescription === 'string' && item.bypassDescription ? item.bypassDescription : `Skip ${item.label || item.id} permission checks.`,
   })));
   return HARNESSES;

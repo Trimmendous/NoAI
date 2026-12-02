@@ -1,8 +1,9 @@
 //! OpenAI Codex CLI (`codex exec --json`).
 
 use super::{
-    config_dir, content_text, token_event, tool_call_text, tool_output_text, BoxFuture, Harness,
-    HistoryRoot, Permission, SessionMessage, SessionMeta, SessionUsage, TokenKeys, Tokens,
+    acp, codex_app, config_dir, content_text, token_event, tool_call_text, tool_output_text,
+    BoxFuture, Harness, HistoryRoot, Permission, SessionMessage, SessionMeta, SessionUsage,
+    TokenKeys, Tokens,
 };
 use crate::adapters::{find_binary, JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::{count, row, timestamp, FileState};
@@ -69,6 +70,10 @@ impl Harness for Codex {
     }
 
     fn args(&self, request: &RunRequest) -> Vec<String> {
+        // A chat that asks you before acting runs the app server (`codex_app.rs`).
+        if acp::wanted(request) {
+            return codex_app::args();
+        }
         let mut args = vec!["exec".to_owned()];
         if request.resume_id.is_some() {
             args.push("resume".into());
@@ -108,7 +113,43 @@ impl Harness for Codex {
         args
     }
 
+    fn stdin(&self, request: &RunRequest, prompt: &str) -> String {
+        if acp::wanted(request) {
+            codex_app::start(request, prompt)
+        } else {
+            prompt.to_owned()
+        }
+    }
+
+    fn approvals(&self) -> bool {
+        true
+    }
+
+    fn respond(&self, request: &RunRequest, value: &Value) -> Vec<String> {
+        if acp::wanted(request) {
+            codex_app::respond(request, value)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn turn_finished(&self, request: &RunRequest, value: &Value) -> bool {
+        acp::wanted(request) && codex_app::turn_finished(request, value)
+    }
+
+    fn approval_reply(
+        &self,
+        _request: &RunRequest,
+        request_id: &Value,
+        option_id: &str,
+    ) -> Option<String> {
+        codex_app::approval_reply(request_id, option_id)
+    }
+
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent> {
+        if acp::wanted(request) {
+            return codex_app::parse(request, value);
+        }
         parse_codex(request, value)
     }
 
@@ -277,7 +318,16 @@ impl Harness for Codex {
         })
     }
 
+    fn counts_compactions(&self) -> bool {
+        true
+    }
+
     fn session_usage(&self, v: &Value, usage: &mut SessionUsage) {
+        // Each compaction writes one `compacted` rollout item holding the summary.
+        if v["type"] == "compacted" {
+            usage.compactions += 1;
+            return;
+        }
         let info = &v["payload"]["info"];
         if v["type"] != "event_msg" || v["payload"]["type"] != "token_count" || !info.is_object() {
             return;
@@ -800,6 +850,20 @@ fn codex_configured_models(toml: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_usage_counts_compactions() {
+        let mut usage = SessionUsage::default();
+        Codex.session_usage(
+            &json!({"type":"compacted","payload":{"message":"Summary"}}),
+            &mut usage,
+        );
+        Codex.session_usage(
+            &json!({"type":"response_item","payload":{"type":"message"}}),
+            &mut usage,
+        );
+        assert_eq!(usage.compactions, 1);
+    }
 
     #[test]
     fn configured_models_read_model_keys_only() {

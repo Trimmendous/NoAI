@@ -80,6 +80,25 @@ impl Harness for Claude {
         ];
         if request.dangerously_bypass_permissions {
             args.push("--dangerously-skip-permissions".into());
+        } else if request.interactive {
+            // A chat that asks you: prompts arrive as `control_request`s on
+            // stdout and are answered on stdin (`approval_reply`).
+            let mode = if request.permissions == Some(JobPermissions::AutoReview) {
+                "auto"
+            } else {
+                "default"
+            };
+            args.extend(
+                [
+                    "--input-format",
+                    "stream-json",
+                    "--permission-prompt-tool",
+                    "stdio",
+                    "--permission-mode",
+                    mode,
+                ]
+                .map(str::to_owned),
+            );
         } else {
             // Headless approval requests cannot be answered through this adapter.
             let mode = if request.permissions == Some(JobPermissions::AutoReview) {
@@ -98,8 +117,60 @@ impl Harness for Claude {
         args
     }
 
+    fn stdin(&self, request: &RunRequest, prompt: &str) -> String {
+        if !request.interactive || request.dangerously_bypass_permissions {
+            return prompt.to_owned();
+        }
+        format!(
+            "{}\n",
+            json!({"type":"user","message":{"role":"user","content":prompt},"parent_tool_use_id":null,"session_id":""})
+        )
+    }
+
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent> {
+        if value["type"] == "control_request" && value["request"]["subtype"] == "can_use_tool" {
+            return approval_request(request, value).into_iter().collect();
+        }
         parse_claude(request, value)
+    }
+
+    fn approvals(&self) -> bool {
+        true
+    }
+
+    fn respond(&self, _request: &RunRequest, value: &Value) -> Vec<String> {
+        // Only permission questions are answered by you; anything else Claude
+        // asks the host is declined so the run never stalls on it.
+        if value["type"] != "control_request" || value["request"]["subtype"] == "can_use_tool" {
+            return Vec::new();
+        }
+        let Some(id) = value["request_id"].as_str() else {
+            return Vec::new();
+        };
+        vec![json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":"Noai doesn't handle this request."}}).to_string()]
+    }
+
+    fn turn_finished(&self, _request: &RunRequest, value: &Value) -> bool {
+        value["type"] == "result"
+    }
+
+    fn approval_reply(
+        &self,
+        request: &RunRequest,
+        request_id: &Value,
+        option_id: &str,
+    ) -> Option<String> {
+        let id = request_id.as_str()?;
+        let input = PENDING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&(request.run_id.clone(), id.to_owned()))?;
+        let response = match option_id {
+            "allow" => json!({"behavior":"allow","updatedInput":input}),
+            "deny" => json!({"behavior":"deny","message":"The user denied this in Noai."}),
+            _ => return None,
+        };
+        Some(json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":response}}).to_string())
     }
 
     fn models(&self) -> BoxFuture<Vec<HarnessModel>> {
@@ -157,6 +228,15 @@ impl Harness for Claude {
                 "Claude Code keeps its settings in ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR). Noai reads the model and availableModels from there.",
                 vec![
                     SetupStep::run("Start Claude Code and type /model to pick the default model, or /config for other settings.", "claude"),
+                ],
+            ),
+            AccountSection::new(
+                "Use Amazon Bedrock",
+                "Claude Code can run on Amazon Bedrock with your AWS credentials instead of a Claude account. Jobs and chats then bill to AWS; this page's Claude plan usage no longer applies.",
+                vec![
+                    SetupStep::run("Check the AWS CLI is signed in.", "aws sts get-caller-identity"),
+                    SetupStep::say("Add \"env\": {\"CLAUDE_CODE_USE_BEDROCK\": \"1\", \"AWS_REGION\": \"us-east-1\"} to ~/.claude/settings.json, using your region."),
+                    SetupStep::say("Enable the Claude models in the Bedrock console's Model access page for that region, then press Check again."),
                 ],
             ),
             AccountSection::new(
@@ -254,7 +334,19 @@ impl Harness for Claude {
         })
     }
 
+    fn counts_compactions(&self) -> bool {
+        true
+    }
+
     fn session_usage(&self, v: &Value, usage: &mut SessionUsage) {
+        // `/compact` and auto-compaction leave a `compact_boundary` system line.
+        if v["type"] == "system"
+            && v["subtype"] == "compact_boundary"
+            && !v["isSidechain"].as_bool().unwrap_or(false)
+        {
+            usage.compactions += 1;
+            return;
+        }
         if v["type"] != "assistant" {
             return;
         }
@@ -376,14 +468,35 @@ impl Harness for Claude {
     }
 }
 
-/// Context window size. Transcripts don't record the 1M-token option, so a call
-/// past 200K is the only sign of it.
+/// Context window size, from the model's family and version: Claude 5 models
+/// and Opus/Sonnet 4.6 and later have 1M tokens; Haiku 4.5 and older models
+/// have 200K unless run with the `[1m]` option. Transcripts don't record that
+/// option, so a call past 200K also means 1M.
 fn context_window(model: &str, used: u64) -> u64 {
-    if model.contains("[1m]") || used > 200_000 {
+    if model.contains("[1m]") || used > 200_000 || has_million_window(model) {
         1_000_000
     } else {
         200_000
     }
+}
+
+/// `claude-opus-5-5`, `claude-sonnet-4-6`, `claude-fable-5-2` → true;
+/// `claude-haiku-4-5`, `claude-sonnet-4-5-20250929`, `claude-3-7-sonnet` → false.
+fn has_million_window(model: &str) -> bool {
+    let mut parts = model.trim_start_matches("claude-").split('-');
+    let family = parts.next().unwrap_or("");
+    if !["opus", "sonnet", "haiku", "fable", "mythos"].contains(&family) {
+        return false;
+    }
+    let number = |part: Option<&str>| part.and_then(|text| text.parse::<u32>().ok());
+    let Some(major) = number(parts.next()) else {
+        return false;
+    };
+    // A date suffix (20250929) isn't a minor version.
+    let minor = number(parts.next())
+        .filter(|minor| *minor < 100)
+        .unwrap_or(0);
+    major >= 5 || (major == 4 && minor >= 6 && family != "haiku")
 }
 
 /// One outcome row per tool result: `tool_ok`, or `tool_error` when the tool failed.
@@ -459,7 +572,51 @@ fn api_error_row(harness: &str, v: &Value, s: &mut FileState) {
     s.rows.insert(id, r);
 }
 
-fn parse_claude(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
+/// Inputs of tool calls waiting for your answer, keyed by run and request ID:
+/// "allow" has to send the input back.
+static PENDING: std::sync::Mutex<std::collections::BTreeMap<(String, String), Value>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// A `can_use_tool` control request as an approval question.
+fn approval_request(request: &RunRequest, value: &Value) -> Option<RunEvent> {
+    let id = value["request_id"].as_str()?;
+    let ask = &value["request"];
+    let tool = ask["tool_name"].as_str().unwrap_or("Tool");
+    let input = ask["input"].clone();
+    PENDING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert((request.run_id.clone(), id.to_owned()), input.clone());
+    let name = ask["display_name"].as_str().unwrap_or(tool);
+    let title = match ask["description"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+    {
+        Some(description) => format!("{name}: {description}"),
+        None => format!("Allow {name}?"),
+    };
+    Some(super::approval_event(
+        request,
+        json!(id),
+        &title,
+        &tool_call_text(tool, &input),
+        &[
+            super::ApprovalOption {
+                id: "allow",
+                label: "Allow",
+                kind: "allow_once",
+            },
+            super::ApprovalOption {
+                id: "deny",
+                label: "Deny",
+                kind: "reject_once",
+            },
+        ],
+    ))
+}
+
+/// Also used by agents whose `stream-json` output copies Claude Code's (Qwen Code).
+pub(super) fn parse_claude(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
     let mut events = Vec::new();
     if let Some(id) = value.get("session_id").and_then(Value::as_str) {
         let mut event = RunEvent::new(request, "session", None);
@@ -968,6 +1125,7 @@ mod tests {
             auto_resume: false,
             dangerously_bypass_permissions: false,
             permissions: None,
+            interactive: false,
         };
         let lines = [
             json!({"type":"assistant","message":{"content":[{"type":"thinking","thinking":""},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git status"}}]}}),
@@ -1085,11 +1243,54 @@ mod tests {
             }
         );
         assert_eq!(usage.context_used, Some(1250));
-        assert_eq!(usage.context_window, Some(200_000));
+        assert_eq!(usage.context_window, Some(1_000_000));
         let side = json!({"type":"assistant","isSidechain":true,"message":{"id":"m2","model":"x","usage":{"input_tokens":1,"output_tokens":1}}});
         Claude.session_usage(&side, &mut usage);
         assert_eq!(usage.context_used, Some(1250));
         assert_eq!(usage.tokens().total(), 1252);
+    }
+
+    #[test]
+    fn context_windows_follow_the_model() {
+        for model in [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-opus-4-8",
+            "claude-sonnet-4-6",
+        ] {
+            assert_eq!(context_window(model, 1000), 1_000_000, "{model}");
+        }
+        for model in [
+            "claude-haiku-4-5",
+            "claude-haiku-4-5-20251001",
+            "claude-sonnet-4-5-20250929",
+            "claude-opus-4-1",
+            "claude-3-7-sonnet-20250219",
+            "<synthetic>",
+        ] {
+            assert_eq!(context_window(model, 1000), 200_000, "{model}");
+        }
+        assert_eq!(context_window("claude-sonnet-4-5[1m]", 1000), 1_000_000);
+        assert_eq!(context_window("claude-haiku-4-5", 250_000), 1_000_000);
+    }
+
+    #[test]
+    fn session_usage_counts_main_thread_compactions() {
+        let mut usage = SessionUsage::default();
+        let boundary = json!({"type":"system","subtype":"compact_boundary","content":"Conversation compacted","compactMetadata":{"trigger":"auto","preTokens":217186}});
+        Claude.session_usage(&boundary, &mut usage);
+        Claude.session_usage(&boundary, &mut usage);
+        let mut side = boundary.clone();
+        side["isSidechain"] = json!(true);
+        Claude.session_usage(&side, &mut usage);
+        Claude.session_usage(
+            &json!({"type":"system","subtype":"informational"}),
+            &mut usage,
+        );
+        assert_eq!(usage.compactions, 2);
+        assert!(Claude.counts_compactions());
     }
 
     #[test]

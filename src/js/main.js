@@ -1,5 +1,9 @@
 import { initSessions } from './components/sessions.js';
-import { listLocalSessions, getLocalSession, editScheduledTask, retryScheduledTask } from './services/bridge.js';
+import { listLocalSessions, getLocalSession, findLocalSession, editScheduledTask, retryScheduledTask } from './services/bridge.js';
+import { renderContextMeter, openContextMenu } from './components/context-meter.js';
+import { autoGrow, fitTextarea } from './components/autogrow.js';
+import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval } from './services/bridge.js';
+import { initChatList } from './components/chat-list.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
 import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT, PART_TEXT_LIMIT } from './core/state.js';
 import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel, setHarnesses } from './core/catalog.js';
@@ -7,7 +11,7 @@ import { initTheme } from './core/theme.js';
 import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate } from './services/bridge.js';
 import { loadInitialWorkspace, createWorkspacePersistence } from './services/workspace.js';
 import { basename, element, toast } from './components/dom.js';
-import { createMessageRenderer } from './components/messages.js';
+import { createMessageRenderer, setApprovalHandler } from './components/messages.js';
 import { renderAccounts, renderActivity } from './components/panels.js';
 import { buildProviderCards } from './services/providers.js';
 import { renderJobs, countdown } from './components/jobs.js';
@@ -33,7 +37,7 @@ import { listPlugins, setPluginEnabled, createExamplePlugin, openPluginsFolder, 
 import { openChatWindow, focusChatWindow, closeChatWindow, listenChatWindows, sendToChatWindow } from './services/bridge.js';
 import { CHANGELOG, VERSION } from './core/changelog.js';
 import { applyAccessibility, readAccessibility, ACCESSIBILITY_DEFAULTS } from './core/accessibility.js';
-import { setLinkHandler } from './components/markdown.js';
+import { setLinkHandler, renderMarkdown } from './components/markdown.js';
 setLinkHandler(url => openWebLink(url).catch(error => toast(String(error.message || error), 'error')));
 import { recoverJobMessage } from './core/recovery.js';
 
@@ -41,6 +45,7 @@ const $ = (selector) => document.querySelector(selector);
 const native = isNative();
 const renderMessages = createMessageRenderer($('#messages'));
 let workspace = null; // chat tabs and split panes; set up once the app has loaded
+let chatList = null; // Recents in the sidebar and the All chats page
 let plans = null; // Dashboard › Your plans (live limit countdowns)
 let changesPanel = null; // Changes: jobs' worktree branches waiting for review
 let pluginHost = null; // plugins (pages, commands, themes, agents); set up once the app has loaded
@@ -84,6 +89,7 @@ const theme = initTheme(initial.preferences);
 initMatrixRain($('#matrix-rain'));
 const persistence = createWorkspacePersistence({ onError: () => toast('Changes could not be saved. Keep Noai open and try again.', 'error') });
 const scheduledTasks = initScheduledTasks({
+  findSession: findLocalSession,
   navigate: setView, list: listScheduledTasks, create: createScheduledTask, edit: editScheduledTask, retry: retryScheduledTask, cancel: cancelScheduledTask, pause: pauseScheduledTask, resume: resumeScheduledTask,
   getRuns: getScheduledTaskRuns, getResumeJobs: resumeJobs, fetchMetrics: activityMetrics, getModels: harnessModels, ensureProject, native, toast,
   getProjectPath: () => store.getState().projectPath,
@@ -205,8 +211,10 @@ function updateComposer() {
   const harness = conversation?.harness || defaultHarness;
   const detected = runtime.harnesses.find(item => item.id === harness);
   const project = conversation?.projectPath || store.getState().projectPath;
-  $('#send-button').disabled = !$('#prompt-input').value.trim() || !!run || !native || !detected?.installed || preparingRun || !persistenceAvailable;
+  $('#send-button').disabled = !$('#prompt-input').value.trim() || !native || !detected?.installed || preparingRun || !persistenceAvailable;
   $('#stop-button').hidden = !run;
+  $('#send-button').title = $('#send-button').ariaLabel = run ? 'Queue message — sent when the agent finishes' : 'Send message';
+  renderQueue(conversation);
   $('#stop-button').textContent = run?.waiting ? 'Cancel resume' : 'Stop';
   $('#harness-select').disabled = !!run || preparingRun;
   $('#model-select').disabled = !!run || preparingRun;
@@ -215,6 +223,9 @@ function updateComposer() {
   $('#chat-bypass-permissions').checked = conversation?.dangerouslyBypassPermissions ?? defaultBypassPermissions;
   $('#chat-bypass-label').textContent = `Dangerously bypass permissions for ${getHarness(harness)?.label || harness}`;
   $('#chat-bypass-description').textContent = getHarness(harness)?.bypassDescription || '';
+  fitTextarea($('#prompt-input'));
+  renderContextMeter($('#composer-context'), conversation?.context, conversation?.resumeId);
+  if (conversation) void refreshContext(conversation);
   $('#composer-status').textContent = run?.waiting ? `Waiting for quota · ${countdown(run.retryAt)} · Cancel to send a different instruction.`
     : run ? 'Working in your project · You can stop at any time.'
     : !persistenceAvailable ? 'Saved data is unavailable. Restart after resolving the storage error.'
@@ -223,6 +234,22 @@ function updateComposer() {
     : !detected?.installed ? `Install ${getHarness(harness)?.label} and sign in through its CLI, then refresh Accounts.`
     : !project ? 'A new workspace in ~/.noai will be created when you send.'
     : 'Enter to send · Shift + Enter for a new line · CLI permissions apply';
+}
+// How full each chat's context window is, read from the agent's own history
+// after each reply (the file only changes when a run writes to it).
+const contextChecks = new Map();
+async function refreshContext(conversation) {
+  if (!native || !conversation.resumeId) return;
+  const last = conversation.messages.at(-1);
+  const key = `${conversation.harness}:${conversation.resumeId}:${conversation.messages.length}:${last?.status || ''}`;
+  if (contextChecks.get(conversation.id) === key) return;
+  contextChecks.set(conversation.id, key);
+  try {
+    const session = await findLocalSession(conversation.harness, conversation.resumeId);
+    if (!session) return;
+    const context = { sessionId: conversation.resumeId, used: session.context?.used ?? null, window: session.context?.window ?? null, compactions: session.compactions ?? null };
+    updateConversation(conversation.id, item => JSON.stringify(item.context) === JSON.stringify(context) ? item : { ...item, context });
+  } catch { contextChecks.delete(conversation.id); }
 }
 function renderModelOptions() {
   const conversation = active();
@@ -250,14 +277,14 @@ async function loadModels(harness) {
 function render() {
   const state = store.getState();
   const conversation = active();
-  for (const name of ['home', 'chat', 'help', 'changes', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
+  for (const name of ['home', 'chat', 'chats', 'help', 'changes', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
   document.querySelectorAll('.nav-item[data-view]').forEach(button => {
     const selected = button.dataset.view === view || ['session', 'session-conversation'].includes(view) && button.dataset.view === 'sessions' || ['job', 'job-conversation'].includes(view) && button.dataset.view === 'jobs';
     button.classList.toggle('is-active', selected);
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
-  $('#main-title').textContent = view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
+  $('#main-title').textContent = view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'chats' ? 'Chats' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
   // The chat box shows the folder this chat works in (or new chats will).
   const chatFolder = conversation ? conversation.projectPath : state.projectPath;
   $('#project-label').textContent = folderName(chatFolder);
@@ -282,6 +309,8 @@ function render() {
   pluginHost?.renderNav();
   $('#chat-welcome').hidden = !!conversation?.messages.length;
   renderMessages(conversation);
+  updateChatJump();
+  chatList?.render();
   renderModelOptions();
   updateComposer();
   if (view === 'accounts') renderAccounts($('#account-list'), runtime, native, usage, state.preferences.manualPlans, openPlanLabel, gates, changeGate, openSetup, openAccount);
@@ -299,8 +328,31 @@ function render() {
   if (look !== lastLook) { lastLook = look; pluginHost?.retheme(); }
   document.querySelectorAll('input[name="theme"], input[name="palette"]').forEach(input => { input.checked = input.value === state.preferences[input.name]; });
   $('#auto-resume-setting').checked = state.preferences.autoResume;
+  $('#ask-approvals-setting').checked = state.preferences.askApprovals;
   $('#background-mode-setting').checked = state.preferences.backgroundMode;
 }
+
+chatList = initChatList({
+  conversations: () => store.getState().conversations,
+  activeId: () => store.getState().activeConversationId,
+  isChatView: () => view === 'chat',
+  isChatsView: () => view === 'chats',
+  open: selectConversation,
+  newChat,
+  viewAll: () => { setView('chats'); chatList.focusSearch(); },
+});
+
+// Top and Bottom for the chat: small round buttons above the composer, each
+// shown only when there's somewhere to go.
+function updateChatJump() {
+  const log = $('#messages');
+  const room = log.scrollHeight - log.clientHeight;
+  $('#chat-top').hidden = room < 80 || log.scrollTop < 80;
+  $('#chat-bottom').hidden = room < 80 || room - log.scrollTop < 80;
+}
+$('#messages').addEventListener('scroll', updateChatJump, { passive: true });
+$('#chat-top').addEventListener('click', () => $('#messages').scrollTo({ top: 0, behavior: 'smooth' }));
+$('#chat-bottom').addEventListener('click', () => { const log = $('#messages'); log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' }); });
 
 store.subscribe(state => {
   render();
@@ -419,7 +471,20 @@ function finishRun(runId, error, interrupted = false) {
       ...(error ? [createMessage('system', error)] : []),
     ],
   }));
+  if (run.compact && !error && !interrupted) {
+    const conversation = store.getState().conversations.find(item => item.id === run.conversationId);
+    const summary = conversation?.messages.find(item => item.id === run.messageId)?.content?.trim();
+    if (summary && summary !== 'The agent finished without a text response.') freshSession(run.conversationId, 'Context compacted. The agent continues in a fresh session with the summary above.', summary.slice(0, 60000));
+    else updateConversation(run.conversationId, item => ({ ...item, messages: [...item.messages, createMessage('system', 'Compaction didn\u2019t produce a summary, so the context was kept.')] }));
+  }
   void persistence.flush().catch(() => {});
+  notifyChatFinished(run.conversationId, error, interrupted);
+  // Queued messages go next, unless the run failed or was stopped: then they wait for you.
+  const queued = store.getState().conversations.find(item => item.id === run.conversationId)?.queue?.length;
+  if (queued) {
+    if (error || interrupted) updateConversation(run.conversationId, item => ({ ...item, queuePaused: true }));
+    else setTimeout(() => void sendNextQueued(run.conversationId), 0);
+  }
   pluginHost?.emit('chat.finished', { chatId: run.conversationId, error: error || null, stopped: !!interrupted }, 'chats:read');
 }
 
@@ -469,6 +534,10 @@ function onRunEvent(event) {
   } else if (['reasoning', 'thinking', 'tool_output', 'tool_error'].includes(event.type) && event.text) {
     const kind = event.type.startsWith('tool_') ? 'output' : 'thinking';
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: addPart(message.parts, kind, event.text, '', event.type === 'tool_error') } : message) }));
+  } else if (event.type === 'approval' && event.approval) {
+    const question = { kind: 'approval', text: event.approval.title || 'Allow this action?', ...event.approval, answer: null };
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: [...(message.parts || []), question].slice(-PART_LIMIT) } : message) }));
+    notifyApproval(run.conversationId, question.title);
   } else if (event.type === 'notice' && event.text) {
     toast(event.text, 'error');
   } else if (event.type === 'safeguard' && event.text) {
@@ -494,6 +563,12 @@ $('#composer-form').addEventListener('submit', async (event) => {
   if ($('#send-button').disabled) return;
   const prompt = $('#prompt-input').value.trim();
   let conversation = active();
+  if (conversation && running(conversation.id)) {
+    enqueue(conversation.id, prompt);
+    $('#prompt-input').value = '';
+    setDraft('');
+    return;
+  }
   const selectedHarness = conversation?.harness || defaultHarness;
   const selectedModel = conversation?.model ?? defaultModel;
   const dangerouslyBypassPermissions = conversation?.dangerouslyBypassPermissions ?? defaultBypassPermissions;
@@ -520,17 +595,135 @@ $('#composer-form').addEventListener('submit', async (event) => {
   await runPrompt(conversation, prompt);
 });
 
+// ---- Queued messages -------------------------------------------------------
+function enqueue(conversationId, text) {
+  updateConversation(conversationId, item => ({ ...item, queuePaused: false, queue: [...(item.queue || []), { id: crypto.randomUUID(), text }].slice(0, 50) }));
+}
+function unqueue(conversationId, queuedId) {
+  updateConversation(conversationId, item => {
+    const queue = (item.queue || []).filter(entry => entry.id !== queuedId);
+    return { ...item, queue, queuePaused: queue.length ? item.queuePaused : false };
+  });
+}
+/** Sends the first queued message, if the chat is idle. */
+async function sendNextQueued(conversationId) {
+  const conversation = store.getState().conversations.find(item => item.id === conversationId);
+  const next = conversation?.queue?.[0];
+  if (!next || running(conversationId)) return;
+  updateConversation(conversationId, item => ({ ...item, queuePaused: false, queue: (item.queue || []).slice(1) }));
+  await runPrompt(store.getState().conversations.find(item => item.id === conversationId), next.text);
+}
+/** Queued messages above the composer: each can be removed; a paused queue can be resumed. */
+function renderQueue(conversation) {
+  const node = $('#composer-queue');
+  const queue = conversation?.queue || [];
+  node.hidden = !queue.length;
+  if (!queue.length) { node.replaceChildren(); return; }
+  const signature = JSON.stringify([conversation.id, queue, conversation.queuePaused, !!running(conversation.id)]);
+  if (node.dataset.signature === signature) return;
+  node.dataset.signature = signature;
+  const head = element('div', 'composer-queue-head');
+  const idle = !running(conversation.id);
+  head.append(element('span', '', conversation.queuePaused && idle ? `${queue.length} queued · paused after the last run` : `${queue.length} queued · sent in order when the agent finishes`));
+  if (idle) {
+    const send = element('button', 'composer-queue-send', 'Send next');
+    send.type = 'button';
+    send.addEventListener('click', () => void sendNextQueued(conversation.id));
+    head.append(send);
+  }
+  const list = element('ol', 'composer-queue-list');
+  for (const entry of queue) {
+    const item = element('li', 'composer-queue-item');
+    const remove = element('button', 'composer-queue-remove', '×');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', 'Remove from queue');
+    remove.title = 'Remove from queue';
+    remove.addEventListener('click', () => unqueue(conversation.id, entry.id));
+    item.append(element('span', 'composer-queue-text', entry.text), remove);
+    list.append(item);
+  }
+  node.replaceChildren(head, list);
+}
+
+// ---- Chat finished notifications ------------------------------------------
+/** Whether you're looking at this chat in the main window right now. */
+function watching(conversationId) {
+  return document.hasFocus() && !document.hidden && view === 'chat' && active()?.id === conversationId && !detachedChats.has(conversationId);
+}
+/** Tells you a chat finished when you aren't looking at it (another window, tab or view). */
+function notifyChatFinished(conversationId, error, interrupted) {
+  if (interrupted || !store.getState().preferences.chatNotifications) return;
+  const conversation = store.getState().conversations.find(item => item.id === conversationId);
+  if (!conversation) return;
+  if (watching(conversationId)) return;
+  const reply = [...conversation.messages].reverse().find(item => item.role === 'assistant')?.content || '';
+  const agent = getHarness(conversation.harness)?.label || 'The agent';
+  const body = error ? `${agent} stopped with an error: ${error}` : reply.replace(/\s+/g, ' ').trim().slice(0, 200) || `${agent} finished.`;
+  void notifyUser(conversation.title || 'Chat finished', body).catch(() => {});
+}
+
+// ---- Approvals ---------------------------------------------------------------
+// The agent waits on an approval question until you pick one of its options.
+function notifyApproval(conversationId, title) {
+  if (!store.getState().preferences.chatNotifications || watching(conversationId)) return;
+  const conversation = store.getState().conversations.find(item => item.id === conversationId);
+  const agent = getHarness(conversation?.harness)?.label || 'The agent';
+  void notifyUser(`${agent} is waiting for you`, `${conversation?.title ? `${conversation.title}: ` : ''}${title}`).catch(() => {});
+}
+async function answerApproval(runId, requestId, option) {
+  const conversation = store.getState().conversations.find(item => item.messages.some(message => message.runId === runId));
+  try { await respondApproval(runId, requestId, option.id); }
+  catch (error) { toast(`Could not answer: ${String(error)}`, 'error'); throw error; }
+  if (!conversation) return;
+  updateConversation(conversation.id, item => ({ ...item, messages: item.messages.map(message => message.runId !== runId ? message : { ...message, parts: (message.parts || []).map(part => part.kind === 'approval' && JSON.stringify(part.requestId) === JSON.stringify(requestId) ? { ...part, answer: option.label || option.id } : part) }) }));
+}
+setApprovalHandler(answerApproval);
+
 /** Starts the agent on `prompt` in an existing conversation (any pane or window). */
-async function runPrompt(conversation, prompt) {
+async function runPrompt(conversation, prompt, { display = prompt, compact = false } = {}) {
   const runId = crypto.randomUUID();
   const message = createMessage('assistant', '', { status: 'streaming', runId });
-  runs.set(runId, { runId, conversationId: conversation.id, messageId: message.id, harness: conversation.harness });
-  updateConversation(conversation.id, item => ({ ...item, draft: '', updatedAt: new Date().toISOString(), messages: [...item.messages, createMessage('user', prompt), message] }));
+  runs.set(runId, { runId, conversationId: conversation.id, messageId: message.id, harness: conversation.harness, compact });
+  // After a compaction, the summary rides ahead of the next message into the fresh session.
+  const summary = !compact && conversation.pendingSummary;
+  const sent = summary ? `${COMPACTED_PREFIX}\n\n${summary}\n\n---\n\n${prompt}` : prompt;
+  updateConversation(conversation.id, item => ({ ...item, draft: '', pendingSummary: summary ? '' : item.pendingSummary, updatedAt: new Date().toISOString(), messages: [...item.messages, createMessage('user', display), message] }));
   try {
     await persistence.flush();
-    await startRun({ runId, conversationId: conversation.id, harness: conversation.harness, model: conversation.model || null, projectPath: conversation.projectPath, prompt, resumeId: conversation.resumeId, dangerouslyBypassPermissions: conversation.dangerouslyBypassPermissions, autoResume: store.getState().preferences.autoResume });
+    // Agents that can ask before acting do so in chats, unless you've turned that off or bypassed permissions.
+    const interactive = store.getState().preferences.askApprovals && !conversation.dangerouslyBypassPermissions && !!getHarness(conversation.harness)?.approvals;
+    await startRun({ runId, conversationId: conversation.id, harness: conversation.harness, model: conversation.model || null, projectPath: conversation.projectPath, prompt: sent, resumeId: conversation.resumeId, dangerouslyBypassPermissions: conversation.dangerouslyBypassPermissions, autoResume: store.getState().preferences.autoResume, interactive });
   } catch (error) { finishRun(runId, String(error)); }
 }
+
+// ---- Compact and clear context ---------------------------------------------
+// The same for every agent: compacting asks the agent for a summary in its
+// current session, then starts a fresh session that gets the summary ahead of
+// the next message. Clearing starts a fresh session at once. The messages stay
+// in Noai either way; only what the agent remembers changes.
+const COMPACT_PROMPT = 'Summarize our conversation so far so the work can continue in a fresh session without it. Include the goal, decisions made, the current state of the work (files changed, commands run and their results), open questions and next steps. Be complete but concise. Reply with the summary only.';
+const COMPACTED_PREFIX = 'Summary of this conversation so far (the earlier context was compacted):';
+function freshSession(conversationId, note, pendingSummary = '') {
+  updateConversation(conversationId, item => ({ ...item, resumeId: null, context: null, pendingSummary, messages: [...item.messages, createMessage('system', note)] }));
+  contextChecks.delete(conversationId);
+  void persistence.flush().catch(() => {});
+}
+async function compactConversation(conversationId) {
+  const conversation = store.getState().conversations.find(item => item.id === conversationId);
+  if (!conversation || running(conversationId)) return;
+  if (!conversation.resumeId) { toast('There is nothing to compact yet.'); return; }
+  await runPrompt(conversation, COMPACT_PROMPT, { display: 'Compact context: summarise the conversation so far.', compact: true });
+}
+async function clearConversationContext(conversationId) {
+  const conversation = store.getState().conversations.find(item => item.id === conversationId);
+  if (!conversation || running(conversationId)) return;
+  const ok = await confirmAction({ title: 'Clear context?', description: `${getHarness(conversation.harness)?.label || 'The agent'} starts a fresh session from your next message and won't remember this chat. The messages stay here.`, confirm: 'Clear context' });
+  if (ok) freshSession(conversationId, 'Context cleared. The agent starts fresh from the next message.');
+}
+function contextMenuFor(conversationId, anchor) {
+  openContextMenu(anchor, { busy: !!running(conversationId), onCompact: () => void compactConversation(conversationId), onClear: () => void clearConversationContext(conversationId) });
+}
+$('#composer-context').addEventListener('click', event => { const id = active()?.id; if (id) contextMenuFor(id, event.currentTarget); });
 
 /** Stops whatever is running in a conversation. */
 async function stopConversation(conversationId) {
@@ -546,6 +739,7 @@ async function stopConversation(conversationId) {
 
 $('#stop-button').addEventListener('click', () => void stopConversation(active()?.id));
 $('#prompt-input').addEventListener('input', event => setDraft(event.target.value));
+autoGrow($('#prompt-input'));
 $('#prompt-input').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -721,7 +915,9 @@ document.querySelectorAll('#sidebar .nav-item').forEach(item => { if (!item.titl
 
 // Version under the logo opens the changelog.
 $('#version-button').textContent = `v${VERSION}`;
-$('#version-button').addEventListener('click', () => {
+$('#version-button').addEventListener('click', () => showChangelog());
+$('#github-link').addEventListener('click', () => void openWebLink('https://github.com/Trimmendous/NoAI').catch(error => toast(String(error), 'error')));
+function showChangelog() {
   const body = $('#changelog-body');
   body.replaceChildren(...CHANGELOG.map(entry => {
     const section = element('section', 'changelog-entry');
@@ -733,8 +929,112 @@ $('#version-button').addEventListener('click', () => {
     return section;
   }));
   $('#changelog-dialog').showModal();
-});
+  void showBuilds();
+}
+// Builds published on GitHub, newest first: pick one to install. The newest
+// newer one is marked; older ones can be installed to go back.
+async function showBuilds() {
+  const section = $('#changelog-builds');
+  if (!native) { section.hidden = true; return; }
+  section.hidden = false;
+  section.replaceChildren(element('h3', 'changelog-builds-title', 'Builds'), element('p', 'field-help', 'Checking GitHub for builds…'));
+  let releases;
+  try { releases = await listReleases(); }
+  catch (error) { section.replaceChildren(element('h3', 'changelog-builds-title', 'Builds'), element('p', 'field-help', `Could not check GitHub: ${String(error)}`)); return; }
+  if (!releases.length) { section.replaceChildren(element('h3', 'changelog-builds-title', 'Builds'), element('p', 'field-help', 'No builds have been published on GitHub yet.')); return; }
+  const list = element('div', 'ui-list changelog-build-list');
+  for (const release of releases) {
+    const installed = release.latest === VERSION, newer = !!release.level;
+    const item = element('div', `changelog-build${newer ? ' is-newer' : ''}${installed ? ' is-installed' : ''}`);
+    const copy = element('div', 'changelog-build-copy');
+    const date = release.publishedAt ? new Date(release.publishedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+    copy.append(element('strong', '', `Version ${release.latest}${release.prerelease ? ' · pre-release' : ''}`),
+      element('span', '', [date, installed ? 'Installed' : newer ? `${release.level[0].toUpperCase()}${release.level.slice(1)} update` : 'Older build'].filter(Boolean).join(' · ')));
+    if (release.notes?.trim()) {
+      const notes = element('details', 'changelog-build-notes');
+      notes.append(element('summary', '', 'Release notes'), renderMarkdown(release.notes, 'message-markdown'));
+      copy.append(notes);
+    }
+    item.append(copy);
+    if (!installed) {
+      const button = element('button', newer ? 'primary-button is-compact' : 'secondary-button is-compact', newer ? `Update to ${release.latest}` : 'Install');
+      button.type = 'button';
+      button.title = release.asset ? `Download ${release.asset.name} and open it` : 'No installer for this computer: opens the release page';
+      button.addEventListener('click', async () => {
+        if (!release.asset) { void openWebLink(release.url).catch(error => toast(String(error), 'error')); return; }
+        button.disabled = true; button.textContent = 'Downloading…';
+        try { const path = await installUpdate(release.asset.url, release.asset.name); button.textContent = 'Opened'; toast(`Saved to ${path} and opened. Follow the installer, then restart Noai.`); }
+        catch (error) { button.disabled = false; button.textContent = newer ? `Update to ${release.latest}` : 'Install'; toast(`Update failed: ${String(error)}`, 'error'); }
+      });
+      item.append(button);
+    }
+    list.append(item);
+  }
+  section.replaceChildren(element('h3', 'changelog-builds-title', 'Builds'), list);
+}
 $('#changelog-close').addEventListener('click', () => $('#changelog-dialog').close());
+
+// ---- Updates from GitHub releases -----------------------------------------
+// Checked at start-up and every 6 hours. A newer release makes the version tag
+// flash (often for major, now and then for minor, rarely for patch) and, unless
+// dismissed or snoozed, opens a popup: Dismiss skips that version, Remind me
+// later asks again 24 hours later, Update now downloads and opens the installer.
+const REMIND_LATER_MS = 24 * 60 * 60 * 1000;
+let availableUpdate = null;
+const LEVEL_TEXT = { major: 'A major update', minor: 'A minor update', patch: 'A patch update' };
+function showUpdateTag() {
+  const tag = $('#version-button');
+  tag.classList.remove('has-update', 'update-major', 'update-minor', 'update-patch');
+  if (!availableUpdate) { tag.title = 'What’s new'; return; }
+  tag.classList.add('has-update', `update-${availableUpdate.level}`);
+  tag.title = `Noai ${availableUpdate.latest} is available · click to update`;
+}
+function openUpdateDialog() {
+  const update = availableUpdate;
+  if (!update) return;
+  $('#update-title').textContent = `Noai ${update.latest} is available`;
+  $('#update-subtitle').textContent = `${LEVEL_TEXT[update.level] || 'An update'} · you have ${VERSION}`;
+  $('#update-notes').replaceChildren(...(update.notes?.trim() ? [renderMarkdown(update.notes, 'message-markdown')] : []));
+  $('#update-status').textContent = update.asset ? '' : 'No installer for this computer in this release: Update now opens the release page.';
+  $('#update-install').disabled = false;
+  $('#update-install').textContent = update.asset ? 'Update now' : 'Open release page';
+  if (!$('#update-dialog').open) $('#update-dialog').showModal();
+}
+function saveUpdatePreference(changes) {
+  savePreferences({ updates: { ...store.getState().preferences.updates, ...changes } });
+}
+async function checkUpdates({ manual = false } = {}) {
+  if (!native) { if (manual) toast('Updates are checked in the desktop app.'); return; }
+  try {
+    const result = await checkForUpdate();
+    availableUpdate = result?.level ? result : null;
+    showUpdateTag();
+    if (!availableUpdate) { if (manual) toast(result?.latest ? `Noai ${VERSION} is the latest version.` : 'No published releases found.'); return; }
+    const { dismissedVersion, remindAt } = store.getState().preferences.updates;
+    if (manual || (dismissedVersion !== availableUpdate.latest && Date.now() >= remindAt)) openUpdateDialog();
+  } catch (error) { if (manual) toast(`Could not check for updates: ${String(error)}`, 'error'); }
+}
+$('#update-close').addEventListener('click', () => { saveUpdatePreference({ remindAt: Date.now() + REMIND_LATER_MS }); $('#update-dialog').close(); });
+$('#update-later').addEventListener('click', () => { saveUpdatePreference({ remindAt: Date.now() + REMIND_LATER_MS }); $('#update-dialog').close(); });
+$('#update-dismiss').addEventListener('click', () => { saveUpdatePreference({ dismissedVersion: availableUpdate?.latest || '' }); $('#update-dialog').close(); });
+$('#update-dialog').addEventListener('cancel', () => saveUpdatePreference({ remindAt: Date.now() + REMIND_LATER_MS }));
+$('#update-install').addEventListener('click', async () => {
+  const update = availableUpdate;
+  if (!update) return;
+  if (!update.asset) { void openWebLink(update.url).catch(error => toast(String(error), 'error')); return; }
+  $('#update-install').disabled = true;
+  $('#update-status').textContent = `Downloading ${update.asset.name}…`;
+  try {
+    const path = await installUpdate(update.asset.url, update.asset.name);
+    $('#update-status').textContent = `Saved to ${path} and opened. Follow the installer, then restart Noai.`;
+    $('#update-install').textContent = 'Opened';
+  } catch (error) {
+    $('#update-status').textContent = `Update failed: ${String(error)}`;
+    $('#update-install').disabled = false;
+  }
+});
+setTimeout(() => void checkUpdates(), 4000);
+setInterval(() => void checkUpdates(), 6 * 60 * 60 * 1000);
 
 document.addEventListener('keydown', event => {
   if (!(event.metaKey || event.ctrlKey)) return;
@@ -821,6 +1121,8 @@ async function saveAutomation(changes) {
 $('#notify-finished').addEventListener('change', event => void saveAutomation({ notifyFinished: event.target.checked }));
 $('#notify-problems').addEventListener('change', event => void saveAutomation({ notifyProblems: event.target.checked }));
 $('#notify-limits').addEventListener('change', event => void saveAutomation({ notifyLimits: event.target.checked }));
+$('#notify-chats').checked = store.getState().preferences.chatNotifications;
+$('#notify-chats').addEventListener('change', event => savePreferences({ chatNotifications: event.target.checked }));
 $('#budget-setting').addEventListener('change', event => void saveAutomation({ reservePercent: event.target.checked ? Number($('#budget-reserve').value) : null }));
 $('#budget-reserve').addEventListener('input', event => { $('#budget-value').textContent = `${event.target.value}%`; });
 $('#budget-reserve').addEventListener('change', event => void saveAutomation({ reservePercent: Number(event.target.value) }));
@@ -856,6 +1158,7 @@ $('#view-settings').addEventListener('change', event => {
   if (['theme', 'palette'].includes(event.target.name)) savePreferences({ [event.target.name]: event.target.value });
 });
 $('#auto-resume-setting').addEventListener('change', event => savePreferences({ autoResume: event.target.checked }));
+$('#ask-approvals-setting').addEventListener('change', event => savePreferences({ askApprovals: event.target.checked }));
 $('#background-mode-setting').addEventListener('change', async event => {
   const enabled = event.target.checked;
   try { await setBackgroundMode(enabled); savePreferences({ backgroundMode: enabled }); }
@@ -1124,15 +1427,20 @@ const palette = initPalette({
   getCommands: () => [
     { key: 'new-chat', title: 'New chat', hint: '⌘N', run: newChat },
     // Chats are opened from here, the tabs, or Sessions; the sidebar has no list.
-    ...[...store.getState().conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 30)
-      .map(item => ({ key: `chat-${item.id}`, title: item.title || 'Untitled chat', hint: `Chat · ${relativeTime(Date.parse(item.updatedAt) / 1000)}`, run: () => selectConversation(item.id) })),
+    ...[...store.getState().conversations].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt.localeCompare(a.updatedAt)).slice(0, 30)
+      .map(item => ({ key: `chat-${item.id}`, title: item.title || 'Untitled chat', hint: `${item.pinned ? 'Pinned chat' : 'Chat'} · ${relativeTime(Date.parse(item.updatedAt) / 1000)}`, run: () => selectConversation(item.id) })),
+    ...(active() ? [
+      { key: 'rename-chat', title: 'Rename this chat', hint: 'Double-click its tab', run: () => { setView('chat'); requestAnimationFrame(() => document.querySelector('.chat-tab.is-active .chat-tab-open')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))); } },
+      { key: 'pin-chat', title: active().pinned ? 'Unpin this chat' : 'Pin this chat', run: () => updateConversation(active().id, item => ({ ...item, pinned: !item.pinned })) },
+    ] : []),
     ...[['home', 'Dashboard'], ['chat', 'Chat'], ['jobs', 'Jobs'], ['digest', 'Digest'], ['sessions', 'Sessions'], ['activity', 'Activity'], ['accounts', 'Accounts'], ['models', 'Models'], ['settings', 'Settings']]
       .map(([id, title]) => ({ key: `go-${id}`, title: `Go to ${title}`, run: () => setView(id) })),
     { key: 'split-right', title: 'Split chat right', hint: '⌘D', run: () => { setView('chat'); workspace?.splitFocused('right'); } },
     { key: 'split-down', title: 'Split chat down', hint: '⇧⌘D', run: () => { setView('chat'); workspace?.splitFocused('bottom'); } },
     ...(active() ? [{ key: 'tear-off', title: 'Open this chat in a new window', run: () => tearOff(active().id) }] : []),
     { key: 'sidebar', title: 'Show or hide the sidebar', hint: '⌘\\', run: () => setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed')) },
-    { key: 'changelog', title: 'What’s new', run: () => $('#version-button').click() },
+    { key: 'changelog', title: 'What’s new', run: showChangelog },
+    { key: 'check-updates', title: 'Check for updates', run: () => void checkUpdates({ manual: true }) },
     ...HELP_SECTIONS.map(section => ({ key: `help-${section.id}`, title: `Help: ${section.title}`, hint: section.subtitle, run: () => { setView('help'); void helpPanel?.open(section.id); } })),
     ...(pluginHost?.commands() || []).filter(command => command.context !== 'chat' || active()).map(command => ({
       key: `plugin-${command.key}`, title: command.title, hint: command.plugin.name,
@@ -1152,13 +1460,14 @@ function chatWindowPayload(conversation) {
     id: conversation.id, title: conversation.title, harness: conversation.harness,
     agent: getHarness(conversation.harness)?.label || conversation.harness, model: conversation.model || '',
     project: conversation.projectPath ? basename(conversation.projectPath) : '',
-    messages: conversation.messages, running: !!run,
+    messages: conversation.messages, running: !!run, queued: conversation.queue?.length || 0, resumeId: conversation.resumeId || '', context: conversation.context || null,
     status: run?.waiting ? `Waiting for quota · ${countdown(run.retryAt)}` : run ? 'Working in your project · You can stop at any time.' : 'Enter to send · Shift + Enter for a new line',
   };
 }
 function syncChatWindows(force = false) {
   for (const [id, last] of detachedChats) {
     const conversation = store.getState().conversations.find(item => item.id === id);
+    if (conversation) void refreshContext(conversation);
     const payload = conversation ? chatWindowPayload(conversation) : null;
     const signature = JSON.stringify(payload);
     if (!force && signature === last) continue;
@@ -1180,12 +1489,18 @@ function dock(id) {
   void closeChatWindow(id).catch(() => {});
 }
 if (native) {
-  await listenChatWindows(async ({ id, action, prompt }) => {
+  await listenChatWindows(async ({ id, action, prompt, runId, requestId, option }) => {
     if (!detachedChats.has(id)) return;
     const conversation = store.getState().conversations.find(item => item.id === id);
     if (action === 'ready') { detachedChats.set(id, ''); syncChatWindows(); }
-    else if (action === 'send' && conversation && typeof prompt === 'string' && prompt.trim() && !running(id)) await runPrompt(conversation, prompt.trim().slice(0, 100000));
+    else if (action === 'send' && conversation && typeof prompt === 'string' && prompt.trim()) {
+      if (running(id)) enqueue(id, prompt.trim().slice(0, 100000));
+      else await runPrompt(conversation, prompt.trim().slice(0, 100000));
+    }
     else if (action === 'stop') await stopConversation(id);
+    else if (action === 'compact') await compactConversation(id);
+    else if (action === 'approve' && typeof runId === 'string' && option && typeof option.id === 'string') await answerApproval(runId, requestId, option).catch(() => {});
+    else if (action === 'clear' && !running(id)) freshSession(id, 'Context cleared. The agent starts fresh from the next message.'); // confirmed in that window
     else if (action === 'dock') { dock(id); workspace?.splitFocused('right', id); }
   }, id => { if (detachedChats.delete(id)) render(); });
 }
@@ -1199,6 +1514,8 @@ workspace = initWorkspace({
   dock: { home: $('#chat-dock-home'), messages: $('#messages'), welcome: $('#chat-welcome'), composer: $('.composer-dock') },
   getState: () => store.getState(),
   titleOf: conversation => conversation.title,
+  onRename: (id, title) => updateConversation(id, item => ({ ...item, title })),
+  onTogglePin: id => updateConversation(id, item => ({ ...item, pinned: !item.pinned })),
   isRunning: id => !!running(id),
   onFocus: id => { store.setState(state => ({ ...state, activeConversationId: id })); if (view !== 'chat') setView('chat'); },
   onNewChat: newChat,

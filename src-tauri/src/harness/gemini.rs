@@ -4,9 +4,15 @@
 //! Replies stream as small `delta` chunks, which are joined here into whole
 //! paragraphs, so Gemini output reads like every other agent's.
 
+/// Gemini CLI's ACP mode reports input tokens with the cached part included.
+const ACP: acp::AcpAgent = acp::AcpAgent {
+    label: "Gemini CLI",
+    input_counts_cache: true,
+};
+
 use super::{
-    token_event, tool_call_text, tool_output_text, BoxFuture, Harness, HistoryRoot, Permission,
-    SessionMessage, SessionMeta, SessionUsage, TokenKeys, Tokens,
+    acp, token_event, tool_call_text, tool_output_text, BoxFuture, Harness, HistoryRoot,
+    Permission, SessionMessage, SessionMeta, SessionUsage, TokenKeys, Tokens,
 };
 use crate::adapters::{find_binary, JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::{count, row, timestamp, FileState};
@@ -72,6 +78,10 @@ impl Harness for Gemini {
     }
 
     fn args(&self, request: &RunRequest) -> Vec<String> {
+        // A chat that asks you before acting talks ACP instead (`acp.rs`).
+        if acp::wanted(request) {
+            return vec!["--acp".into()];
+        }
         let mode = if request.dangerously_bypass_permissions {
             "yolo"
         } else {
@@ -102,7 +112,43 @@ impl Harness for Gemini {
         args
     }
 
+    fn stdin(&self, request: &RunRequest, prompt: &str) -> String {
+        if acp::wanted(request) {
+            acp::start(request, prompt)
+        } else {
+            prompt.to_owned()
+        }
+    }
+
+    fn approvals(&self) -> bool {
+        true
+    }
+
+    fn respond(&self, request: &RunRequest, value: &Value) -> Vec<String> {
+        if acp::wanted(request) {
+            acp::respond(request, value)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn turn_finished(&self, request: &RunRequest, value: &Value) -> bool {
+        acp::wanted(request) && acp::turn_finished(request, value)
+    }
+
+    fn approval_reply(
+        &self,
+        _request: &RunRequest,
+        request_id: &Value,
+        option_id: &str,
+    ) -> Option<String> {
+        acp::approval_reply(request_id, option_id)
+    }
+
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent> {
+        if acp::wanted(request) {
+            return acp::parse(&ACP, request, value);
+        }
         parse_gemini(request, value)
     }
 
@@ -559,6 +605,7 @@ mod tests {
             auto_resume: false,
             dangerously_bypass_permissions: false,
             permissions: None,
+            interactive: false,
         }
     }
 

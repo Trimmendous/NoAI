@@ -174,6 +174,49 @@ pub fn disable_wake() -> Result<(), String> {
     as_admin(&remove_wake_script(WAKE_HELPER))
 }
 
+/// Installers this Linux computer can use, best first: an AppImage (runs on
+/// any distribution), then the package type its package manager installs.
+pub fn installer_rank(name: &str) -> Option<u8> {
+    let name = name.to_ascii_lowercase();
+    let has = |tool: &str| Path::new("/usr/bin").join(tool).exists();
+    if name.ends_with(".appimage") {
+        Some(3)
+    } else if name.ends_with(".deb") && has("dpkg") {
+        Some(2)
+    } else if name.ends_with(".rpm") && has("rpm") {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// An AppImage is made executable and its folder shown (it replaces the old
+/// one by hand); a .deb or .rpm opens in the software installer.
+pub fn open_installer(path: &Path) -> std::io::Result<()> {
+    let appimage = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("appimage"));
+    let target = if appimage {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    Command::new("xdg-open")
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+}
+
+/// WebKitGTK only checks spelling once the web context turns it on (through
+/// enchant); Noai doesn't link webkit2gtk directly, so text fields there go
+/// unchecked for now.
+pub fn enable_spellcheck() {}
+
 /// The desktop's notification service, through notify-send (libnotify).
 pub fn notify(title: &str, body: &str) {
     let _ = Command::new("notify-send")

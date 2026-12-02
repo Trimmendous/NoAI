@@ -42,8 +42,8 @@ pub use family::{
     sync_parent_dir,
 };
 pub use os::{
-    boot_time, disable_wake, enable_wake, keep_awake, managed_by_service, set_wake,
-    start_user_service, wake_enabled, KeepAwake,
+    boot_time, disable_wake, enable_spellcheck, enable_wake, installer_rank, keep_awake,
+    managed_by_service, open_installer, set_wake, start_user_service, wake_enabled, KeepAwake,
 };
 
 /// Whether this computer can be woken for jobs, and how it's set up. Shown in

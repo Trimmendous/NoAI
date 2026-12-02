@@ -55,3 +55,12 @@
 
 /* A placeholder inside a card should not draw a second card. */
 .digest-output .content-placeholder, .metrics-figure .content-placeholder, .session-stats .content-placeholder { padding: 24px 0; box-shadow: none; background: transparent; }
+
+/* Working directory on session and job pages: the full path, selectable. */
+.workdir-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; margin: 0 0 16px; padding: 10px 14px; border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--card-shadow); font-size: 12.5px; }
+.workdir-label { color: var(--ink-muted); font-weight: 600; white-space: nowrap; }
+.workdir-path { min-width: 0; color: var(--ink); font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; user-select: text; }
+.workdir-path.is-empty { color: var(--ink-muted); font-family: inherit; }
+.workdir-actions { display: flex; gap: 6px; }
+.workdir-note { grid-column: 2 / -1; color: var(--ink-muted); font-size: 11.5px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .workdir-row { grid-template-columns: minmax(0, 1fr); } .workdir-note { grid-column: 1; } }

@@ -4,17 +4,22 @@
 //! [`ALL`]. Nothing outside this folder names a specific CLI: the engine,
 //! scheduler, usage view, history import, digest and UI all read from here.
 
+mod acp;
 mod antigravity;
 mod antigravity_history;
+mod bedrock;
 mod claude;
 mod codex;
+mod codex_app;
 mod copilot;
 mod copilot_usage;
 mod gemini;
 mod gemini_usage;
+mod kimi;
 mod ollama;
 mod opencode;
 mod plugin_agent;
+mod qwen;
 
 use crate::adapters::{JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::FileState;
@@ -102,6 +107,8 @@ pub struct SessionUsage {
     /// Tokens in the context window after the latest main-thread call.
     pub context_used: Option<u64>,
     pub context_window: Option<u64>,
+    /// Times the agent compacted (summarised) the conversation to free context.
+    pub compactions: u32,
 }
 
 impl SessionUsage {
@@ -130,6 +137,12 @@ pub trait Harness: Send + Sync {
     fn permissions(&self) -> &'static [Permission];
     /// The most restrictive headless mode, used by read-only jobs like the digest.
     fn read_only(&self) -> JobPermissions;
+    /// Whether `read_only()` really stops the agent changing files. Agents
+    /// that can't run restricted (their headless mode approves everything)
+    /// can't write the digest.
+    fn read_only_is_enforced(&self) -> bool {
+        true
+    }
     fn bypass_description(&self) -> &'static str;
 
     /// CLI arguments for a headless run; the prompt is written to stdin.
@@ -138,6 +151,31 @@ pub trait Harness: Send + Sync {
     /// prompt as plain text; some want it wrapped in their own input format.
     fn stdin(&self, _request: &RunRequest, prompt: &str) -> String {
         prompt.to_owned()
+    }
+    /// Whether chats can run this agent so it asks before acting (`RunRequest::interactive`).
+    /// Such runs keep stdin open; `respond`, `turn_finished` and `approval_reply`
+    /// drive the conversation.
+    fn approvals(&self) -> bool {
+        false
+    }
+    /// Lines to write to stdin after this output line in an interactive run
+    /// (protocol handshakes, refusing requests Noai can't serve).
+    fn respond(&self, _request: &RunRequest, _value: &Value) -> Vec<String> {
+        Vec::new()
+    }
+    /// Whether this output line ends an interactive run's turn: stdin is then
+    /// closed so the CLI exits.
+    fn turn_finished(&self, _request: &RunRequest, _value: &Value) -> bool {
+        false
+    }
+    /// The stdin line answering an `approval` event with one of its options.
+    fn approval_reply(
+        &self,
+        _request: &RunRequest,
+        _request_id: &Value,
+        _option_id: &str,
+    ) -> Option<String> {
+        None
     }
     /// Normalizes one JSON line of the CLI's output.
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent>;
@@ -197,6 +235,11 @@ pub trait Harness: Send + Sync {
     fn metrics_line(&self, _line: &Value, _state: &mut FileState) {}
     /// Adds one transcript line's token use and context fill to a session total.
     fn session_usage(&self, _line: &Value, _usage: &mut SessionUsage) {}
+    /// Whether `session_usage` counts context compactions, so a session with
+    /// none shows 0 rather than "Not reported".
+    fn counts_compactions(&self) -> bool {
+        false
+    }
     /// Fetches what `session_usage` needs from the CLI before transcripts are
     /// read, such as each model's context window. Runs once per process at most.
     fn prepare_history(&self) -> BoxFuture<()> {
@@ -222,6 +265,9 @@ static BUILT_IN: &[&dyn Harness] = &[
     &opencode::OpenCode,
     &antigravity::Antigravity,
     &ollama::Ollama,
+    &qwen::Qwen,
+    &kimi::Kimi,
+    &bedrock::Bedrock,
 ];
 
 /// Agents added by enabled plugins. Each reload leaks the few small agent
@@ -271,6 +317,33 @@ pub fn get(id: &str) -> Option<&'static dyn Harness> {
 
 pub fn require(id: &str) -> Result<&'static dyn Harness, String> {
     get(id).ok_or_else(|| format!("Unsupported harness: {id}"))
+}
+
+/// One button of an approval question: the CLI's own option ID, what it says,
+/// and its ACP-style kind (`allow_once`, `allow_always`, `reject_once`…).
+pub struct ApprovalOption<'a> {
+    pub id: &'a str,
+    pub label: &'a str,
+    pub kind: &'a str,
+}
+
+/// An `approval` event: the agent waits until you pick one of `options`.
+/// `request_id` is the CLI's own ID for the question, echoed back unchanged.
+pub fn approval_event(
+    request: &RunRequest,
+    request_id: Value,
+    title: &str,
+    detail: &str,
+    options: &[ApprovalOption],
+) -> RunEvent {
+    let mut event = RunEvent::new(request, "approval", Some(title.to_owned()));
+    event.approval = Some(serde_json::json!({
+        "requestId": request_id,
+        "title": title,
+        "detail": detail.chars().take(8000).collect::<String>(),
+        "options": options.iter().map(|option| serde_json::json!({"id": option.id, "label": option.label, "kind": option.kind})).collect::<Vec<_>>(),
+    }));
+    event
 }
 
 /// Field names of one CLI's token counters.

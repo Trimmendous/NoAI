@@ -133,7 +133,60 @@ fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result
     if let (Some(used), Some(window)) = (usage.context_used, usage.context_window) {
         summary["context"] = json!({"used":used,"window":window});
     }
+    if crate::harness::get(harness).is_some_and(|agent| agent.counts_compactions()) {
+        summary["compactions"] = json!(usage.compactions);
+    }
     Ok(summary)
+}
+/// The summary of one agent's session by its own id (a chat's or job run's
+/// resume id), read again if the file changed; `null` when it isn't on disk.
+fn find(home: PathBuf, harness: &str, session_id: &str) -> Result<Value, String> {
+    let matches =
+        |entry: &Entry| entry.harness == harness && entry.summary["sessionId"] == session_id;
+    let cached = INDEX
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|error| error.to_string())?
+        .values()
+        .find(|entry| matches(entry))
+        .cloned();
+    if let Some(entry) = cached {
+        let meta = fs::metadata(&entry.path).map_err(|error| error.to_string())?;
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        if meta.len() == entry.len && modified == entry.modified {
+            return Ok(entry.summary);
+        }
+        let updated = modified
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let archived = entry.summary["archived"].as_bool().unwrap_or(false);
+        let summary = summarize(&entry.path, harness, archived, updated)?;
+        let id = entry.path.to_string_lossy().into_owned();
+        INDEX
+            .get_or_init(Default::default)
+            .lock()
+            .map_err(|error| error.to_string())?
+            .insert(
+                id,
+                Entry {
+                    len: meta.len(),
+                    modified,
+                    summary: summary.clone(),
+                    ..entry
+                },
+            );
+        return Ok(summary);
+    }
+    // A new session: scan once, which indexes it.
+    list(home)?;
+    Ok(INDEX
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|error| error.to_string())?
+        .values()
+        .find(|entry| matches(entry))
+        .map_or(Value::Null, |entry| entry.summary.clone()))
 }
 pub(crate) fn list(home: PathBuf) -> Result<Value, String> {
     crate::harness::sync_history(&home);
@@ -311,6 +364,19 @@ pub async fn list_local_sessions(app: AppHandle) -> Result<Value, String> {
     // Summaries are cached per file, so context windows must be known before the first read.
     crate::harness::prepare_history().await;
     tokio::task::spawn_blocking(move || list(home))
+        .await
+        .map_err(|error| error.to_string())?
+}
+/// Context fill and compactions of the session behind a chat or job run.
+#[tauri::command]
+pub async fn find_local_session(
+    app: AppHandle,
+    harness: String,
+    session_id: String,
+) -> Result<Value, String> {
+    let home = app.path().home_dir().map_err(|error| error.to_string())?;
+    crate::harness::prepare_history().await;
+    tokio::task::spawn_blocking(move || find(home, &harness, &session_id))
         .await
         .map_err(|error| error.to_string())?
 }

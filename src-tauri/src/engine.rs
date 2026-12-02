@@ -13,13 +13,21 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    sync::oneshot,
+    sync::{mpsc, oneshot},
 };
 
 struct ActiveRun {
     conversation_id: String,
     pid: Option<u32>,
     cancel: Option<oneshot::Sender<()>>,
+    /// An interactive run's open stdin and request, for approval answers.
+    stdin: Option<(RunRequest, mpsc::UnboundedSender<StdinMessage>)>,
+}
+
+/// What the writer task of an interactive run sends to the CLI's stdin.
+enum StdinMessage {
+    Line(String),
+    Close,
 }
 
 #[derive(Default)]
@@ -212,6 +220,7 @@ fn reserve_run(
                 conversation_id: request.conversation_id.clone(),
                 pid: None,
                 cancel: Some(cancel_tx),
+                stdin: None,
             },
         );
         cancel_rx
@@ -512,6 +521,7 @@ pub fn cancel_scheduled_task(engine: Arc<Engine>, id: String) -> Result<(), Stri
                         usage: None,
                         harness: None,
                         model: None,
+                        approval: None,
                     };
                     engine.scheduler.append_event(&run_id, &mut event)?;
                     engine.emit_run(event);
@@ -550,6 +560,7 @@ pub fn cancel_resume_job(engine: Arc<Engine>, job_id: String) -> Result<(), Stri
         usage: None,
         harness: None,
         model: None,
+        approval: None,
     };
     scheduler.append_event(&job_id, &mut event)?;
     engine.emit_run(event);
@@ -560,6 +571,25 @@ pub fn set_background_mode(engine: Arc<Engine>, enabled: bool) -> bool {
     let scheduler = &engine.scheduler;
     scheduler.set_background_mode(enabled);
     scheduler.background_mode()
+}
+
+/// Answers an interactive run's approval question with one of its options.
+pub fn respond_approval(
+    engine: Arc<Engine>,
+    run_id: String,
+    request_id: serde_json::Value,
+    option_id: String,
+) -> Result<(), String> {
+    let runs = engine.active_runs.0.lock().unwrap();
+    let Some((request, stdin)) = runs.get(&run_id).and_then(|run| run.stdin.as_ref()) else {
+        return Err("This reply has finished, so it can't take an answer any more.".into());
+    };
+    let line = crate::harness::require(&request.harness)?
+        .approval_reply(request, &request_id, &option_id)
+        .ok_or("This agent can't take that answer.")?;
+    stdin
+        .send(StdinMessage::Line(line))
+        .map_err(|_| "The agent has stopped listening.".to_string())
 }
 
 pub fn cancel_run(engine: Arc<Engine>, run_id: String) -> Result<(), String> {
@@ -625,7 +655,41 @@ async fn execute(
             Some(format!("Cannot send prompt: {error}")),
         ));
     }
-    drop(stdin);
+    // An interactive run keeps stdin open: a writer task sends protocol
+    // replies and approval answers, and closes it when the turn ends.
+    let harness = crate::harness::get(&request.harness);
+    let interactive = request.interactive && harness.is_some_and(|agent| agent.approvals());
+    let replies = if interactive {
+        let (sender, mut receiver) = mpsc::unbounded_channel::<StdinMessage>();
+        tokio::spawn(async move {
+            while let Some(message) = receiver.recv().await {
+                match message {
+                    StdinMessage::Line(line) => {
+                        let line = format!("{}\n", line.trim_end());
+                        if stdin.write_all(line.as_bytes()).await.is_err()
+                            || stdin.flush().await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                    StdinMessage::Close => break,
+                }
+            }
+        });
+        if let Some(run) = engine
+            .active_runs
+            .0
+            .lock()
+            .unwrap()
+            .get_mut(&request.run_id)
+        {
+            run.stdin = Some((request.clone(), sender.clone()));
+        }
+        Some(sender)
+    } else {
+        drop(stdin);
+        None
+    };
 
     let Some(stdout) = child.stdout.take() else {
         kill_tree(child.id());
@@ -654,7 +718,19 @@ async fn execute(
         let mut lines = BufReader::new(stdout).lines();
         let mut summary = StreamSummary::default();
         let mut sessions = HashSet::new();
+        let agent = crate::harness::get(&output_request.harness);
         while let Ok(Some(line)) = lines.next_line().await {
+            // Interactive runs: answer the CLI's protocol, and close stdin when the turn ends.
+            if let (Some(replies), Some(agent)) = (&replies, agent) {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
+                    for reply in agent.respond(&output_request, &value) {
+                        let _ = replies.send(StdinMessage::Line(reply));
+                    }
+                    if agent.turn_finished(&output_request, &value) {
+                        let _ = replies.send(StdinMessage::Close);
+                    }
+                }
+            }
             for mut event in adapters::parse_line(&output_request, &line) {
                 if event.kind == "session"
                     && !event
@@ -1061,6 +1137,7 @@ pub fn start_scheduler(engine: Arc<Engine>) {
                         auto_resume: true,
                         dangerously_bypass_permissions: job.dangerously_bypass_permissions,
                         permissions: job.permissions,
+                        interactive: false,
                     },
                     "error",
                     Some(job.reason.clone()),
@@ -1724,6 +1801,7 @@ mod tests {
             auto_resume: true,
             dangerously_bypass_permissions: false,
             permissions: None,
+            interactive: false,
         }
     }
 
@@ -1744,6 +1822,7 @@ mod tests {
                 conversation_id: "conversation".into(),
                 pid: Some(child.id()),
                 cancel: Some(cancel),
+                stdin: None,
             },
         );
         let active = ActiveRuns(Mutex::new(runs));
@@ -1763,6 +1842,7 @@ mod tests {
                 conversation_id: "conversation".into(),
                 pid: None,
                 cancel: Some(cancel),
+                stdin: None,
             },
         );
         let active = ActiveRuns(Mutex::new(runs));
@@ -1787,5 +1867,117 @@ mod tests {
         let cancelled = terminal_event(&request(), true, Ok(status), None, String::new());
         assert_eq!(cancelled.kind, "done");
         assert_eq!(cancelled.text.as_deref(), Some("Cancelled"));
+    }
+}
+
+/// End-to-end approvals through the real engine and real CLIs. Spends a few
+/// tokens per agent, so it never runs by default:
+/// `cargo test --manifest-path src-tauri/Cargo.toml live_approvals -- --ignored --nocapture`
+/// Set NOAI_LIVE_AGENTS=claude,gemini,antigravity,codex to choose agents.
+#[cfg(test)]
+mod live_approvals {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    fn run_one(harness: &str, model: Option<&str>) -> Result<(), String> {
+        let data = std::env::temp_dir().join(format!("noai-live-{}", uuid::Uuid::new_v4()));
+        let project =
+            std::env::temp_dir().join(format!("noai-live-project-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let (sender, receiver) = mpsc::channel::<RunEvent>();
+        let sender = Mutex::new(sender);
+        let sink: Arc<dyn Fn(EngineEvent) + Send + Sync> = Arc::new(move |event| {
+            if let EngineEvent::Run(event) = event {
+                let _ = sender.lock().unwrap().send(event);
+            }
+        });
+        let home = crate::platform::home_dir().unwrap();
+        let engine = Engine::open(&data, home, sink).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let request = RunRequest {
+            run_id: format!("live-{}", uuid::Uuid::new_v4()),
+            conversation_id: "live".into(),
+            harness: harness.into(),
+            model: model.map(str::to_owned),
+            project_path: project.to_string_lossy().into_owned(),
+            prompt: "Use your shell tool to run exactly this command: touch approved.txt . Then reply with the single word done.".into(),
+            resume_id: None,
+            auto_resume: false,
+            dangerously_bypass_permissions: false,
+            permissions: None,
+            interactive: true,
+        };
+        runtime.block_on(start_run(engine.clone(), request.clone()))?;
+        let deadline = Instant::now() + Duration::from_secs(240);
+        let mut asked = 0;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let event = receiver
+                .recv_timeout(left)
+                .map_err(|_| format!("{harness}: timed out"))?;
+            println!(
+                "{harness}: {} {}",
+                event.kind,
+                event
+                    .text
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect::<String>()
+            );
+            if event.kind == "approval" {
+                asked += 1;
+                let question = event.approval.clone().unwrap();
+                let allow = question["options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|option| option["kind"] == "allow_once")
+                    .ok_or("no allow option")?["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                respond_approval(
+                    engine.clone(),
+                    request.run_id.clone(),
+                    question["requestId"].clone(),
+                    allow,
+                )?;
+            }
+            if matches!(event.kind, "done" | "error") {
+                let created = project.join("approved.txt").exists();
+                println!(
+                    "{harness}: finished with {}, asked {asked} time(s), file created: {created}",
+                    event.kind
+                );
+                return if event.kind == "done" && asked > 0 && created {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{harness}: ended {} (asked {asked}, created {created})",
+                        event.kind
+                    ))
+                };
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn live_approvals() {
+        let wanted = std::env::var("NOAI_LIVE_AGENTS")
+            .unwrap_or_else(|_| "claude,gemini,antigravity".into());
+        let mut failures = Vec::new();
+        for harness in wanted.split(',').map(str::trim).filter(|id| !id.is_empty()) {
+            let model = (harness == "claude").then_some("haiku");
+            if let Err(error) = run_one(harness, model) {
+                failures.push(error);
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
     }
 }

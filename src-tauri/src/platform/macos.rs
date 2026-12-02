@@ -165,6 +165,48 @@ pub fn disable_wake() -> Result<(), String> {
     )
 }
 
+/// Installers this Mac can use, best first: a disk image, then a zipped app.
+pub fn installer_rank(name: &str) -> Option<u8> {
+    let name = name.to_ascii_lowercase();
+    if name.ends_with(".dmg") {
+        Some(2)
+    } else if name.ends_with(".app.zip") || name.ends_with("_macos.zip") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Opens the downloaded disk image in Finder, where the new Noai is dragged
+/// into Applications.
+pub fn open_installer(path: &Path) -> std::io::Result<()> {
+    Command::new("/usr/bin/open")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+}
+
+/// Turns on WebKit's check-spelling-while-typing, which uses the system
+/// spell checker (System Settings › Keyboard › Text Input languages). WKWebView
+/// leaves it off unless the app's defaults say so, and reads them as it starts.
+pub fn enable_spellcheck() {
+    let _ = Command::new("/usr/bin/defaults")
+        .args([
+            "write",
+            "dev.noai.desktop",
+            "WebContinuousSpellCheckingEnabled",
+            "-bool",
+            "true",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// Notification Center, through AppleScript (no extra permissions needed).
 pub fn notify(title: &str, body: &str) {
     let quote = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
