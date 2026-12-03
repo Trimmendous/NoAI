@@ -113,7 +113,7 @@ function appendActivities(article, activities) {
   }
 }
 
-export function initSessions({list, detail, getConversations, fetchMetrics, navigate, native}) {
+export function initSessions({list, detail, getConversations, fetchMetrics, navigate, native, onInsight = () => {}}) {
   let lastPage = 0;
   let sessions = [], page = 0, selected = null, generation = 0, loading = null, listScroll = 0;
   const body = $('#sessions-body'), search = $('#sessions-search'), sort = $('#sessions-sort');
@@ -342,6 +342,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
   $('#session-conversation-back').addEventListener('click', () => { ++conversationRequest; navigate('session'); $('#session-open-conversation').focus({ preventScroll: true }); });
   function back() { ++generation; history.pushState({}, '', '#sessions'); navigate('sessions'); render(); $('.main-content').scrollTop=listScroll; }
   $('#session-open-conversation').addEventListener('click', () => void openConversation());
+  $('#session-insight').addEventListener('click', () => { if (selected) onInsight(selected); });
   $('#session-back').addEventListener('click', back);
   $('#session-refresh').addEventListener('click', () => { if (selected) void open(selected, false); });
   $('#sessions-refresh').addEventListener('click', () => void refresh());

@@ -64,7 +64,7 @@ fn instructions(prompt: &str) -> String {
 /// Percent-encodes everything except unreserved characters. The app's
 /// `#session=` route decodes it with `decodeURIComponent`, and nothing in the
 /// result can break out of a Markdown `( )` link.
-fn encode_component(text: &str) -> String {
+pub(crate) fn encode_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
@@ -76,25 +76,30 @@ fn encode_component(text: &str) -> String {
     out
 }
 
-fn folder_name(path: &str) -> &str {
+pub(crate) fn folder_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(path)
 }
 
-/// Agent sessions on this computer (inside or outside Noai) touched in the window.
-fn session_summary(sessions: &[Value], since: u64) -> Vec<Value> {
+/// Whether a session is one of Noai's own report runs (digest, insight
+/// reports), which aren't work worth reporting.
+pub(crate) fn is_report_session(session: &Value) -> bool {
+    let project = session["projectPath"].as_str().unwrap_or("");
+    project.contains(".noai/digest") || project.contains(".noai/insights")
+}
+
+/// Agent sessions on this computer (inside or outside Noai) active between `since` and `until`.
+pub(crate) fn session_summary(sessions: &[Value], since: u64, until: u64) -> Vec<Value> {
     let mut recent: Vec<&Value> = sessions
         .iter()
-        .filter(|session| session["updatedAt"].as_u64().is_some_and(|at| at >= since))
-        // The digest's own runs are not work worth reporting.
         .filter(|session| {
-            !session["projectPath"]
-                .as_str()
-                .unwrap_or("")
-                .contains(".noai/digest")
+            session["updatedAt"]
+                .as_u64()
+                .is_some_and(|at| at >= since && at <= until)
         })
+        .filter(|session| !is_report_session(session))
         .collect();
     recent.sort_by_key(|session| std::cmp::Reverse(session["updatedAt"].as_u64().unwrap_or(0)));
     recent
@@ -112,13 +117,15 @@ fn session_summary(sessions: &[Value], since: u64) -> Vec<Value> {
                 "messages": session["messageCount"],
                 "tokens": session["tokens"],
                 "subagents": session["subagents"]["count"],
+                "contextUsed": session["context"],
+                "compactions": session["compactions"],
                 "link": format!("#session={}", encode_component(id)),
             })
         })
         .collect()
 }
 
-fn local_time(epoch: u64) -> String {
+pub(crate) fn local_time(epoch: u64) -> String {
     chrono::DateTime::from_timestamp(epoch as i64, 0)
         .map(|utc| {
             utc.with_timezone(&chrono::Local)
@@ -128,7 +135,7 @@ fn local_time(epoch: u64) -> String {
         .unwrap_or_else(|| epoch.to_string())
 }
 
-fn truncate(text: &str, max: usize) -> String {
+pub(crate) fn truncate(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= max {
         return text.to_owned();
@@ -150,7 +157,7 @@ fn add_usage(totals: &mut Map<String, Value>, usage: &Value) {
     }
 }
 
-fn run_summary(run: &TaskRun) -> Value {
+pub(crate) fn run_summary(run: &TaskRun) -> Value {
     let mut tokens = Map::new();
     let mut tools = 0;
     let mut waits = 0;
@@ -184,7 +191,7 @@ fn run_summary(run: &TaskRun) -> Value {
     })
 }
 
-fn job_summary(task: &Task, runs: &[&TaskRun]) -> Value {
+pub(crate) fn job_summary(task: &Task, runs: &[&TaskRun]) -> Value {
     let succeeded = runs.iter().filter(|run| run.status == "completed").count();
     let failed = runs
         .iter()
@@ -213,11 +220,15 @@ fn job_summary(task: &Task, runs: &[&TaskRun]) -> Value {
 }
 
 /// Local Codex/Claude usage (including sessions started outside Noai).
-fn usage_summary(records: &[Value], since: u64) -> Value {
+pub(crate) fn usage_summary(records: &[Value], since: u64, until: u64) -> Value {
     let mut by_model: BTreeMap<(String, String), Map<String, Value>> = BTreeMap::new();
     let mut tools: BTreeMap<String, u64> = BTreeMap::new();
+    let mut outcomes: BTreeMap<String, u64> = BTreeMap::new();
     for record in records {
-        if record["at"].as_u64().is_none_or(|at| at < since) {
+        if record["at"]
+            .as_u64()
+            .is_none_or(|at| at < since || at > until)
+        {
             continue;
         }
         let harness = record["harness"].as_str().unwrap_or("unknown").to_owned();
@@ -238,6 +249,12 @@ fn usage_summary(records: &[Value], since: u64) -> Value {
                 let name = tool.split_whitespace().next().unwrap_or(tool);
                 *tools.entry(truncate(name, 40)).or_default() += 1;
             }
+            // How calls ended: tool_ok, tool_error, refusal, rate_limit, api_error…
+            Some("outcome") => {
+                if let Some(outcome) = record["outcome"].as_str() {
+                    *outcomes.entry(truncate(outcome, 40)).or_default() += 1;
+                }
+            }
             _ => {}
         }
     }
@@ -253,6 +270,7 @@ fn usage_summary(records: &[Value], since: u64) -> Value {
             .take(10)
             .map(|(tool, count)| json!({"tool": tool, "count": count}))
             .collect::<Vec<_>>(),
+        "outcomes": outcomes,
     })
 }
 
@@ -293,8 +311,8 @@ pub fn snapshot(
         "jobsWithActivity": jobs,
         "jobsNeedingAttention": attention,
         "upcoming": scheduled_next,
-        "sessions": session_summary(sessions, since),
-        "localAgentUsage": usage_summary(usage_records, since),
+        "sessions": session_summary(sessions, since, now),
+        "localAgentUsage": usage_summary(usage_records, since, now),
     })
 }
 

@@ -190,8 +190,9 @@
 
             <section id="view-home" class="page-view home-view" aria-labelledby="main-title">
               <div id="home-dashboard">
-                <div class="page-heading page-heading-actions"><div><h2 id="home-title">Dashboard</h2><p>How your agents have been doing, at a glance.</p></div><div class="page-actions"><button id="metrics-refresh" class="secondary-button" type="button">Refresh</button></div></div>
+                <div class="page-heading page-heading-actions"><div><h2 id="home-title">Dashboard</h2><p>How your agents have been doing, at a glance.</p></div><div class="page-actions"><button id="insight-generate" class="secondary-button" type="button">Insight report…</button><button id="metrics-refresh" class="secondary-button" type="button">Refresh</button></div></div>
                 <section id="plans-overview" class="plans-overview" aria-label="Your plans and usage limits"></section>
+                <section id="insight-reports" class="insight-reports" aria-label="Insight reports" hidden></section>
                 <section class="metrics-section" aria-labelledby="home-title">
                   <p id="metrics-status" class="metrics-status" role="status">Loading local agent history and Noai activity.</p>
                   <div class="metrics-controls">
@@ -243,7 +244,7 @@
             <section id="view-session" class="page-view session-detail-view" aria-labelledby="session-heading" hidden>
               <div class="session-detail-nav"><button id="session-back" class="secondary-button" type="button">← All sessions</button><button id="session-refresh" class="secondary-button" type="button">Refresh session</button></div>
               <div class="page-heading"><p id="session-agent" class="page-kicker"></p><h2 id="session-heading"></h2><p id="session-id" class="page-id"></p><p id="session-meta" class="session-meta"></p></div>
-              <button id="session-open-conversation" class="primary-button" type="button">Open conversation</button>
+              <div class="session-actions"><button id="session-open-conversation" class="primary-button" type="button">Open conversation</button><button id="session-insight" class="secondary-button" type="button">Insight report</button></div>
               <details id="session-original-prompt" class="job-prompt" hidden><summary>Original recorded prompt</summary><p class="scheduled-card-instructions"></p></details>
               <div id="session-workdir"></div>
               <div id="session-summary"></div>
@@ -312,6 +313,12 @@
                 <p><strong>Follow the result.</strong> Open the job, select its run and use Open conversation. In a terminal, use <code>./bin/noai jobs list</code>, then <code>./bin/noai jobs runs TASK_ID</code>. If the CLI cannot connect, open Noai or start your already-installed user service. Fix sign-in or other reported errors before using <code>./bin/noai jobs retry TASK_ID</code> for an eligible failed, paused or cancelled job.</p>
                 <p><strong>Repeating work:</strong> Days and CLI <code>--every 1d</code> currently mean 86400 seconds; the local hour can shift at daylight-saving changes.</p>
               </details>
+            </section>
+            <section id="view-insight" class="page-view insight-view" aria-labelledby="insight-heading" hidden>
+              <div class="session-detail-nav"><button id="insight-back" class="secondary-button" type="button">← Dashboard</button></div>
+              <div class="page-heading page-heading-actions"><div><p id="insight-meta" class="page-kicker"></p><h2 id="insight-heading" tabindex="-1"></h2><p id="insight-facts" class="session-meta"></p></div><div class="page-actions"><button id="insight-copy" class="secondary-button" type="button">Copy</button><button id="insight-again" class="secondary-button" type="button">Write again</button><button id="insight-delete" class="secondary-button is-destructive" type="button">Delete</button></div></div>
+              <p id="insight-status" class="metrics-status" role="status"></p>
+              <article id="insight-body" class="insight-body"></article>
             </section>
             <section id="view-digest" class="page-view digest-view" aria-labelledby="digest-title" hidden>
               <div class="page-heading page-heading-actions"><div><h2 id="digest-title">Daily digest</h2><p>A plain-English morning report on what your agents did and what to do next.</p></div><div class="page-actions"><button id="digest-refresh" class="secondary-button" type="button">Refresh</button><button id="digest-run-now" class="primary-button" type="button">Write one now</button></div></div>
@@ -382,6 +389,20 @@
     <dialog id="changelog-dialog" class="model-dialog changelog-dialog" aria-labelledby="changelog-title">
       <div class="dialog-heading"><div><h2 id="changelog-title">What’s new</h2><p class="field-help">Noai version history</p></div><button id="changelog-close" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button></div>
       <div class="dialog-body changelog-body"><section id="changelog-builds" class="changelog-builds" aria-label="Builds on GitHub"></section><div id="changelog-body"></div></div>
+    </dialog>
+    <dialog id="insight-dialog" class="model-dialog insight-dialog" aria-labelledby="insight-dialog-title">
+      <form id="insight-form" method="dialog">
+        <div class="dialog-heading"><div><h2 id="insight-dialog-title">Insight report</h2><p id="insight-scope" class="field-help"></p></div></div>
+        <div class="dialog-body">
+          <div id="insight-range-field"><label class="field-label" for="insight-range">Time frame</label><select id="insight-range" class="text-field"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="90d">Last 90 days</option><option value="custom">Custom dates…</option></select>
+            <div id="insight-custom" class="insight-custom" hidden><label>From<input id="insight-from" class="text-field" type="date" /></label><label>To<input id="insight-to" class="text-field" type="date" /></label></div></div>
+          <label class="field-label" for="insight-agent">Written by</label><select id="insight-agent" class="text-field"></select>
+          <label class="field-label" for="insight-model">Model</label><select id="insight-model" class="text-field"><option value="">Agent default</option></select>
+          <p class="field-help">The agent only reads the facts Noai gathers (runs, sessions, usage, errors) and writes the report; it can't change anything.</p>
+          <p id="insight-dialog-status" class="field-help" role="status"></p>
+        </div>
+        <div class="dialog-actions"><button id="insight-cancel" class="secondary-button" type="button">Cancel</button><button id="insight-start" class="primary-button" type="submit">Generate</button></div>
+      </form>
     </dialog>
     <dialog id="model-dialog" class="model-dialog" aria-labelledby="model-dialog-title">
       <form id="custom-model-form" method="dialog">

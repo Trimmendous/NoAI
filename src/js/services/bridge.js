@@ -169,3 +169,5 @@ export async function notifyUser(title, body) { if (isNative()) await invoke('no
 export async function openWorkingDirectory(path) { return invoke('open_working_directory', {path}); }
 /** Answers a chat's approval question with one of its options (Allow, Deny…). */
 export async function respondApproval(runId, requestId, optionId) { return invoke('respond_approval', {runId, requestId, optionId}); }
+/** Starts an agent writing an insight report; resolves to `{runId, title, facts, generatedAt}`. */
+export async function startInsightReport(scope, harness, model) { return invoke('start_insight_report', {scope, harness, model}); }

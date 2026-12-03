@@ -109,6 +109,11 @@ fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result
         if let Some(message) = message(harness, &value) {
             count += 1;
             let text = message["text"].as_str().unwrap_or("");
+            // A job's session opens with Noai's standing instructions: name it
+            // after the job's own instructions instead.
+            let text = text
+                .split_once("--- Job instructions ---")
+                .map_or(text, |(_, job)| job.trim_start());
             if !named
                 && summary["title"] == "Untitled session"
                 && message["role"] == "user"
@@ -287,7 +292,7 @@ fn with_subagents(index: &BTreeMap<String, Entry>) -> Vec<Value> {
 /// Messages per page of a session's conversation.
 const PAGE: usize = 100;
 
-fn detail(id: String, offset: usize) -> Result<Value, String> {
+pub(crate) fn detail(id: String, offset: usize) -> Result<Value, String> {
     let entry = INDEX
         .get_or_init(Default::default)
         .lock()
@@ -501,6 +506,18 @@ mod tests {
         assert_eq!(sessions[0]["subagents"]["tokens"]["input"], 50);
         fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn job_sessions_are_named_after_the_job() {
+        let dir = std::env::temp_dir().join(format!("noai-session-title-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("job.jsonl");
+        let line = json!({"type":"response_item","timestamp":"2026-01-01T00:01:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"You are executing an unattended scheduled job in Noai.\n\n--- Job instructions ---\n\nUpdate the changelog"}]}});
+        fs::write(&path, format!("{line}\n")).unwrap();
+        let summary = summarize(&path, "codex", false, 1).unwrap();
+        assert_eq!(summary["title"], "Update the changelog");
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn rejects_unindexed_paths() {
         assert!(detail("/etc/passwd".into(), 0).is_err());

@@ -5,6 +5,7 @@ mod daemon;
 mod digest;
 mod engine;
 mod harness;
+mod insights;
 mod ipc;
 mod local_metrics;
 mod local_sessions;
@@ -70,6 +71,7 @@ pub fn run() {
             runtime::start_run,
             runtime::cancel_run,
             runtime::respond_approval,
+            runtime::start_insight_report,
             runtime::get_resume_jobs,
             runtime::cancel_resume_job,
             runtime::set_background_mode,

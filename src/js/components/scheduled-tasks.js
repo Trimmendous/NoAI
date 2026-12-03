@@ -104,7 +104,7 @@ function jobTile(kind, status) {
   return tile;
 }
 
-export function initScheduledTasks({ list, create, edit, retry, cancel, pause, resume, getRuns, getResumeJobs, fetchMetrics, findSession = async () => null, ensureProject, getModels, native, getProjectPath, getAutoResume, getCustomModels, getRuntime = () => null, toast, navigate }) {
+export function initScheduledTasks({ list, create, edit, retry, cancel, pause, resume, getRuns, getResumeJobs, fetchMetrics, findSession = async () => null, onInsight = () => {}, ensureProject, getModels, native, getProjectPath, getAutoResume, getCustomModels, getRuntime = () => null, toast, navigate }) {
   const form = $('#scheduled-form');
   const listNode = $('#scheduled-list');
   const harnessNode = $('#scheduled-harness');
@@ -532,7 +532,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     copy.append(element('small', '', task.status === 'scheduled' && task.nextRunAt ? `Next run ${formatShortTime(task.nextRunAt)}` : task.status === 'paused' ? 'Paused · resume to put it back on schedule' : STATUS[status] || status));
     summary.append(copy, pill(STATUS[status] || status, TONE[status] || 'muted'));
     const actions = element('div', 'job-detail-actions');
-    actions.append(...jobActions(task));
+    actions.append(...jobActions(task), button('Insight report', () => onInsight(task)));
     const done = runs.filter(run => runStatus(run) === 'completed').length;
     const failed = runs.filter(run => ['failed', 'needs_attention'].includes(runStatus(run))).length;
     const tokens = runs.reduce((sum, run) => sum + runTokens(run), 0);
@@ -662,7 +662,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const actions = element('div', 'job-detail-actions');
     // Inside one run of a recurring job, only run-level actions; the rest are on its overview.
     const retryNode = task.intervalSeconds && (!run || run.runId === task.lastRunId) ? retryButton(task) : null;
-    actions.append(conversation, ...(task.intervalSeconds ? [retryNode].filter(Boolean) : jobActions(task, { run })));
+    actions.append(conversation, ...(task.intervalSeconds ? [retryNode].filter(Boolean) : jobActions(task, { run })), button('Insight report', () => onInsight(task)));
     content.insertBefore(actions,prompt);
     if (task.status === 'scheduled' && task.pendingResumeId) content.insertBefore(element('p', 'scheduled-card-subtitle', `Retry scheduled: ${formatScheduledTime(task.nextRunAt)} · will continue the saved conversation.`), prompt);
     if (!task.intervalSeconds && (runs.length > 1 || selectedRun && !run)) {

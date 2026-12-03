@@ -2,7 +2,8 @@ import { initSessions } from './components/sessions.js';
 import { listLocalSessions, getLocalSession, findLocalSession, editScheduledTask, retryScheduledTask } from './services/bridge.js';
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
-import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval } from './services/bridge.js';
+import { initInsights } from './components/insights.js';
+import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval, startInsightReport } from './services/bridge.js';
 import { initChatList } from './components/chat-list.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
 import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT, PART_TEXT_LIMIT } from './core/state.js';
@@ -90,6 +91,7 @@ initMatrixRain($('#matrix-rain'));
 const persistence = createWorkspacePersistence({ onError: () => toast('Changes could not be saved. Keep Noai open and try again.', 'error') });
 const scheduledTasks = initScheduledTasks({
   findSession: findLocalSession,
+  onInsight: task => insights.openDialog({ kind: 'job', id: task.id }, `the job “${task.title}”`),
   navigate: setView, list: listScheduledTasks, create: createScheduledTask, edit: editScheduledTask, retry: retryScheduledTask, cancel: cancelScheduledTask, pause: pauseScheduledTask, resume: resumeScheduledTask,
   getRuns: getScheduledTaskRuns, getResumeJobs: resumeJobs, fetchMetrics: activityMetrics, getModels: harnessModels, ensureProject, native, toast,
   getProjectPath: () => store.getState().projectPath,
@@ -128,7 +130,13 @@ const metricsPanel = initActivityMetrics({fetchMetrics:activityMetrics, native, 
   return results;
 }});
 let metricsTimer;
-const sessionsPanel = initSessions({list:listLocalSessions, detail:getLocalSession, fetchMetrics:activityMetrics, getConversations:() => store.getState().conversations, navigate:setView, native});
+// Insight reports: Dashboard (time frame), a session or a job.
+const insights = initInsights({
+  start: startInsightReport, getModels: harnessModels, getRuntime: () => runtime,
+  navigate: next => setView(next), toast, native,
+});
+$('#insight-generate').addEventListener('click', () => insights.openDialog({ kind: 'range' }, '', $('#metrics-range').value));
+const sessionsPanel = initSessions({onInsight: session => insights.openDialog({ kind: 'session', id: session.id }, `the session “${session.title || 'Untitled session'}”`), list:listLocalSessions, detail:getLocalSession, fetchMetrics:activityMetrics, getConversations:() => store.getState().conversations, navigate:setView, native});
 
 function active() {
   const state = store.getState();
@@ -277,14 +285,14 @@ async function loadModels(harness) {
 function render() {
   const state = store.getState();
   const conversation = active();
-  for (const name of ['home', 'chat', 'chats', 'help', 'changes', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
+  for (const name of ['insight', 'home', 'chat', 'chats', 'help', 'changes', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
   document.querySelectorAll('.nav-item[data-view]').forEach(button => {
     const selected = button.dataset.view === view || ['session', 'session-conversation'].includes(view) && button.dataset.view === 'sessions' || ['job', 'job-conversation'].includes(view) && button.dataset.view === 'jobs';
     button.classList.toggle('is-active', selected);
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
-  $('#main-title').textContent = view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'chats' ? 'Chats' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
+  $('#main-title').textContent = view === 'insight' ? 'Insight report' : view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'chats' ? 'Chats' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
   // The chat box shows the folder this chat works in (or new chats will).
   const chatFolder = conversation ? conversation.projectPath : state.projectPath;
   $('#project-label').textContent = folderName(chatFolder);
@@ -505,6 +513,8 @@ function addPart(parts = [], kind, text, joiner = '', isError = false) {
 
 function onRunEvent(event) {
   if (view === 'home' && !metricsTimer) metricsTimer = setTimeout(() => { metricsTimer = null; void metricsPanel.refresh(); }, 500);
+  // An insight report's run fills the report, not a chat.
+  if (insights?.onRunEvent(event)) return;
   let run = runs.get(event.runId);
   const conversation = store.getState().conversations.find(item => item.id === event.conversationId);
   const message = conversation?.messages.find(item => item.runId === event.runId && item.role === 'assistant');

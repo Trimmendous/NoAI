@@ -136,3 +136,12 @@ button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visib
 .plan-window-foot { display: flex; justify-content: space-between; gap: 8px; color: var(--ink-muted); font-size: 11px; }
 .plan-countdown { font-variant-numeric: tabular-nums; }
 .plan-pace { color: var(--warning); font-weight: 600; white-space: nowrap; }
+
+/* Insight reports: the list on the Dashboard, the dialog and the report page. */
+.insight-reports { margin: 0 0 24px; }
+.session-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.insight-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.insight-custom label { display: grid; gap: 4px; color: var(--ink-soft); font-size: 12px; }
+.insight-dialog .dialog-body { display: grid; gap: 6px; }
+.insight-body { padding: 20px 24px; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); }
+.insight-body:empty { display: none; }
