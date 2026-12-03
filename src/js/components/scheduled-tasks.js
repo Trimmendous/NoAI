@@ -1051,5 +1051,11 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     void updateModels();
   }
 
-  return { refresh, onShow: refresh, onRuntime };
+  // Opens a job's page by ID (from Insights), once the job list is loaded.
+  async function openJobById(id) {
+    if (!tasks.some(task => task.id === id)) await refresh();
+    const task = tasks.find(item => item.id === id);
+    if (task) openJob(task);
+  }
+  return { refresh, onShow: refresh, onRuntime, openJob: openJobById };
 }

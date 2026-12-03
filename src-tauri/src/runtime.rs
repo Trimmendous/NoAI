@@ -50,21 +50,6 @@ pub async fn start_run(app: AppHandle, request: RunRequest) -> Result<(), String
     .map_err(|e| e.to_string())?
 }
 
-/// Starts an agent writing an insight report (a time frame, a session or a
-/// job); its text arrives as run events for the returned `runId`.
-#[tauri::command]
-pub fn start_insight_report(
-    app: AppHandle,
-    scope: Value,
-    harness: String,
-    model: Option<String>,
-) -> Result<Value, String> {
-    ipc::request(
-        &app,
-        json!({"command":"start_insight","scope":scope,"harness":harness,"model":model}),
-    )
-}
-
 /// Answers a chat's approval question (Allow, Deny…) through the daemon.
 #[tauri::command]
 pub fn respond_approval(

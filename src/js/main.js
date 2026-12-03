@@ -3,7 +3,7 @@ import { listLocalSessions, getLocalSession, findLocalSession, editScheduledTask
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { initInsights } from './components/insights.js';
-import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval, startInsightReport } from './services/bridge.js';
+import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval } from './services/bridge.js';
 import { initChatList } from './components/chat-list.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
 import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT, PART_TEXT_LIMIT } from './core/state.js';
@@ -91,7 +91,7 @@ initMatrixRain($('#matrix-rain'));
 const persistence = createWorkspacePersistence({ onError: () => toast('Changes could not be saved. Keep Noai open and try again.', 'error') });
 const scheduledTasks = initScheduledTasks({
   findSession: findLocalSession,
-  onInsight: task => insights.openDialog({ kind: 'job', id: task.id }, `the job “${task.title}”`),
+  onInsight: task => openInsights({ kind: 'job', id: task.id, title: task.title }),
   navigate: setView, list: listScheduledTasks, create: createScheduledTask, edit: editScheduledTask, retry: retryScheduledTask, cancel: cancelScheduledTask, pause: pauseScheduledTask, resume: resumeScheduledTask,
   getRuns: getScheduledTaskRuns, getResumeJobs: resumeJobs, fetchMetrics: activityMetrics, getModels: harnessModels, ensureProject, native, toast,
   getProjectPath: () => store.getState().projectPath,
@@ -116,31 +116,45 @@ const digestPanel = initDigest({
   getCustomModels: () => store.getState().preferences.customModels || {},
 });
 
-const metricsPanel = initActivityMetrics({fetchMetrics:activityMetrics, native, fetchJobRuns:async()=>{
+/** Every job run's metadata (no transcripts), for the Dashboard and Insights. */
+async function loadJobRuns() {
   const tasks=await listScheduledTasks(), results=[];
   // Bound IPC concurrency and retain only metadata, not private transcripts.
   let cursor=0;
   await Promise.all(Array.from({length:Math.min(3,tasks.length)},async()=>{
     while(cursor<tasks.length){const task=tasks[cursor++];for(const run of await getScheduledTaskRuns(task.id)) {
-      results.push({runId:run.runId,taskId:task.id,startedAt:run.startedAt,harness:run.harness || task.harness,
+      results.push({runId:run.runId,taskId:task.id,title:task.title,startedAt:run.startedAt,finishedAt:run.finishedAt,harness:run.harness || task.harness,
         model:[...(run.events || [])].reverse().find(event=>event.model)?.model || run.model || task.model,
+        sessionIds:[...new Set((run.events || []).map(event=>event.resumeId).filter(Boolean))],
         status:run.status==='needs_attention' && run.events?.at(-1)?.type==='error'?'failed':run.status});
     }}
   }));
   return results;
-}});
+}
+const metricsPanel = initActivityMetrics({fetchMetrics:activityMetrics, native, fetchJobRuns:loadJobRuns});
 let metricsTimer;
-// Insight reports: Dashboard (time frame), a session or a job.
+// Insights: a metrics report for a time frame, a session or a job.
 const insights = initInsights({
-  start: startInsightReport, getModels: harnessModels, getRuntime: () => runtime,
-  navigate: next => setView(next), toast, native,
+  fetchMetrics: activityMetrics, fetchSessions: listLocalSessions, fetchJobRuns: loadJobRuns, toast,
+  openSession: id => { history.pushState({ sessionId: id }, '', `#session=${encodeURIComponent(id)}`); void sessionsPanel.route(); },
+  openJob: id => void scheduledTasks.openJob(id),
 });
-$('#insight-generate').addEventListener('click', () => insights.openDialog({ kind: 'range' }, '', $('#metrics-range').value));
-const sessionsPanel = initSessions({onInsight: session => insights.openDialog({ kind: 'session', id: session.id }, `the session “${session.title || 'Untitled session'}”`), list:listLocalSessions, detail:getLocalSession, fetchMetrics:activityMetrics, getConversations:() => store.getState().conversations, navigate:setView, native});
+function openInsights(scope) { setView('insight'); void insights.open(scope); }
+$('#insight-generate').addEventListener('click', () => openInsights({ kind: 'all' }));
+const sessionsPanel = initSessions({onInsight: session => openInsights({ kind: 'session', id: session.id, title: session.title || 'Untitled session' }), list:listLocalSessions, detail:getLocalSession, fetchMetrics:activityMetrics, getConversations:() => store.getState().conversations, navigate:setView, native});
 
 function active() {
   const state = store.getState();
   return state.conversations.find(item => item.id === state.activeConversationId);
+}
+/** A chat's live state: 'needs-you' (an approval or a usage-limit wait), 'working', or null. */
+function chatState(conversationId) {
+  const run = running(conversationId);
+  if (!run) return null;
+  const conversation = store.getState().conversations.find(item => item.id === conversationId);
+  const reply = conversation?.messages.find(message => message.id === run.messageId);
+  const asking = reply?.parts?.some(part => part.kind === 'approval' && !part.answer);
+  return asking || run.waiting ? 'needs-you' : 'working';
 }
 function running(conversationId = active()?.id) {
   return [...runs.values()].find(run => run.conversationId === conversationId);
@@ -292,7 +306,7 @@ function render() {
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
-  $('#main-title').textContent = view === 'insight' ? 'Insight report' : view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'chats' ? 'Chats' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
+  $('#main-title').textContent = view === 'insight' ? 'Insights' : view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'chats' ? 'Chats' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
   // The chat box shows the folder this chat works in (or new chats will).
   const chatFolder = conversation ? conversation.projectPath : state.projectPath;
   $('#project-label').textContent = folderName(chatFolder);
@@ -348,6 +362,7 @@ chatList = initChatList({
   open: selectConversation,
   newChat,
   viewAll: () => { setView('chats'); chatList.focusSearch(); },
+  stateOf: chatState,
 });
 
 // Top and Bottom for the chat: small round buttons above the composer, each
@@ -513,8 +528,6 @@ function addPart(parts = [], kind, text, joiner = '', isError = false) {
 
 function onRunEvent(event) {
   if (view === 'home' && !metricsTimer) metricsTimer = setTimeout(() => { metricsTimer = null; void metricsPanel.refresh(); }, 500);
-  // An insight report's run fills the report, not a chat.
-  if (insights?.onRunEvent(event)) return;
   let run = runs.get(event.runId);
   const conversation = store.getState().conversations.find(item => item.id === event.conversationId);
   const message = conversation?.messages.find(item => item.runId === event.runId && item.role === 'assistant');
@@ -1527,6 +1540,7 @@ workspace = initWorkspace({
   onRename: (id, title) => updateConversation(id, item => ({ ...item, title })),
   onTogglePin: id => updateConversation(id, item => ({ ...item, pinned: !item.pinned })),
   isRunning: id => !!running(id),
+  needsYou: id => chatState(id) === 'needs-you',
   onFocus: id => { store.setState(state => ({ ...state, activeConversationId: id })); if (view !== 'chat') setView('chat'); },
   onNewChat: newChat,
 });

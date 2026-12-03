@@ -82,7 +82,8 @@ export function renderOutcomesChart(container, report, { style = 'bar' } = {}) {
 
   const points = report.points;
   const w = 760, left = 56, right = 16, top = 16, plot = 220, h = top + plot + 34, inner = w - left - right;
-  const band = inner/points.length, width = Math.max(1, band*.72);
+  // Bars stay thin (at most ~24px) however few periods there are; the hover area keeps the whole band.
+  const band = inner/points.length, width = Math.max(1, Math.min(band*.72, 28));
   const x = i => left + i*band + (band-width)/2;
   const total = point => answered(point) + point.toolOk + ERRORS.reduce((sum, [key]) => sum + errorValue(point, key), 0);
   const max = niceMax(Math.max(...points.map(total)));

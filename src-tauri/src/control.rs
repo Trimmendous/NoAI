@@ -59,12 +59,6 @@ mod unix {
         CancelRun {
             run_id: String,
         },
-        StartInsight {
-            scope: crate::insights::Scope,
-            harness: String,
-            #[serde(default)]
-            model: Option<String>,
-        },
         RespondApproval {
             run_id: String,
             request_id: serde_json::Value,
@@ -511,11 +505,6 @@ mod unix {
                 result(handle.block_on(engine::start_run(engine, request)))
             }
             Request::CancelRun { run_id } => result(engine::cancel_run(engine, run_id)),
-            Request::StartInsight {
-                scope,
-                harness,
-                model,
-            } => result(handle.block_on(crate::insights::start(engine, scope, harness, model))),
             Request::RespondApproval {
                 run_id,
                 request_id,

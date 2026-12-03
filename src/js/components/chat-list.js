@@ -12,7 +12,7 @@ const updated = chat => Date.parse(chat.updatedAt) || 0;
 export const chatOrder = (a, b) => Number(!!b.pinned) - Number(!!a.pinned) || updated(b) - updated(a);
 const folder = path => !path || /[\\/]\.noai[\\/]/.test(path) ? 'Automatic workspace' : basename(path);
 
-export function initChatList({ conversations, activeId, isChatView, isChatsView, open, newChat, viewAll }) {
+export function initChatList({ conversations, activeId, isChatView, isChatsView, open, newChat, viewAll, stateOf = () => null }) {
   const list = $('#sidebar-chats-list'), toggle = $('#sidebar-chats-toggle'), search = $('#chats-search');
   // Folded by default; opening it is remembered.
   let expanded = false;
@@ -37,6 +37,13 @@ export function initChatList({ conversations, activeId, isChatView, isChatsView,
       button.title = `${chat.title || 'Untitled chat'}\n${getHarness(chat.harness)?.label || chat.harness} · ${folder(chat.projectPath)} · ${relativeTime(updated(chat) / 1000)}`;
       if (chat.id === current) button.setAttribute('aria-current', 'page');
       button.append(element('span', 'sidebar-chat-title', chat.title || 'Untitled chat'));
+      // A running chat shows a dot: accent while working, amber when it needs you.
+      const state = stateOf(chat.id);
+      if (state) {
+        const dot = element('span', `sidebar-chat-dot${state === 'needs-you' ? ' is-waiting' : ''}`);
+        dot.title = state === 'needs-you' ? 'Waiting for you' : 'Working';
+        button.append(dot);
+      }
       button.addEventListener('click', () => open(chat.id));
       return button;
     });
@@ -57,7 +64,7 @@ export function initChatList({ conversations, activeId, isChatView, isChatsView,
         leading: agentTile(chat.harness, label),
         title: chat.title || 'Untitled chat',
         subtitle: [folder(chat.projectPath), chat.model || 'Default model', `${count} message${count === 1 ? '' : 's'}`].join(' · '),
-        trailing: [relativeTime(updated(chat) / 1000)],
+        trailing: [stateOf(chat.id) === 'needs-you' ? 'Needs you' : stateOf(chat.id) ? 'Working…' : relativeTime(updated(chat) / 1000)],
         onClick: () => open(chat.id),
         className: 'chat-list-row',
       });

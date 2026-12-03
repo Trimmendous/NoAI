@@ -320,7 +320,8 @@ fn launch_reserved(
             let automation = engine.scheduled_tasks.automation();
             if status == "waiting" {
                 let _ = engine.scheduled_tasks.waiting(id);
-                if automation.notify_problems {
+                // A limit wait resumes on its own: it's a limit notice, not a problem for you.
+                if automation.notify_limits {
                     if let Some(task) = engine.scheduled_tasks.task_for_run(id) {
                         crate::platform::notify(
                             &format!("Job waiting: {}", task.title),

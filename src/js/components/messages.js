@@ -79,6 +79,54 @@ function renderParts(parts, message = {}) {
   return fragment;
 }
 
+/** What a running reply is doing right now, from its latest step. */
+export function workingLabel(message) {
+  if (message.status === 'waiting') return 'Waiting for the usage limit to reset · resumes on its own';
+  const parts = message.parts || [];
+  if (parts.some(part => part.kind === 'approval' && !part.answer)) return 'Waiting for your approval';
+  const last = parts.at(-1);
+  if (!last) return message.content ? 'Writing…' : 'Starting…';
+  if (last.kind === 'tool') {
+    const [name, ...rest] = String(last.text || '').split('\n');
+    const detail = rest.join(' ').replace(/\s+/g, ' ').trim();
+    return `Running ${name.trim() || 'a tool'}${detail ? ` · ${detail.length > 70 ? `${detail.slice(0, 69)}…` : detail}` : ''}`;
+  }
+  if (last.kind === 'thinking') return 'Thinking…';
+  if (last.kind === 'output') return 'Reading the result…';
+  if (last.kind === 'approval') return 'Carrying on…';
+  return 'Writing…';
+}
+
+/** "0:42", "12:05", "1:02:09". */
+export function elapsed(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = String(total % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+// One clock for every running reply on screen; it stops when none is left.
+let ticker = null;
+function tick() {
+  const clocks = document.querySelectorAll('.message-working-time[data-since]');
+  if (!clocks.length) { clearInterval(ticker); ticker = null; return; }
+  for (const clock of clocks) clock.textContent = elapsed(Date.now() / 1000 - Number(clock.dataset.since));
+}
+function startTicker() { if (!ticker) ticker = setInterval(tick, 1000); }
+
+/** The live strip at the bottom of a running reply: dots, what it's doing, time so far. */
+function workingNode(message) {
+  const node = element('div', `message-working${message.status === 'waiting' || (message.parts || []).some(part => part.kind === 'approval' && !part.answer) ? ' is-waiting' : ''}`);
+  const dots = element('span', 'message-working-dots');
+  dots.setAttribute('aria-hidden', 'true');
+  dots.append(element('i'), element('i'), element('i'));
+  const since = Date.parse(message.createdAt) / 1000;
+  const clock = element('span', 'message-working-time', Number.isFinite(since) ? elapsed(Date.now() / 1000 - since) : '');
+  if (Number.isFinite(since)) clock.dataset.since = String(since);
+  node.append(dots, element('span', 'message-working-label', workingLabel(message)), clock);
+  startTicker();
+  return node;
+}
+
 export function createMessageRenderer(container) {
   const nodes = new Map();
   let conversationId;
@@ -123,7 +171,7 @@ export function createMessageRenderer(container) {
       // A reply with steps but no text still shows why ("Stopped.", "No response received.").
       const fallback = steps && !steps.some(part => part.kind === 'text') && message.content ? [{ kind: 'text', text: message.content }] : [];
       // The status is part of the key so approval cards update when the reply ends.
-      const displayText = steps ? JSON.stringify([...steps, ...fallback, message.status]) : message.content || (message.status === 'streaming' ? 'Thinking…' : '');
+      const displayText = steps ? JSON.stringify([...steps, ...fallback, message.status]) : message.content || '';
       if (entry.text !== displayText) {
         // Rows the reader opened stay open as more steps arrive.
         const open = new Set([...entry.content.querySelectorAll('details.message-step')].flatMap((details, index) => details.open ? [index] : []));
@@ -133,7 +181,11 @@ export function createMessageRenderer(container) {
       }
       entry.copyText = message.content || (steps || []).filter(part => part.kind === 'text').map(part => part.text).join('\n\n');
       entry.node.querySelector('.message-copy').hidden = !entry.copyText;
-      entry.status.textContent = message.status === 'waiting' ? 'Waiting for quota — automatic resume scheduled.' : message.status === 'streaming' ? 'Working' : message.status === 'interrupted' ? 'Interrupted — send a follow-up to continue.' : message.status === 'error' ? 'Run ended with an error. Check Activity for recovery details.' : '';
+      const live = message.role === 'assistant' && ['streaming', 'waiting'].includes(message.status);
+      const label = live ? `${message.status}:${workingLabel(message)}` : '';
+      if (live) { if (entry.label !== label) { entry.status.replaceChildren(workingNode(message)); entry.label = label; } }
+      else entry.label = '';
+      if (!live) entry.status.textContent = message.status === 'interrupted' ? 'Interrupted — send a follow-up to continue.' : message.status === 'error' ? 'Run ended with an error. Check Activity for recovery details.' : '';
       entry.node.classList.toggle('is-streaming', message.status === 'streaming');
     }
     if (nearBottom || changedConversation) container.scrollTop = container.scrollHeight;

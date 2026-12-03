@@ -50,7 +50,7 @@ export function dropZone(rect, x, y) {
   return edges[0][1] < .25 ? edges[0][0] : 'center';
 }
 
-export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRunning, onFocus, onNewChat, isDetached = () => false, onTearOff = () => {}, onShowDetached = () => {}, onDock = () => {}, onRename = () => {}, onTogglePin = () => {} }) {
+export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRunning, onFocus, onNewChat, isDetached = () => false, onTearOff = () => {}, onShowDetached = () => {}, onDock = () => {}, onRename = () => {}, onTogglePin = () => {}, needsYou = () => false }) {
   let state = load();
   const renderers = new Map(); // pane id -> { el, messages, render }
   let signature = '';
@@ -308,7 +308,11 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
       const open = element('button', 'chat-tab-open');
       open.type = 'button';
       open.title = detached ? `${conversation.title} — open in its own window` : `${conversation.title} — drag onto a pane to split, or out of the window to open it on its own`;
-      if (isRunning(id)) open.append(element('span', 'chat-tab-dot'));
+      if (isRunning(id)) {
+        const dot = element('span', `chat-tab-dot${needsYou(id) ? ' is-waiting' : ''}`);
+        dot.title = needsYou(id) ? 'Waiting for you' : 'Working';
+        open.append(dot);
+      }
       if (conversation.pinned) tab.classList.add('is-pinned');
       open.append(element('span', 'chat-tab-title', titleOf(conversation)));
       if (detached) open.append(element('span', 'chat-tab-window', '↗'));
@@ -379,7 +383,7 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
       const conversation = app.conversations.find(entry => entry.id === item.conversationId);
       view.el.classList.toggle('is-focused', isFocused);
       view.title.textContent = conversation ? titleOf(conversation) : 'New chat';
-      view.head.querySelector('.pane-badge').textContent = conversation && isRunning(conversation.id) ? 'Working' : '';
+      view.head.querySelector('.pane-badge').textContent = conversation && isRunning(conversation.id) ? (needsYou(conversation.id) ? 'Needs you' : 'Working') : '';
       if (isFocused) {
         if (dock.messages.parentElement !== view.body) {
           view.messages.remove();

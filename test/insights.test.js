@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { timeFrame, dropPlaceholderLinks } from '../src/js/components/insights.js';
+import { timeFrame, activityGrid, tokensBy } from '../src/js/components/insights.js';
 
 test('insight time frames end now and reach back the chosen span', () => {
   const now = 1_800_000_000;
@@ -18,9 +18,26 @@ test('custom dates cover whole days and never run past now', () => {
   assert.equal(timeFrame('custom', now, { from: '', to: '' }), null);
 });
 
-test('placeholder links in a report become plain text; real links stay', () => {
-  assert.equal(dropPlaceholderLinks('See [Fix bug](https://example.invalid) now'), 'See Fix bug now');
-  assert.equal(dropPlaceholderLinks('[A](https://www.example.com/x)'), 'A');
-  assert.equal(dropPlaceholderLinks('[Session](#session=%2Fa.jsonl)'), '[Session](#session=%2Fa.jsonl)');
-  assert.equal(dropPlaceholderLinks('[PR](https://github.com/o/r/pull/1)'), '[PR](https://github.com/o/r/pull/1)');
+test('All time has no start; presets reach back their span', () => {
+  const now = 1_800_000_000;
+  assert.deepEqual(timeFrame('all', now), [null, now]);
+  assert.deepEqual(timeFrame('90d', now), [now - 90 * 86400, now]);
+});
+
+test('the activity grid counts tool calls and replies by local weekday and hour', () => {
+  const monday9 = new Date(2026, 10, 30, 9, 15).getTime() / 1000; // a Monday
+  const grid = activityGrid([
+    { at: monday9, type: 'activity' }, { at: monday9 + 60, reported: true }, { at: monday9, type: 'outcome' },
+  ]);
+  assert.equal(grid[0][9], 2);
+  assert.equal(grid.flat().reduce((a, b) => a + b, 0), 2);
+});
+
+test('tokens group by any key, largest first, counting only reported usage', () => {
+  const rows = [
+    { reported: true, inputTokens: 10, outputTokens: 5, harness: 'a' },
+    { reported: true, inputTokens: 100, outputTokens: 0, harness: 'b' },
+    { reported: false, inputTokens: 999, outputTokens: 0, harness: 'a' },
+  ];
+  assert.deepEqual(tokensBy(rows, row => row.harness), [{ name: 'b', tokens: 100 }, { name: 'a', tokens: 15 }]);
 });

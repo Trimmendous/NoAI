@@ -38,7 +38,7 @@ export function periodStart(range, now) {
   if (range === 'all') return null;
   if (range === '24h') return now - 86400;
   const date = new Date(now * 1000);
-  date.setDate(date.getDate() - ({'7d':7,'31d':31,'30d':30}[range] || 7));
+  date.setDate(date.getDate() - ({'7d':7,'31d':31,'30d':30,'90d':90}[range] || 7));
   return date.getTime()/1000;
 }
 export function tokenParts(row) {
@@ -81,17 +81,24 @@ export function sessionOutcomes(rows) {
   }
   return new Map([...sessions].map(([key, counts]) => [key, outcomeTotals(counts)]));
 }
-export function summarizeMetrics(rows, {harness='',model='',range='7d'} = {}, now = Date.now()/1000) {
+/**
+ * The Dashboard's numbers for `rows`. `range` is a preset ('24h', '7d', '30d',
+ * '90d', 'all'); a custom span passes `from` (Unix seconds) and ends at `now`,
+ * and is compared with the equally long span before it.
+ */
+export function summarizeMetrics(rows, {harness='',model='',range='7d',from:customFrom=null} = {}, now = Date.now()/1000) {
   const matches = row => (!harness || row.harness===harness) && (!model || (row.model || '__default__')===model);
   const eligible = rows.filter(row => Number.isFinite(row.at) && row.at > 0 && row.at <= now && matches(row));
-  const from = periodStart(range,now) ?? eligible.reduce((min,row)=>Math.min(min,row.at),now);
-  const previousFrom = periodStart(range,from);
+  const from = customFrom ?? periodStart(range,now) ?? eligible.reduce((min,row)=>Math.min(min,row.at),now);
+  const previousFrom = customFrom !== null ? from-(now-from) : periodStart(range,from);
   const filtered = eligible.filter(row => row.at >= from);
+  // Kept for reports that look past the totals (heatmaps, per-session tables).
+  const selected = filtered;
   const previous = previousFrom === null ? null : eligible.filter(row => row.at >= previousFrom && row.at < from).reduce((sum,row)=>sum+(row.reported ? row.inputTokens+row.outputTokens : 0),0);
   const localDay = timestamp => {const date=new Date(timestamp*1000);date.setHours(0,0,0,0);return date.getTime()/1000;};
   const days = Math.max(1,Math.ceil((now-from)/86400));
   const bucketDays = Math.max(1,Math.ceil(days/62));
-  const step = range === '24h' || range === 'all' && days <= 2 ? 3600 : bucketDays*86400;
+  const step = range === '24h' || (range === 'all' || customFrom !== null) && days <= 2 ? 3600 : bucketDays*86400;
   const startDate = new Date(from*1000);
   if(step===3600) startDate.setMinutes(0,0,0); else startDate.setHours(0,0,0,0);
   const points=[];
@@ -139,7 +146,7 @@ export function summarizeMetrics(rows, {harness='',model='',range='7d'} = {}, no
     }
   }
   const shares = map => [...map].map(([name,tokens])=>({name,tokens})).sort((a,b)=>b.tokens-a.tokens);
-  return {points,outcomes,daily:[...daily.values()].sort((a,b)=>b.at-a.at),from,step,input,output,cached,tokens:input+output,toolCount,usageReports,baselineOnly,runs:runs.size,completed:completed.size,failed:failed.size,
+  return {rows:selected,points,outcomes,daily:[...daily.values()].sort((a,b)=>b.at-a.at),from,step,input,output,cached,tokens:input+output,toolCount,usageReports,baselineOnly,runs:runs.size,completed:completed.size,failed:failed.size,
     cost:costReports?cost:null,costReports,costTokens,costCoverage:usageReports?costReports/usageReports:null,
     comparison:previous===null?null:comparePeriod(input+output,previous),previous,
     harnesses:shares(harnesses),models:shares(models),cacheRate:input?cached/input:null,

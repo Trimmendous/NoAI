@@ -40,7 +40,7 @@ export function renderUsageChart(container, report, {metric='total',style='bar'}
     let baseline=0;
     for(const [key] of series) {
       const v=point[key];
-      const mark=style==='bar'?svgNode('rect',{x:x(i)-inner/points.length*.36,y:y(baseline+v),width:inner/points.length*.72,height:Math.max(v?1:0,y(baseline)-y(baseline+v)),class:`series-${key}`}):svgNode('circle',{cx:x(i),cy:y(v),r:3.5,class:`series-${key}`});
+      const mark=style==='bar'?svgNode('rect',{x:x(i)-Math.min(inner/points.length*.72,28)/2,y:y(baseline+v),width:Math.min(inner/points.length*.72,28),height:Math.max(v?1:0,y(baseline)-y(baseline+v)),class:`series-${key}`}):svgNode('circle',{cx:x(i),cy:y(v),r:3.5,class:`series-${key}`});
       mark.setAttribute('tabindex','0');mark.setAttribute('aria-label',label);mark.append(svgNode('title',{},label));
       mark.addEventListener('focus',()=>info.textContent=label);mark.addEventListener('mouseenter',()=>info.textContent=label);
       svg.append(mark);baseline+=v;

@@ -89,6 +89,28 @@
 .message-avatar { display: none; }
 .message-status { display: block; margin: 6px 2px 0; color: var(--ink-muted); font-size: 12px; }
 .message-status:empty { display: none; }
+/* A running reply: a soft accent glow on the card and a live strip at its foot
+   (bouncing dots, what the agent is doing, time so far). Amber when it waits
+   on you or on a usage limit. */
+.message.role-assistant.is-streaming { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent), var(--card-shadow); }
+.message-working { display: flex; align-items: center; gap: 9px; margin-top: 10px; padding: 7px 11px; border-radius: 10px; color: var(--ink-soft); background: color-mix(in srgb, var(--accent) 8%, var(--fill)); font-size: 12.5px; }
+.message-working-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-working-time { flex: none; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.message-working-dots { display: inline-flex; flex: none; gap: 3px; }
+.message-working-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: working-dot 1.2s ease-in-out infinite; }
+.message-working-dots i:nth-child(2) { animation-delay: .15s; }
+.message-working-dots i:nth-child(3) { animation-delay: .3s; }
+.message-working.is-waiting { color: var(--ink); background: color-mix(in srgb, var(--warning) 14%, var(--fill)); }
+.message-working.is-waiting .message-working-dots i { background: var(--warning); animation-duration: 2s; }
+@keyframes working-dot { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .message-working-dots i { animation: none; opacity: .8; } }
+:root[data-motion='reduce'] .message-working-dots i { animation: none; opacity: .8; }
+
+/* Running chats in the sidebar and tabs: a pulsing dot, amber when they need you. */
+.sidebar-chat-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: chat-tab-pulse 1.4s ease-in-out infinite; }
+.sidebar-chat-dot.is-waiting, .chat-tab-dot.is-waiting { background: var(--warning); animation-duration: .9s; }
+@media (prefers-reduced-motion: reduce) { .sidebar-chat-dot { animation: none; } }
+:root[data-motion='reduce'] .sidebar-chat-dot, :root[data-motion='reduce'] .chat-tab-dot { animation: none; }
 .message-copy { position: absolute; top: 8px; right: 8px; padding: 2px 9px; border: 0; border-radius: var(--radius-pill); color: var(--ink-soft); background: var(--fill); font: inherit; font-size: 11.5px; line-height: 1.5; opacity: 0; cursor: pointer; transition: opacity .15s var(--ease), background .15s var(--ease); }
 .message:hover .message-copy, .message-copy:focus-visible { opacity: 1; }
 .message-copy:hover { color: var(--ink); background: var(--surface-hover); }

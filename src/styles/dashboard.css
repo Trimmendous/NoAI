@@ -137,11 +137,57 @@ button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visib
 .plan-countdown { font-variant-numeric: tabular-nums; }
 .plan-pace { color: var(--warning); font-weight: 600; white-space: nowrap; }
 
-/* Insight reports: the list on the Dashboard, the dialog and the report page. */
-.insight-reports { margin: 0 0 24px; }
+/* Insights: a filter row (time frame, custom dates, agent) over a metrics
+   report. The row wraps instead of overlapping on narrow windows. */
 .session-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.insight-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-.insight-custom label { display: grid; gap: 4px; color: var(--ink-soft); font-size: 12px; }
-.insight-dialog .dialog-body { display: grid; gap: 6px; }
-.insight-body { padding: 20px 24px; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); }
-.insight-body:empty { display: none; }
+.insight-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: fit-content; margin: 0 0 14px; padding: 6px 8px 6px 14px; border-radius: var(--radius-pill); color: var(--ink); background: color-mix(in srgb, var(--accent) 10%, var(--fill)); font-size: 13px; font-weight: 600; }
+.insight-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 20px; }
+.insight-presets { flex-wrap: wrap; }
+.insight-presets span { min-width: 0; padding: 5px 14px; white-space: nowrap; }
+.insight-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.insight-custom[hidden] { display: none; }
+.insight-custom label { display: flex; align-items: center; gap: 6px; color: var(--ink-soft); font-size: 12.5px; white-space: nowrap; }
+.insight-custom .text-field { width: auto; min-width: 140px; padding: 5px 9px; }
+.insight-agent { margin-left: auto; }
+.insight-body { display: grid; gap: 18px; transition: opacity .15s var(--ease); }
+.insight-body.is-loading { opacity: .55; }
+.insight-tiles { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.insight-section { min-width: 0; padding: 20px 22px; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); }
+.insight-section-head { margin: 0 0 14px; }
+.insight-section-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.insight-section-head p { margin: 3px 0 0; color: var(--ink-muted); font-size: 12.5px; }
+.insight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; gap: 18px; }
+.insight-empty { padding: 24px; text-align: center; }
+
+/* Ranked bars: one hue, 10px thick with a rounded end, on a hairline track. */
+.insight-bars { display: grid; gap: 4px; }
+.insight-bar-row { display: grid; grid-template-columns: minmax(0, 38%) minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 4px 6px; border-radius: 7px; outline: none; }
+.insight-bar-row:hover, .insight-bar-row:focus-visible { background: var(--fill); }
+.insight-bar-row:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.insight-bar-name { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); font-size: 12.5px; }
+.insight-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insight-bar-track { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--fill); }
+.insight-bar-fill { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--accent); }
+.insight-bar-row.is-muted .insight-bar-fill { background: var(--ink-muted); opacity: .5; }
+.insight-bar-row.is-muted .insight-bar-name { color: var(--ink-muted); }
+.insight-bar-value { color: var(--ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+
+/* When you work: weekday × hour, five steps of the accent. */
+.insight-heatmap { overflow-x: auto; }
+.insight-heat-grid { display: grid; grid-template-columns: 34px repeat(24, minmax(14px, 1fr)); gap: 3px; min-width: 460px; }
+.insight-heat-hour, .insight-heat-day { color: var(--ink-muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.insight-heat-day { align-self: center; }
+.insight-heat-cell { display: block; aspect-ratio: 1; min-height: 14px; border-radius: 3px; background: var(--fill); }
+.insight-heat-cell.step-1 { background: color-mix(in srgb, var(--accent) 22%, var(--fill)); }
+.insight-heat-cell.step-2 { background: color-mix(in srgb, var(--accent) 40%, var(--fill)); }
+.insight-heat-cell.step-3 { background: color-mix(in srgb, var(--accent) 60%, var(--fill)); }
+.insight-heat-cell.step-4 { background: color-mix(in srgb, var(--accent) 80%, var(--fill)); }
+.insight-heat-cell.step-5 { background: var(--accent); }
+.insight-heat-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 12px; color: var(--ink-muted); font-size: 11.5px; }
+.insight-heat-legend .insight-heat-cell { width: 12px; min-height: 12px; }
+.insight-heat-note { margin-left: 12px; color: var(--ink-soft); }
+
+.insight-table td, .insight-table th { padding: 7px 10px; }
+.insight-table .is-number { text-align: right; font-variant-numeric: tabular-nums; }
+.insight-link { padding: 0; font-weight: 500; text-align: left; }
+@media (max-width: 640px) { .insight-agent { margin-left: 0; } .insight-bar-row { grid-template-columns: minmax(0, 1fr) auto; } .insight-bar-track { grid-column: 1 / -1; grid-row: 2; } }
