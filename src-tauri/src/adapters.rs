@@ -619,6 +619,15 @@ pub(crate) fn parse_duration_seconds(input: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn dns_failures_wait_as_connection_problems_not_quota() {
+        let message =
+            "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+        assert!(connection_failure(message));
+        assert!(classify_timed_quota("claude", message, 1_800_000_000).is_none());
+    }
+
     #[test]
     fn connection_failures_are_retried_and_account_problems_are_not() {
         for message in [

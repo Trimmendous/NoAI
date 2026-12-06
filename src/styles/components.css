@@ -414,6 +414,20 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 .message-approval .job-tool-io { margin: 0; max-height: 180px; }
 .message-approval-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .message-approval-answer { margin: 0; color: var(--ink-muted); font-size: 12px; }
+/* A pause or resume inside a reply: louder than the text around it. Red for
+   a lost connection, amber for a usage limit, green when it picks up again;
+   each with an icon and words, never colour alone. */
+.message-notice { display: flex; align-items: flex-start; gap: 11px; margin: 4px 0; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--notice) 45%, var(--line)); border-left: 4px solid var(--notice); border-radius: 12px; color: var(--ink); background: color-mix(in srgb, var(--notice) 10%, var(--surface)); white-space: normal; }
+.message-notice.is-connection { --notice: var(--error); }
+.message-notice.is-limit { --notice: var(--warning); }
+.message-notice.is-resumed { --notice: var(--success); padding: 8px 14px; }
+.message-notice-icon { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--surface); background: var(--notice); font-size: 13px; font-weight: 700; line-height: 1; }
+.message-notice.is-resumed .message-notice-icon { width: 22px; height: 22px; font-size: 12px; }
+.message-notice-copy { display: grid; gap: 2px; min-width: 0; }
+.message-notice-copy strong { font-size: 13.5px; font-weight: 650; }
+.message-notice-copy span { color: var(--ink-soft); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.message-notice-copy .message-notice-when { margin-top: 2px; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.message-notice-countdown { color: var(--notice); font-weight: 700; }
 .message-step-label { margin: 10px 0 0; color: var(--ink-muted); font-size: 11px; font-weight: 600; }
 
 /* Chat: Top and Bottom as small round buttons floating above the composer. */
@@ -423,3 +437,8 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 .chat-jump-button[hidden] { display: none; }
 .chat-jump-button:hover { background: var(--fill-hover); }
 .chat-jump-button svg { width: 15px; height: 15px; stroke-width: 2; }
+
+/* Settings › Off hours: two time fields side by side. */
+.off-hours-times .ui-row-trailing { display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font-size: 12.5px; }
+.off-hours-times[hidden] { display: none; }
+.off-hours-times .text-field { width: auto; padding: 5px 8px; }

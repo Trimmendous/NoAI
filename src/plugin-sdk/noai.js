@@ -69,7 +69,11 @@
       open: id => call('chats.open', { id }),
       /** Needs "chats:write". Starts the agent: { prompt, chatId? , harness?, model? }. */
       send: options => call('chats.send', options),
+      /** Needs "chats:write". Deletes a chat this plugin started (and only those). */
+      remove: id => call('chats.remove', { id }),
     },
+    /** Needs "agents:read": installed agents and their models, [{ id, label, models: [{ id, label }] }]. */
+    agents: { list: () => call('agents.list') },
     jobs: { list: () => call('jobs.list'), runs: id => call('jobs.runs', { id }) },
     metrics: { summary: (range = '7d') => call('metrics.summary', { range }) },
     notify: (text, tone = 'info') => call('notify', { text, tone }),

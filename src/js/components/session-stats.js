@@ -55,6 +55,16 @@ export function renderSessionStats(container, task, run, metrics, note = '') {
   const number = value => value.toLocaleString();
   // Times the agent summarised the conversation to free context, from its own history.
   const compactions = run.compactions ?? task.compactions ?? null;
+  // Who wrote the messages: you and the agent (a session's transcript), or a
+  // job run's prompt and the agent's replies.
+  // A Noai chat without a readable transcript counts its own messages.
+  const chat = task.humanMessages == null && Array.isArray(task.conversation?.messages) ? task.conversation.messages : null;
+  const fromRun = task.humanMessages == null && !chat;
+  const human = chat ? chat.filter(message => message.role === 'user' && message.content?.trim()).length : fromRun ? 0 : task.humanMessages;
+  const agentMessages = chat ? chat.filter(message => message.role === 'assistant' && message.content?.trim()).length
+    : fromRun ? (run.events || []).filter(event => event.type === 'text' && event.text?.trim()).length : task.agentMessages || 0;
+  const automated = chat ? 0 : fromRun ? (run.prompt != null ? 1 + (stats.resumes || 0) : null) : task.automatedMessages || 0;
+  const messages = fromRun ? `${number(agentMessages)} agent` : `${number(human)} you · ${number(agentMessages)} agent`;
   const tokens = value => stats.reported ? number(value) : 'Not reported';
   const fragment = document.createDocumentFragment();
   fragment.append(element('h3', '', 'At a glance'));
@@ -69,10 +79,13 @@ export function renderSessionStats(container, task, run, metrics, note = '') {
     [run.elapsedLabel || 'Elapsed (including waits)', duration(stats.elapsed)], ['Tool events', number(stats.toolCount)],
     ['Resume attempts', run.historyAvailable === false ? 'Not reported' : number(stats.resumes)], ['Token waits', run.historyAvailable === false ? 'Not reported' : number(stats.waits)],
     ['Compactions', compactions == null ? 'Not reported' : number(compactions)],
+    ['Messages', messages],
+    ['Your messages', fromRun ? 'Not applicable (job)' : number(human)], ['Agent messages', number(agentMessages)],
+    ['Automated prompts', automated == null ? 'Not reported' : number(automated)],
     ['Recorded errors', run.historyAvailable === false ? 'Not reported' : number(stats.errors)], ['Usage reports', number(stats.reports)], ['Cost', 'Not reported'],
   ]) {
     const cell = element('div'); cell.append(element('dt', '', label), element('dd', '', value));
-    (['Total tokens', run.elapsedLabel || 'Elapsed (including waits)', 'Tool events', 'Compactions'].includes(label) ? grid : extra).append(cell);
+    (['Total tokens', run.elapsedLabel || 'Elapsed (including waits)', 'Tool events', 'Compactions', 'Messages'].includes(label) ? grid : extra).append(cell);
   }
   more.append(extra);
   fragment.append(grid);

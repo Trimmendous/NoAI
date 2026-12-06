@@ -190,8 +190,22 @@ pub async fn create_example_plugin() -> Result<String, String> {
     off_main(crate::plugins::create_example).await
 }
 
+/// Adds a plugin that ships with Noai (Showdown) to ~/.noai/plugins.
+#[tauri::command]
+pub async fn install_bundled_plugin(id: String) -> Result<String, String> {
+    off_main(move || crate::plugins::install_bundled(&id)).await
+}
+
 /// Shows a session's or job run's working directory in Finder / Files /
 /// Explorer. Only an existing absolute folder is opened, never a file.
+/// Opens the system print dialog for this window (macOS offers Save as PDF there).
+#[tauri::command]
+pub fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .print()
+        .map_err(|error| format!("Could not open the print dialog: {error}"))
+}
+
 #[tauri::command]
 pub fn open_working_directory(path: String) -> Result<(), String> {
     let dir = std::path::PathBuf::from(&path);

@@ -3,8 +3,8 @@
 // frame and optionally one agent, or narrowed to one session or one job:
 // headline numbers, usage and calls over time, tokens by agent, model and
 // project, the tools used, when you work (day × hour), what went wrong, the
-// heaviest sessions, jobs and their runs, and subagents. Copy as Markdown
-// takes the numbers elsewhere.
+// heaviest sessions, jobs and their runs, and subagents. Export
+// as PDF saves the report as a file.
 import { element } from './dom.js';
 import { icon } from './ui.js';
 import { renderUsageChart } from './usage-chart.js';
@@ -161,10 +161,10 @@ function table(headers, rows, { numeric = [] } = {}) {
 
 // ---- The report -------------------------------------------------------------
 
-export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSession, openJob, toast }) {
+export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSession, openJob, toast, print }) {
   let scope = { kind: 'all' };
   let range = '7d', custom = { from: '', to: '' }, agent = '';
-  let cache = null, cacheAt = 0, loading = null, markdown = '';
+  let cache = null, cacheAt = 0, loading = null, ready = false;
   try { const saved = localStorage.getItem('noai.insightRange'); if (saved && (PRESETS[saved] || saved === 'all')) range = saved; } catch { /* default */ }
 
   async function data(force = false) {
@@ -247,8 +247,8 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
     body.classList.remove('is-loading');
     if (!inFrame.length && !runsInFrame.length) {
       body.replaceChildren(element('p', 'metrics-empty insight-empty', range === 'all' ? 'Nothing recorded yet. Numbers appear once your agents report tokens or tool calls.' : 'Nothing recorded in this time frame. Try a longer one.'));
-      markdown = '';
-      $('#insight-copy').disabled = true;
+      ready = false;
+      $('#insight-export').disabled = true;
       return;
     }
 
@@ -310,16 +310,32 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
       perSession.set(key, entry);
     }
     const health = sessionOutcomes(inFrame);
+
+    // Who wrote the messages, in the sessions active in this frame (whole sessions).
+    const touched = [...perSession.keys()].map(key => sessionsByKey.get(key)).filter(Boolean);
+    const written = touched.reduce((sum, session) => ({
+      human: sum.human + (session.humanMessages || 0), agent: sum.agent + (session.agentMessages || 0), automated: sum.automated + (session.automatedMessages || 0),
+    }), { human: 0, agent: 0, automated: 0 });
+    // Job runs without a readable transcript still count their prompt and the agent's replies.
+    const jobOnly = runsInFrame.filter(run => !(run.sessionIds || []).some(id => touched.some(session => session.sessionId === id)));
+    written.automated += jobOnly.length;
+    written.agent += jobOnly.reduce((sum, run) => sum + (run.agentMessages || 0), 0);
+    const whoTotal = written.human + written.agent + written.automated;
+    const who = section('Who wrote the messages', whoTotal ? `${number(whoTotal)} messages in ${number(touched.length + jobOnly.length)} sessions and job runs${written.human ? ` · agents wrote ${(written.agent / written.human).toFixed(1)} for each of yours` : ''}. Whole sessions that were active in this time frame.` : 'No messages recorded.');
+    who.append(rankedBars([
+      { name: 'You', value: written.human }, { name: 'Agents', value: written.agent }, { name: 'Automated prompts (jobs)', value: written.automated },
+    ].filter(item => item.value > 0), { format: number, unit: 'messages', empty: 'No messages recorded in this time frame.' }));
     const topSessions = [...perSession.values()].sort((a, b) => b.tokens - a.tokens || b.tools - a.tools).slice(0, 12);
     const sessionsSection = section(scope.kind === 'session' ? 'This session' : 'Heaviest sessions', scope.kind === 'session' ? '' : `Top ${topSessions.length} of ${perSession.size} sessions by tokens in this time frame.`);
-    sessionsSection.append(table(['Session', 'Agent', 'Model', 'Tokens', 'Tool calls', 'Errors', 'Context', 'Compactions'], topSessions.map(entry => {
+    sessionsSection.append(table(['Session', 'Agent', 'Model', 'Tokens', 'You / Agent', 'Tool calls', 'Errors', 'Context', 'Compactions'], topSessions.map(entry => {
       const session = sessionsByKey.get(entry.key);
       const name = session ? element('button', 'text-button insight-link', session.title || 'Untitled session') : document.createTextNode('Not in local history');
       if (session) { name.type = 'button'; name.addEventListener('click', () => openSession(session.id)); }
       const result = health.get(entry.key);
       const context = session?.context?.window ? percent(session.context.used / session.context.window) : '—';
-      return [name, agentName(entry.key.split(':')[0]), session?.model || '—', compact(entry.tokens), number(entry.tools), result ? `${number(result.errors)}${result.rate === null ? '' : ` (${percent(1 - result.rate)})`}` : '—', context, session?.compactions ?? '—'];
-    }), { numeric: [3, 4, 5, 6, 7] }));
+      const messages = session && session.humanMessages != null ? `${number(session.humanMessages)} / ${number(session.agentMessages || 0)}` : '—';
+      return [name, agentName(entry.key.split(':')[0]), session?.model || '—', compact(entry.tokens), messages, number(entry.tools), result ? `${number(result.errors)}${result.rate === null ? '' : ` (${percent(1 - result.rate)})`}` : '—', context, session?.compactions ?? '—'];
+    }), { numeric: [3, 4, 5, 6, 7, 8] }));
 
     // 7. Jobs: per job, or this job's runs.
     const runTokens = run => inFrame.filter(row => row.reported && (row.runId === run.runId || (row.sessionId && (run.sessionIds || []).includes(row.sessionId)))).reduce((sum, row) => sum + row.inputTokens + row.outputTokens, 0);
@@ -356,26 +372,10 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
     subagentBody.querySelector('.subagents-title')?.remove();
     subagents.append(subagentBody);
 
-    body.replaceChildren(tiles, usage, calls, breakdowns, when, problems, sessionsSection, ...(jobsSection ? [jobsSection] : []), subagents);
+    body.replaceChildren(tiles, usage, calls, breakdowns, when, who, problems, sessionsSection, ...(jobsSection ? [jobsSection] : []), subagents);
 
-    // The same numbers as Markdown, for Copy.
-    const lines = [
-      `# ${$('#insight-heading').textContent}`, '', `${$('#insight-meta').textContent}`, '',
-      '| Metric | Value |', '| --- | --- |',
-      `| Tokens | ${number(report.tokens)} (${number(report.input)} in, ${number(report.output)} out) |`,
-      `| Cache hits | ${percent(report.cacheRate)} |`, `| Sessions | ${number(report.runs)} |`,
-      `| Job runs | ${number(runsInFrame.length)} (${number(succeeded)} succeeded, ${number(failedRuns)} failed) |`,
-      `| Tool calls | ${number(report.toolCount)} |`, `| Success rate | ${percent(outcomes.rate)} |`,
-      `| Cost | ${report.cost === null ? 'Not reported' : `$${report.cost.toFixed(2)}`} |`, `| Active days | ${number(activeDays.size)} |`,
-      '', '## Tokens by agent', ...report.harnesses.map(item => `- ${agentName(item.name)}: ${number(item.tokens)}`),
-      '', '## Tokens by model', ...report.models.slice(0, 10).map(item => `- ${item.name}: ${number(item.tokens)}`),
-      '', '## Tools used', ...report.tools.slice(0, 12).map(item => `- ${item.name}: ${number(item.count)}`),
-      '', '## What went wrong',
-      `- Tool errors: ${number(report.outcomes.toolError)}`, `- Refusals: ${number(report.outcomes.refusal)}`, `- Rate limits: ${number(report.outcomes.rateLimit)}`,
-      `- Connection errors: ${number(report.outcomes.connection)}`, `- API errors: ${number(report.outcomes.apiError)}`, `- Failed job runs: ${number(failedRuns)}`,
-    ];
-    markdown = lines.join('\n');
-    $('#insight-copy').disabled = false;
+    ready = true;
+    $('#insight-export').disabled = false;
   }
 
   // ---- Controls ---------------------------------------------------------------
@@ -393,9 +393,18 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
   $('#insight-agent').addEventListener('change', event => { agent = event.target.value; void render(); });
   $('#insight-refresh').addEventListener('click', () => void render(true));
   $('#insight-scope-clear').addEventListener('click', () => void open({ kind: 'all' }));
-  $('#insight-copy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(markdown); toast('Insights copied as Markdown.'); }
-    catch { toast('Could not copy the insights.', 'error'); }
+  // Export as PDF: the system print dialog, with the page laid out for paper
+  // (no sidebar or controls) and a file name from the report.
+  $('#insight-export').addEventListener('click', async () => {
+    if (!ready) return;
+    const title = document.title;
+    document.title = `Noai ${$('#insight-heading').textContent} — ${$('#insight-meta').textContent}`;
+    document.body.classList.add('is-printing-insights');
+    try { await print(); }
+    catch (error) { toast(String(error), 'error'); }
+    finally {
+      setTimeout(() => { document.title = title; document.body.classList.remove('is-printing-insights'); }, 1500);
+    }
   });
 
   return { open, render };

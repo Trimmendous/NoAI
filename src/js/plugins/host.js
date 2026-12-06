@@ -18,11 +18,11 @@ const MAX_RELOADS = 3; // a frame that keeps leaving its page is left blank
 // Which permission each API call needs (null: always allowed).
 const METHODS = {
   'app.info': null, 'chats.open': null, 'storage.get': null, 'storage.set': null,
-  'chats.list': 'chats:read', 'chats.get': 'chats:read', 'chats.send': 'chats:write',
+  'chats.list': 'chats:read', 'chats.get': 'chats:read', 'chats.send': 'chats:write', 'chats.remove': 'chats:write', 'agents.list': 'agents:read',
   'jobs.list': 'jobs:read', 'jobs.runs': 'jobs:read', 'metrics.summary': 'metrics:read', 'notify': 'notify',
 };
 export const PERMISSION_TEXT = {
-  'chats:read': 'Read your chats', 'chats:write': 'Start agent runs in chats', 'jobs:read': 'Read your jobs and their runs',
+  'chats:read': 'Read your chats', 'chats:write': 'Start agent runs in chats', 'agents:read': 'See your agents and their models', 'jobs:read': 'Read your jobs and their runs',
   'metrics:read': 'Read usage numbers', 'notify': 'Show notifications', 'network': 'Use the internet',
 };
 
@@ -197,7 +197,9 @@ export function initPluginHost({ native, platform, navEl, viewEl, workersEl, set
       case 'chats.list': return api.listChats();
       case 'chats.get': return api.getChat(String(params.id || ''));
       case 'chats.open': return api.openChat(String(params.id || ''));
-      case 'chats.send': return api.sendChat(params);
+      case 'chats.send': return api.sendChat(params, plugin.id);
+      case 'chats.remove': return api.removeChat(String(params.id || ''), plugin.id);
+      case 'agents.list': return api.listAgents();
       case 'jobs.list': return api.listJobs();
       case 'jobs.runs': return api.jobRuns(String(params.id || ''));
       case 'metrics.summary': return api.metricsSummary(['24h', '7d', '30d', 'all'].includes(params.range) ? params.range : '7d');
@@ -250,7 +252,7 @@ export function initPluginHost({ native, platform, navEl, viewEl, workersEl, set
 
   // ---- Settings › Plugins ---------------------------------------------------------
   function renderSettings(container, actions) {
-    const { setEnabled, createExample, openFolder, remove } = actions;
+    const { setEnabled, createExample, installBundled, openFolder, remove } = actions;
     const contributions = plugin => {
       const m = plugin.manifest || {}, parts = [];
       for (const [key, word] of [['pages', 'page'], ['commands', 'command'], ['themes', 'theme'], ['agents', 'agent']]) {
@@ -328,6 +330,7 @@ export function initPluginHost({ native, platform, navEl, viewEl, workersEl, set
     buttons.append(
       make('Open plugins folder', openFolder),
       make('Create example plugin', async () => { await createExample(); await load(); renderSettings(container, actions); toast('Created “Hello Noai”. Turn it on to try it.'); }),
+      ...(installBundled && !plugins.some(plugin => plugin.id === 'showdown') ? [make('Add Showdown', async () => { await installBundled('showdown'); await load(); renderSettings(container, actions); toast('Added “Showdown”: compare models on the same prompts. Turn it on to use it.'); })] : []),
       make('Reload', async () => { await load(); renderSettings(container, actions); }),
     );
     container.replaceChildren(list, buttons);

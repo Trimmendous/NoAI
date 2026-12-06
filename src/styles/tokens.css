@@ -175,6 +175,28 @@
   --agent-qwen: #615ced;
   --agent-kimi: #1783ff;
   --agent-bedrock: #ff9900;
+  /* Models › Solar: deep space in both themes, a warm sun, and planet colours
+     (decoration only; brightness carries used / not used). */
+  --space-deep: #05060f;
+  --space-mid: #10142b;
+  --solar-ink: #e8ebff;
+  --solar-ink-soft: #9aa3c7;
+  --solar-star: #ffffff;
+  --solar-star-warm: #ffd9a8;
+  --solar-star-cool: #b9d4ff;
+  --solar-orbit: rgba(200, 210, 255, .2);
+  --solar-sun-core: #fffdf5;
+  --solar-sun-glow: #fff1bf;
+  --solar-highlight: #ffffff;
+  --solar-shade: #000000;
+  --solar-planet-1: #e07a5f;
+  --solar-planet-2: #f2cc8f;
+  --solar-planet-3: #81b29a;
+  --solar-planet-4: #5fa8d3;
+  --solar-planet-5: #b388eb;
+  --solar-planet-6: #e9c46a;
+  --solar-planet-7: #ef8fb5;
+  --solar-planet-8: #9ad1d4;
   /* Models › Flocks: the selected bird's outline, and logos printed on a bird's body. */
   --flock-highlight: #ffd60a;
   --flock-mark: #ffffff;

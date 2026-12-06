@@ -41,7 +41,7 @@
 .metrics-tool-label, .metrics-table, .metrics-tool { font-size: 12px; }
 .metrics-table th { color: var(--ink-soft); }
 .session-stats { border: 0; padding: 24px 0; margin: 0; }
-.session-stats > .session-stats-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 24px; padding: 20px 0; }
+.session-stats > .session-stats-grid { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 24px; padding: 20px 0; }
 .session-stats > .session-stats-grid dd, #job-content .session-stats > .session-stats-grid dd { font-size: 26px; margin-top: 8px; }
 .session-stats dt { font-size: 12px; color: var(--ink-soft); }
 .session-stats-more { font-size: 13px; border-block: 1px solid var(--line); padding: 12px 0; margin-top: 28px; }
@@ -191,3 +191,24 @@ button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visib
 .insight-table .is-number { text-align: right; font-variant-numeric: tabular-nums; }
 .insight-link { padding: 0; font-weight: 500; text-align: left; }
 @media (max-width: 640px) { .insight-agent { margin-left: 0; } .insight-bar-row { grid-template-columns: minmax(0, 1fr) auto; } .insight-bar-track { grid-column: 1 / -1; grid-row: 2; } }
+
+/* Insights › Export as PDF: only the report, laid out for paper, colours kept. */
+@media print {
+  @page { margin: 14mm 12mm; }
+  html:has(body.is-printing-insights), body.is-printing-insights, body.is-printing-insights .main-content, body.is-printing-insights .page-view { background: var(--surface) !important; }
+  body.is-printing-insights .sidebar, body.is-printing-insights .main-header, body.is-printing-insights .topbar,
+  body.is-printing-insights .insight-filters, body.is-printing-insights .page-actions, body.is-printing-insights .insight-scope button,
+  body.is-printing-insights .matrix-rain, body.is-printing-insights .chart-readout, body.is-printing-insights details { display: none !important; }
+  body.is-printing-insights, body.is-printing-insights .app-shell, body.is-printing-insights .main-content { display: block !important; height: auto !important; overflow: visible !important; }
+  body.is-printing-insights * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body.is-printing-insights .page-view:not(#view-insight) { display: none !important; }
+  body.is-printing-insights .insight-section, body.is-printing-insights .metrics-stat { box-shadow: none; border: 1px solid var(--line); break-inside: avoid; }
+  body.is-printing-insights .insight-tiles { grid-template-columns: repeat(4, 1fr); }
+  body.is-printing-insights .insight-grid { grid-template-columns: 1fr 1fr; }
+}
+
+/* Your plans / Accounts: the limit you'll hit first at this pace. */
+.plan-headline { margin: 2px 0 10px; color: var(--ink-muted); font-size: 12px; }
+.plan-headline:empty { display: none; }
+.plan-headline.is-warn { color: var(--warning); font-weight: 600; }
+.account-first-limit { margin: 0 0 10px; color: var(--warning); font-size: 12.5px; font-weight: 600; }

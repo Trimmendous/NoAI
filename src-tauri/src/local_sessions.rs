@@ -71,10 +71,24 @@ fn message(harness: &str, value: &Value) -> Option<Value> {
         json!({"role":message.role,"text":message.text,"at":timestamp(value),"activities":message.activities}),
     )
 }
+/// The prompt Noai sends for a scheduled job (its standing instructions first).
+fn is_job_prompt(text: &str) -> bool {
+    text.contains("--- Job instructions ---")
+}
+
+/// A message you typed, not a tool result or context the agent injected
+/// (`<system-reminder>`, `<command-name>`, AGENTS.md and the like).
+fn is_human_text(text: &str) -> bool {
+    let text = text.trim_start();
+    !text.is_empty() && !text.starts_with('<') && !text.starts_with("# AGENTS.md")
+}
+
 fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result<Value, String> {
     let file = fs::File::open(path).map_err(|error| error.to_string())?;
     let mut summary = json!({"id":path.to_string_lossy(),"sessionId":path.file_stem().unwrap_or_default().to_string_lossy(),"harness":harness,"title":"Untitled session","projectPath":"","model":"","updatedAt":updated,"startedAt":null,"archived":archived,"messageCount":0,"sourcePath":path.to_string_lossy()});
     let mut count = 0;
+    // Who wrote the conversation: you, the agent, or Noai (a job's prompt).
+    let (mut human, mut agent, mut automated) = (0u64, 0u64, 0u64);
     let mut parse_errors = 0;
     let mut usage = crate::harness::SessionUsage::default();
     let mut named = false;
@@ -109,6 +123,12 @@ fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result
         if let Some(message) = message(harness, &value) {
             count += 1;
             let text = message["text"].as_str().unwrap_or("");
+            match message["role"].as_str() {
+                Some("user") if is_job_prompt(text) => automated += 1,
+                Some("user") if is_human_text(text) => human += 1,
+                Some("assistant") if !text.trim().is_empty() => agent += 1,
+                _ => {}
+            }
             // A job's session opens with Noai's standing instructions: name it
             // after the job's own instructions instead.
             let text = text
@@ -131,6 +151,9 @@ fn summarize(path: &Path, harness: &str, archived: bool, updated: u64) -> Result
         }
     }
     summary["messageCount"] = json!(count);
+    summary["humanMessages"] = json!(human);
+    summary["agentMessages"] = json!(agent);
+    summary["automatedMessages"] = json!(automated);
     summary["parseErrors"] = json!(parse_errors);
     if !usage.calls.is_empty() {
         summary["tokens"] = json!(usage.tokens());
@@ -506,6 +529,30 @@ mod tests {
         assert_eq!(sessions[0]["subagents"]["tokens"]["input"], 50);
         fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn messages_are_counted_by_who_wrote_them() {
+        let dir = std::env::temp_dir().join(format!("noai-session-who-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("who.jsonl");
+        let line = |role: &str, text: &str| {
+            json!({"type":"response_item","timestamp":"2026-01-01T00:01:00Z","payload":{"type":"message","role":role,"content":[{"type":if role == "user" {"input_text"} else {"output_text"},"text":text}]}}).to_string()
+        };
+        let lines = [
+            line("user", "Fix the login bug"),
+            line("assistant", "Looking at it."),
+            line("assistant", "Fixed."),
+            line("user", "<system-reminder>context</system-reminder>"),
+            line("user", "Thanks, now add a test"),
+            line("user", "You are executing an unattended scheduled job.\n\n--- Job instructions ---\n\nNightly check"),
+        ];
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let summary = summarize(&path, "codex", false, 1).unwrap();
+        assert_eq!(summary["humanMessages"], 2);
+        assert_eq!(summary["agentMessages"], 2);
+        assert_eq!(summary["automatedMessages"], 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn job_sessions_are_named_after_the_job() {
         let dir = std::env::temp_dir().join(format!("noai-session-title-{}", uuid::Uuid::new_v4()));

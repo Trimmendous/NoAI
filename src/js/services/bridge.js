@@ -144,9 +144,11 @@ export async function sendToChatWindow(conversationId, chat) { if (isNative()) r
 export async function listPlugins() { return isNative() ? invoke('list_plugins') : []; }
 export async function setPluginEnabled(id, enabled) { return invoke('set_plugin_enabled', { id, enabled }); }
 export async function createExamplePlugin() { return invoke('create_example_plugin'); }
+/** Adds a plugin that ships with Noai (e.g. 'showdown') to ~/.noai/plugins. */
+export async function installBundledPlugin(id) { return invoke('install_bundled_plugin', { id }); }
 export async function deletePlugin(id) { return invoke('delete_plugin', { id }); }
 export async function openPluginsFolder() { return invoke('open_plugins_folder'); }
-export async function getAutomation() { return isNative() ? invoke('get_automation') : { notifyFinished: true, notifyProblems: true, notifyLimits: true, reservePercent: null }; }
+export async function getAutomation() { return isNative() ? invoke('get_automation') : { notifyFinished: true, notifyProblems: true, notifyLimits: true, reservePercent: null, offHours: { enabled: false, startMinute: 1320, endMinute: 420 } }; }
 export async function setAutomation(input) { return invoke('set_automation', { input }); }
 /** Go / Wait / Stop per agent: { [harness]: { light, until?, reason, manual, since } }. */
 export async function getRateGates() { return isNative() ? invoke('get_rate_gates') : {}; }
@@ -169,3 +171,5 @@ export async function notifyUser(title, body) { if (isNative()) await invoke('no
 export async function openWorkingDirectory(path) { return invoke('open_working_directory', {path}); }
 /** Answers a chat's approval question with one of its options (Allow, Deny…). */
 export async function respondApproval(runId, requestId, optionId) { return invoke('respond_approval', {runId, requestId, optionId}); }
+/** The system print dialog for this window, where the page can be saved as a PDF. */
+export async function printPage() { if (isNative()) return invoke('print_page'); window.print(); }

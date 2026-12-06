@@ -3,6 +3,7 @@ import { getHarness } from '../core/catalog.js';
 import { normalizeMetrics } from '../core/metrics.js';
 import { agentColor, agentLogo, filterTiles, group, pill, row } from './ui.js';
 import { renderFlocks } from './model-flocks.js';
+import { renderSolar } from './model-solar.js';
 
 // Models tab: every agent on this computer and the models it can use, from
 // what the CLI lists, the user's CLI settings, local history and IDs typed into
@@ -77,14 +78,14 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
   const cache = new Map();
   let usage = new Map(), seen = new Map(), selected = '', loading = null;
   let mode = 'flocks';
-  try { if (localStorage.getItem('noai.modelsView') === 'graph') mode = 'graph'; } catch { /* storage unavailable */ }
+  try { const saved = localStorage.getItem('noai.modelsView'); if (['graph', 'solar'].includes(saved)) mode = saved; } catch { /* storage unavailable */ }
 
-  // Flocks (every agent at once) or Graph (one agent at a time), remembered per computer.
+  // Flocks or Solar systems (every agent at once) or Graph (one agent at a time), remembered per computer.
   function viewSwitch() {
     const box = element('div', 'segmented-options models-view-switch');
     box.setAttribute('role', 'radiogroup');
     box.setAttribute('aria-label', 'Models view');
-    for (const [id, text] of [['flocks', 'Flocks'], ['graph', 'Graph']]) {
+    for (const [id, text] of [['flocks', 'Flocks'], ['solar', 'Solar systems'], ['graph', 'Graph']]) {
       const label = element('label');
       const input = element('input');
       input.type = 'radio'; input.name = 'models-view'; input.value = id; input.checked = mode === id;
@@ -106,7 +107,7 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
       return { agent: { id: agent.id, label, version: agent.version || '', path: agent.path || '' }, models };
     });
     const reducedMotion = document.documentElement.dataset.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches;
-    return renderFlocks(flocks, { reducedMotion, onChat });
+    return mode === 'solar' ? renderSolar(flocks, { reducedMotion, onChat }) : renderFlocks(flocks, { reducedMotion, onChat });
   }
 
   const installed = () => (getRuntime()?.harnesses || []).filter(item => item.installed);
@@ -167,7 +168,7 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
     if (!agents.some(agent => agent.id === selected)) selected = agents[0].id;
     const fragment = document.createDocumentFragment();
     fragment.append(viewSwitch());
-    if (mode === 'flocks') {
+    if (mode === 'flocks' || mode === 'solar') {
       fragment.append(renderSky(agents));
       view.replaceChildren(fragment);
       return;

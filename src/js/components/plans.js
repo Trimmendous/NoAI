@@ -1,3 +1,4 @@
+import { recordSamples, planPaces, firstLimit } from '../core/pace.js';
 import { element } from './dom.js';
 import { agentTile, relativeTime } from './ui.js';
 
@@ -51,6 +52,8 @@ export function initPlans(container, { onReset, openAccounts }) {
 
   function render(list = snapshots) {
     snapshots = list || [];
+    // Keep a short history of each limit, for the recent pace and the caps.
+    recordSamples(snapshots);
     const plans = snapshots.filter(snapshot => snapshot.windows?.some(window => window.usedPercent != null || window.resetsAt));
     const head = element('div', 'plans-head');
     head.append(element('h3', '', 'Your plans'));
@@ -72,9 +75,12 @@ export function initPlans(container, { onReset, openAccounts }) {
       copy.append(element('strong', '', snapshot.label), element('span', '', snapshot.plan || ''));
       if (snapshot.fetchedAt) top.title = `${snapshot.accountLabel ? `${snapshot.accountLabel} · ` : ''}Updated ${relativeTime(snapshot.fetchedAt).toLowerCase()}`;
       top.append(agentTile(snapshot.id, snapshot.label, 'is-small'), copy);
-      card.append(top);
-      for (const window of snapshot.windows || []) {
+      card.dataset.provider = snapshot.id;
+      // The limit you'll hit first at this pace (filled in by tick).
+      card.append(top, element('p', 'plan-headline'));
+      (snapshot.windows || []).forEach((window, index) => {
         const row = element('div', 'plan-window');
+        row.dataset.index = String(index);
         row.dataset.resetsAt = window.resetsAt || '';
         row.dataset.windowSeconds = window.windowSeconds || '';
         row.dataset.used = window.usedPercent ?? '';
@@ -92,7 +98,7 @@ export function initPlans(container, { onReset, openAccounts }) {
         foot.append(element('span', 'plan-countdown'), element('span', 'plan-pace'));
         row.append(label, meter, foot);
         card.append(row);
-      }
+      });
       grid.append(card);
     }
     container.replaceChildren(head, grid);
@@ -103,7 +109,19 @@ export function initPlans(container, { onReset, openAccounts }) {
   // Once a second: countdowns, the time marker and the pace line.
   function tick() {
     const now = Date.now() / 1000;
+    const paces = new Map();
+    for (const card of container.querySelectorAll('.plan-card[data-provider]')) {
+      const snapshot = snapshots.find(item => item.id === card.dataset.provider);
+      if (!snapshot) continue;
+      const list = planPaces(snapshot, now);
+      paces.set(card, list);
+      const first = firstLimit(snapshot, list);
+      const headline = card.querySelector('.plan-headline');
+      headline.textContent = first ? `At this pace your ${first.label.replace(/ limit$/i, '').toLowerCase()} limit runs out first, in ${duration(first.runsOutIn)}` : list.some(item => item.basis) ? 'On pace to stay within your limits' : '';
+      headline.classList.toggle('is-warn', !!first);
+    }
     for (const row of container.querySelectorAll('.plan-window')) {
+      const smart = paces.get(row.closest('.plan-card'))?.[Number(row.dataset.index)];
       const window = { resetsAt: Number(row.dataset.resetsAt) || null, windowSeconds: Number(row.dataset.windowSeconds) || null, usedPercent: row.dataset.used === '' ? null : Number(row.dataset.used) };
       // Past its reset, a window is empty until the agent is used again.
       const expired = row.dataset.expired === '1' || (window.resetsAt && window.resetsAt <= now);
@@ -130,8 +148,13 @@ export function initPlans(container, { onReset, openAccounts }) {
       } else countdownNode.textContent = `Resets in ${countdown(pace.left)}`;
       // Only speak up when the limit would run out before it resets; the marker shows the rest.
       const paceNode = row.querySelector('.plan-pace');
-      paceNode.textContent = pace.runsOutIn !== null ? `Runs out in ${duration(pace.runsOutIn)}` : '';
-      paceNode.title = pace.runsOutIn !== null ? `At this pace it runs out ${duration(pace.left - pace.runsOutIn)} before the reset` : '';
+      const runsOutIn = expired ? null : smart ? smart.runsOutIn : pace.runsOutIn;
+      paceNode.textContent = runsOutIn != null ? `Runs out in ${duration(runsOutIn)}` : '';
+      paceNode.title = runsOutIn != null ? [
+        `At this pace it runs out ${duration(pace.left - runsOutIn)} before the reset`,
+        smart?.basis === 'recent' ? 'Based on your last few hours of use' : 'Based on your average use in this window so far',
+        smart?.cappedBy ? `Limited by the ${smart.cappedBy.replace(/ limit$/i, '').toLowerCase()} limit, which pauses you when it's full` : '',
+      ].filter(Boolean).join('\n') : '';
       row.title = pace.elapsed !== null ? `${Math.round(pace.elapsed * 100)}% of the window has passed` : '';
     }
   }

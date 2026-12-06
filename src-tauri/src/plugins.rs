@@ -17,6 +17,7 @@ const MAX_MANIFEST: u64 = 1024 * 1024;
 pub const PERMISSIONS: &[&str] = &[
     "chats:read",
     "chats:write",
+    "agents:read",
     "jobs:read",
     "metrics:read",
     "notify",
@@ -343,16 +344,48 @@ pub fn page_policy(entry: &PluginEntry) -> String {
 
 /// Writes a small example plugin showing every kind of contribution.
 pub fn create_example() -> Result<String, String> {
-    let dir = plugins_dir()?.join("hello-noai");
+    install_bundled("hello-noai")
+}
+
+/// Plugins that ship inside Noai and can be added from Settings › Plugins.
+const BUNDLED: &[(&str, &[(&str, &str)])] = &[("hello-noai", EXAMPLE), ("showdown", SHOWDOWN)];
+
+/// Copies a bundled plugin into `~/.noai/plugins/<id>` (off until you turn it
+/// on). An existing folder is left as it is, so your edits survive.
+pub fn install_bundled(id: &str) -> Result<String, String> {
+    let (_, files) = BUNDLED
+        .iter()
+        .find(|(name, _)| *name == id)
+        .ok_or("Noai doesn't include that plugin.")?;
+    let dir = plugins_dir()?.join(id);
     if dir.exists() {
         return Ok(dir.to_string_lossy().into_owned());
     }
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    for (name, body) in EXAMPLE {
+    for (name, body) in *files {
         fs::write(dir.join(name), body).map_err(|error| format!("Cannot write {name}: {error}"))?;
     }
     Ok(dir.to_string_lossy().into_owned())
 }
+
+const SHOWDOWN: &[(&str, &str)] = &[
+    (
+        "plugin.json",
+        include_str!("../../examples/plugins/showdown/plugin.json"),
+    ),
+    (
+        "page.html",
+        include_str!("../../examples/plugins/showdown/page.html"),
+    ),
+    (
+        "page.js",
+        include_str!("../../examples/plugins/showdown/page.js"),
+    ),
+    (
+        "README.md",
+        include_str!("../../examples/plugins/showdown/README.md"),
+    ),
+];
 
 const EXAMPLE: &[(&str, &str)] = &[
     (

@@ -1,0 +1,83 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="../_sdk/noai.css" />
+    <script src="../_sdk/noai.js"></script>
+    <style>
+      body { max-width: 1100px; }
+      .lede { margin: -6px 0 18px; color: var(--noai-ink-muted); }
+      .card { margin: 0 0 16px; padding: 16px 18px; border: 1px solid var(--noai-line); border-radius: 14px; background: var(--noai-surface); }
+      .card h2 { margin: 0 0 10px; font-size: 15px; }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+      select, input[type=number], textarea { padding: 6px 9px; border: 1px solid var(--noai-line); border-radius: 8px; color: var(--noai-ink); background: var(--noai-canvas); font: inherit; }
+      textarea { width: 100%; min-height: 130px; resize: vertical; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12.5px; }
+      button { padding: 6px 14px; border: 0; border-radius: 999px; color: var(--noai-ink); background: var(--noai-line); font: inherit; cursor: pointer; }
+      button.primary { color: var(--noai-accent-ink, #fff); background: var(--noai-accent); font-weight: 600; }
+      button:disabled { opacity: .5; cursor: default; }
+      .x { padding: 2px 9px; background: transparent; color: var(--noai-ink-muted); }
+      .muted { color: var(--noai-ink-muted); font-size: 12.5px; }
+      .progress { height: 6px; border-radius: 99px; background: var(--noai-line); overflow: hidden; }
+      .progress span { display: block; height: 100%; background: var(--noai-accent); }
+      .prompt { margin: 0 0 18px; }
+      .prompt > h3 { margin: 0 0 8px; font-size: 13.5px; white-space: pre-wrap; }
+      .replies { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+      .reply { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--noai-line); border-radius: 12px; background: var(--noai-canvas); }
+      .reply.best { border-color: var(--noai-accent); box-shadow: 0 0 0 2px var(--noai-accent); }
+      .reply header { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 12.5px; }
+      .reply .text { max-height: 280px; overflow: auto; white-space: pre-wrap; font-size: 12.5px; line-height: 1.5; }
+      .reply .error { color: var(--noai-error, #d33); }
+      .facts { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--noai-ink-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+      table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+      th, td { padding: 7px 8px; border-bottom: 1px solid var(--noai-line); text-align: left; }
+      td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+      .tabs { display: flex; gap: 6px; margin: 0 0 14px; }
+      .tabs button[aria-pressed=true] { color: var(--noai-accent-ink, #fff); background: var(--noai-accent); }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <h1>Showdown</h1>
+    <p class="lede">Same prompts, different models. See who answers best, fastest and cheapest.</p>
+    <div class="tabs"><button id="tab-new" aria-pressed="true">New showdown</button><button id="tab-history" aria-pressed="false">Past showdowns</button></div>
+
+    <section id="setup">
+      <div class="card">
+        <h2>Contenders</h2>
+        <div id="contenders"></div>
+        <div class="row"><button id="add">Add contender</button><select id="all-agent" aria-label="Agent"></select><button id="add-all">Add every model of this agent</button></div>
+        <p id="agents-note" class="muted"></p>
+      </div>
+      <div class="card">
+        <h2>Prompts</h2>
+        <textarea id="prompts" placeholder="Write a function that reverses a linked list in Python.&#10;---&#10;Explain the difference between a mutex and a semaphore in two sentences."></textarea>
+        <p class="muted">Separate prompts with a line containing only <code>---</code>. <span id="count"></span></p>
+      </div>
+      <div class="card">
+        <div class="row">
+          <label>At once <input id="parallel" type="number" min="1" max="8" value="3" /></label>
+          <label><input id="cleanup" type="checkbox" checked /> Remove the chats afterwards</label>
+          <button id="run" class="primary">Start showdown</button>
+          <button id="stop" hidden>Stop after the current runs</button>
+        </div>
+        <div class="progress" id="progress" hidden><span></span></div>
+        <p id="status" class="muted"></p>
+      </div>
+    </section>
+
+    <section id="results" hidden>
+      <div class="card">
+        <h2>Scoreboard</h2>
+        <div id="scoreboard"></div>
+        <div class="row"><button id="csv">Show results as CSV</button><span class="muted">Pick the best reply under each prompt to count wins.</span></div>
+        <textarea id="csv-text" hidden readonly></textarea>
+      </div>
+      <div id="prompt-results"></div>
+    </section>
+
+    <section id="history" hidden>
+      <div class="card"><h2>Past showdowns</h2><div id="history-list"></div></div>
+    </section>
+    <script src="page.js"></script>
+  </body>
+</html>

@@ -262,6 +262,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     customModelNode.required = false;
     $('#scheduled-auto-resume').checked = !!getAutoResume();
     $('#scheduled-worktree').checked = true;
+    $('#scheduled-off-hours').checked = false;
     $('#scheduled-form-title').textContent = 'New job';
     $('#scheduled-form-title').nextElementSibling.textContent = 'Each run starts a fresh conversation and saves the result.';
     submit.textContent = 'Create job'; submit.disabled = !native;
@@ -284,6 +285,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     harnessNode.value = task.harness;
     $('#scheduled-auto-resume').checked = task.autoResume;
     $('#scheduled-worktree').checked = !!task.worktree;
+    $('#scheduled-off-hours').checked = !!task.offHoursOnly;
     $('#scheduled-bypass-permissions').checked = !!task.dangerouslyBypassPermissions;
     permissionControls(true);
     $('#scheduled-permissions').value = task.permissions || 'provider-default';
@@ -528,7 +530,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const summary = element('div', 'job-summary');
     summary.append(jobTile('repeat', status));
     const copy = element('div', 'job-summary-copy');
-    copy.append(element('strong', '', formatScheduledInterval(task.intervalSeconds)), element('span', '', [agentLabel(task, runs[0]), task.projectPath ? basename(task.projectPath) : ''].filter(Boolean).join(' · ')));
+    copy.append(element('strong', '', `${formatScheduledInterval(task.intervalSeconds)}${task.offHoursOnly ? ' · Off hours only' : ''}`), element('span', '', [agentLabel(task, runs[0]), task.projectPath ? basename(task.projectPath) : ''].filter(Boolean).join(' · ')));
     copy.append(element('small', '', task.status === 'scheduled' && task.nextRunAt ? `Next run ${formatShortTime(task.nextRunAt)}` : task.status === 'paused' ? 'Paused · resume to put it back on schedule' : STATUS[status] || status));
     summary.append(copy, pill(STATUS[status] || status, TONE[status] || 'muted'));
     const actions = element('div', 'job-detail-actions');
@@ -617,7 +619,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const extra=element('dl','session-stats-grid');technical.append(extra);
     for (const [key, value] of [
       ['Agent / model', agentLabel(task, run)], ['Status', task.status === 'scheduled' && task.pendingResumeId ? 'Retry scheduled' : STATUS[run ? runStatus(run) : task.status] || task.status],
-      ['Permissions', (run ? run.dangerouslyBypassPermissions : task.dangerouslyBypassPermissions) ? 'Permission bypass enabled' : permissionLabel(run?.harness || task.harness, (run ? run.permissions : task.permissions) || 'provider-default')], ['Schedule', formatScheduledInterval(task.intervalSeconds)], ['Project', run?.projectPath || task.projectPath || 'Not reported'],
+      ['Permissions', (run ? run.dangerouslyBypassPermissions : task.dangerouslyBypassPermissions) ? 'Permission bypass enabled' : permissionLabel(run?.harness || task.harness, (run ? run.permissions : task.permissions) || 'provider-default')], ['Schedule', `${formatScheduledInterval(task.intervalSeconds)}${task.offHoursOnly ? ' · Off hours only' : ''}`], ['Project', run?.projectPath || task.projectPath || 'Not reported'],
       ['Job ID', task.id], ['Run ID', run?.runId || 'No runs yet'],
       ['Started', run ? formatScheduledTime(run.startedAt) : 'Not started'],
       ['Finished', run?.finishedAt ? formatScheduledTime(run.finishedAt) : '—'],
@@ -1024,7 +1026,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       const enteredPath = $('#scheduled-project').value.trim();
       const projectPath = enteredPath || await ensureProject();
       if (!projectPath) throw new Error('Could not create a job folder.');
-      const input = { permissions: $('#scheduled-permissions').value, title, prompt, harness: harnessNode.value, model: (modelNode.value === '__custom__' ? customModelNode.value.trim() : modelNode.value) || null, projectPath, startAt, intervalSeconds, autoResume: $('#scheduled-auto-resume').checked, worktree: $('#scheduled-worktree').checked, dangerouslyBypassPermissions: $('#scheduled-bypass-permissions').checked };
+      const input = { permissions: $('#scheduled-permissions').value, title, prompt, harness: harnessNode.value, model: (modelNode.value === '__custom__' ? customModelNode.value.trim() : modelNode.value) || null, projectPath, startAt, intervalSeconds, autoResume: $('#scheduled-auto-resume').checked, worktree: $('#scheduled-worktree').checked, offHoursOnly: $('#scheduled-off-hours').checked, dangerouslyBypassPermissions: $('#scheduled-bypass-permissions').checked };
       if (editTarget) await edit(editTarget.id, input, editTarget.lastRunId);
       else await create(input);
       // Run again on a stopped recurring job replaces it, so it doesn't run twice.

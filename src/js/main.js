@@ -1,9 +1,10 @@
 import { initSessions } from './components/sessions.js';
 import { listLocalSessions, getLocalSession, findLocalSession, editScheduledTask, retryScheduledTask } from './services/bridge.js';
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
+import { waitKind, WAIT_TEXT, clockTime } from './core/waits.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { initInsights } from './components/insights.js';
-import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval } from './services/bridge.js';
+import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval, printPage } from './services/bridge.js';
 import { initChatList } from './components/chat-list.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
 import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT, PART_TEXT_LIMIT } from './core/state.js';
@@ -34,7 +35,7 @@ import { getAutomation, setAutomation, listChanges, changeDiff, reviewChange, re
 setSummaryReader(readSummary, isNative() ? (dirs, title) => openSummaryWindow(dirs, title).catch(error => toast(String(error.message || error), 'error')) : null);
 import { setPluginThemes } from './core/theme.js';
 import { normalizeMetrics, summarizeMetrics, outcomeTotals } from './core/metrics.js';
-import { listPlugins, setPluginEnabled, createExamplePlugin, openPluginsFolder, deletePlugin } from './services/bridge.js';
+import { listPlugins, setPluginEnabled, createExamplePlugin, installBundledPlugin, openPluginsFolder, deletePlugin } from './services/bridge.js';
 import { openChatWindow, focusChatWindow, closeChatWindow, listenChatWindows, sendToChatWindow } from './services/bridge.js';
 import { CHANGELOG, VERSION } from './core/changelog.js';
 import { applyAccessibility, readAccessibility, ACCESSIBILITY_DEFAULTS } from './core/accessibility.js';
@@ -126,6 +127,7 @@ async function loadJobRuns() {
       results.push({runId:run.runId,taskId:task.id,title:task.title,startedAt:run.startedAt,finishedAt:run.finishedAt,harness:run.harness || task.harness,
         model:[...(run.events || [])].reverse().find(event=>event.model)?.model || run.model || task.model,
         sessionIds:[...new Set((run.events || []).map(event=>event.resumeId).filter(Boolean))],
+        agentMessages:(run.events || []).filter(event=>event.type==='text' && event.text?.trim()).length,
         status:run.status==='needs_attention' && run.events?.at(-1)?.type==='error'?'failed':run.status});
     }}
   }));
@@ -135,7 +137,7 @@ const metricsPanel = initActivityMetrics({fetchMetrics:activityMetrics, native, 
 let metricsTimer;
 // Insights: a metrics report for a time frame, a session or a job.
 const insights = initInsights({
-  fetchMetrics: activityMetrics, fetchSessions: listLocalSessions, fetchJobRuns: loadJobRuns, toast,
+  fetchMetrics: activityMetrics, fetchSessions: listLocalSessions, fetchJobRuns: loadJobRuns, toast, print: printPage,
   openSession: id => { history.pushState({ sessionId: id }, '', `#session=${encodeURIComponent(id)}`); void sessionsPanel.route(); },
   openJob: id => void scheduledTasks.openJob(id),
 });
@@ -227,6 +229,12 @@ function setDraft(value) {
   else draft = value;
   updateComposer();
 }
+/** "Connection lost · retrying in 3 min (3:42 PM)" for a run waiting to resume. */
+function waitLine(run) {
+  const text = WAIT_TEXT[run.waitKind || 'limit'];
+  if (!run.retryAt) return `${text.status} · ${text.retry.toLowerCase()} automatically`;
+  return `${text.status} · ${text.retry.toLowerCase()} ${countdown(run.retryAt).toLowerCase()} (${clockTime(run.retryAt)})`;
+}
 function updateComposer() {
   const conversation = active();
   const run = running();
@@ -248,7 +256,7 @@ function updateComposer() {
   fitTextarea($('#prompt-input'));
   renderContextMeter($('#composer-context'), conversation?.context, conversation?.resumeId);
   if (conversation) void refreshContext(conversation);
-  $('#composer-status').textContent = run?.waiting ? `Waiting for quota · ${countdown(run.retryAt)} · Cancel to send a different instruction.`
+  $('#composer-status').textContent = run?.waiting ? `${waitLine(run)} · Cancel to send a different instruction.`
     : run ? 'Working in your project · You can stop at any time.'
     : !persistenceAvailable ? 'Saved data is unavailable. Restart after resolving the storage error.'
     : !native ? 'Browser preview · Open the desktop app to chat with your local agents.'
@@ -490,7 +498,7 @@ function finishRun(runId, error, interrupted = false) {
     ...conversation,
     updatedAt: new Date().toISOString(),
     messages: [
-      ...conversation.messages.map(message => message.id === run.messageId ? { ...message, status: error ? 'error' : interrupted ? 'interrupted' : 'complete', content: message.content || (error ? 'No response received.' : interrupted ? 'Stopped.' : 'The agent finished without a text response.') } : message),
+      ...conversation.messages.map(message => message.id === run.messageId ? { ...message, finishedAt: new Date().toISOString(), status: error ? 'error' : interrupted ? 'interrupted' : 'complete', content: message.content || (error ? 'No response received.' : interrupted ? 'Stopped.' : 'The agent finished without a text response.') } : message),
       ...(error ? [createMessage('system', error)] : []),
     ],
   }));
@@ -542,11 +550,16 @@ function onRunEvent(event) {
     run.waiting = true;
     run.scheduled = true;
     run.retryAt = event.retryAt;
-    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, status: 'waiting' } : message) }));
+    run.waitKind = waitKind(event.text);
+    // A block in the reply: why it stopped and when it tries again.
+    const notice = { kind: 'notice', tone: run.waitKind, text: event.text || (run.waitKind === 'connection' ? 'The agent couldn’t reach its service.' : 'A usage limit was reached.'), retryAt: event.retryAt || null, at: Math.floor(Date.now() / 1000) };
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, status: 'waiting', parts: [...(message.parts || []), notice].slice(-PART_LIMIT) } : message) }));
     void refreshJobs();
   } else if (event.type === 'resumed') {
+    const kind = run.waitKind || 'limit';
     run.waiting = false;
-    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, status: 'streaming' } : message) }));
+    const notice = { kind: 'notice', tone: 'resumed', text: kind === 'connection' ? 'Back online: the agent picked up where it left off.' : 'The usage limit reset: the agent picked up where it left off.', at: Math.floor(Date.now() / 1000) };
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, status: 'streaming', parts: [...(message.parts || []), notice].slice(-PART_LIMIT) } : message) }));
     void refreshJobs();
   } else if (event.type === 'session' && event.resumeId) {
     updateConversation(run.conversationId, item => ({ ...item, resumeId: event.resumeId }));
@@ -557,6 +570,14 @@ function onRunEvent(event) {
   } else if (['reasoning', 'thinking', 'tool_output', 'tool_error'].includes(event.type) && event.text) {
     const kind = event.type.startsWith('tool_') ? 'output' : 'thinking';
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: addPart(message.parts, kind, event.text, '', event.type === 'tool_error') } : message) }));
+  } else if (event.type === 'usage' && event.usage?.kind === 'tokens') {
+    // The reply's tokens: turn reports add up, session totals replace.
+    const add = event.usage.scope === 'turn';
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => {
+      if (message.id !== run.messageId) return message;
+      const before = add && message.tokens ? message.tokens : { input: 0, output: 0 };
+      return { ...message, tokens: { input: before.input + (event.usage.inputTokens || 0), output: before.output + (event.usage.outputTokens || 0) } };
+    }) }));
   } else if (event.type === 'approval' && event.approval) {
     const question = { kind: 'approval', text: event.approval.title || 'Allow this action?', ...event.approval, answer: null };
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: [...(message.parts || []), question].slice(-PART_LIMIT) } : message) }));
@@ -703,7 +724,7 @@ async function answerApproval(runId, requestId, option) {
 setApprovalHandler(answerApproval);
 
 /** Starts the agent on `prompt` in an existing conversation (any pane or window). */
-async function runPrompt(conversation, prompt, { display = prompt, compact = false } = {}) {
+async function runPrompt(conversation, prompt, { display = prompt, compact = false, unattended = false } = {}) {
   const runId = crypto.randomUUID();
   const message = createMessage('assistant', '', { status: 'streaming', runId });
   runs.set(runId, { runId, conversationId: conversation.id, messageId: message.id, harness: conversation.harness, compact });
@@ -714,7 +735,7 @@ async function runPrompt(conversation, prompt, { display = prompt, compact = fal
   try {
     await persistence.flush();
     // Agents that can ask before acting do so in chats, unless you've turned that off or bypassed permissions.
-    const interactive = store.getState().preferences.askApprovals && !conversation.dangerouslyBypassPermissions && !!getHarness(conversation.harness)?.approvals;
+    const interactive = !unattended && store.getState().preferences.askApprovals && !conversation.dangerouslyBypassPermissions && !!getHarness(conversation.harness)?.approvals;
     await startRun({ runId, conversationId: conversation.id, harness: conversation.harness, model: conversation.model || null, projectPath: conversation.projectPath, prompt: sent, resumeId: conversation.resumeId, dangerouslyBypassPermissions: conversation.dangerouslyBypassPermissions, autoResume: store.getState().preferences.autoResume, interactive });
   } catch (error) { finishRun(runId, String(error)); }
 }
@@ -1120,6 +1141,13 @@ function showAutomation() {
   $('#notify-finished').checked = automation.notifyFinished;
   $('#notify-problems').checked = automation.notifyProblems;
   $('#notify-limits').checked = automation.notifyLimits;
+  // Off hours: minutes after midnight shown as HH:MM.
+  const off = automation.offHours || { enabled: false, startMinute: 1320, endMinute: 420 };
+  const clock = minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+  $('#off-hours-enabled').checked = off.enabled;
+  $('#off-hours-times').hidden = !off.enabled;
+  if (document.activeElement !== $('#off-hours-start')) $('#off-hours-start').value = clock(off.startMinute);
+  if (document.activeElement !== $('#off-hours-end')) $('#off-hours-end').value = clock(off.endMinute);
   const on = automation.reservePercent != null;
   $('#budget-setting').checked = on;
   $('#budget-slider-row').hidden = !on;
@@ -1142,6 +1170,14 @@ async function saveAutomation(changes) {
   catch (error) { automation = previous; showAutomation(); $('#automation-status').textContent = `Could not save: ${String(error)}`; }
 }
 $('#notify-finished').addEventListener('change', event => void saveAutomation({ notifyFinished: event.target.checked }));
+const minutesOf = value => { const [h, m] = String(value).split(':').map(Number); return Number.isInteger(h) && Number.isInteger(m) ? h * 60 + m : null; };
+function saveOffHours(change) {
+  const current = automation?.offHours || { enabled: false, startMinute: 1320, endMinute: 420 };
+  void saveAutomation({ offHours: { ...current, ...change } });
+}
+$('#off-hours-enabled').addEventListener('change', event => saveOffHours({ enabled: event.target.checked }));
+$('#off-hours-start').addEventListener('change', event => { const minute = minutesOf(event.target.value); if (minute !== null) saveOffHours({ startMinute: minute }); });
+$('#off-hours-end').addEventListener('change', event => { const minute = minutesOf(event.target.value); if (minute !== null) saveOffHours({ endMinute: minute }); });
 $('#notify-problems').addEventListener('change', event => void saveAutomation({ notifyProblems: event.target.checked }));
 $('#notify-limits').addEventListener('change', event => void saveAutomation({ notifyLimits: event.target.checked }));
 $('#notify-chats').checked = store.getState().preferences.chatNotifications;
@@ -1393,7 +1429,7 @@ $('#theme-next').addEventListener('click', () => { themePage += 1; showThemePage
 $('#theme-first').addEventListener('click', () => { themePage = 0; showThemePage(); });
 $('#theme-last').addEventListener('click', () => { themePage = Infinity; showThemePage(); });
 
-async function pluginSendChat({ prompt, chatId, harness, model } = {}) {
+async function pluginSendChat({ prompt, chatId, harness, model, title } = {}, pluginId = '') {
   const text = typeof prompt === 'string' ? prompt.trim().slice(0, 100000) : '';
   if (!text) throw new Error('A prompt is required');
   let conversation = chatId ? store.getState().conversations.find(item => item.id === chatId) : null;
@@ -1402,11 +1438,33 @@ async function pluginSendChat({ prompt, chatId, harness, model } = {}) {
   if (!conversation) {
     const agent = harness && getHarness(harness) ? harness : defaultHarness;
     const projectPath = await ensureProject(store.getState().projectPath || null);
-    conversation = createConversation({ title: text.slice(0, 54), harness: agent, model: typeof model === 'string' ? model.slice(0, 200) : '', projectPath, dangerouslyBypassPermissions: false });
+    conversation = createConversation({ title: (typeof title === 'string' && title.trim() ? title.trim() : text).slice(0, 80), harness: agent, model: typeof model === 'string' ? model.slice(0, 200) : '', projectPath, dangerouslyBypassPermissions: false, createdBy: pluginId });
     store.setState(state => ({ ...state, conversations: [...state.conversations, conversation] }));
   }
-  await runPrompt(conversation, text);
+  // Plugins run unattended: nobody may be watching to answer approval questions.
+  await runPrompt(conversation, text, { unattended: true });
   return { chatId: conversation.id };
+}
+/** A plugin may delete only chats it started, and not while they're working. */
+function pluginRemoveChat(id, pluginId) {
+  const conversation = store.getState().conversations.find(item => item.id === id);
+  if (!conversation) return false;
+  if (!pluginId || conversation.createdBy !== pluginId) throw new Error('A plugin can only remove chats it started');
+  if (running(id)) throw new Error('That chat is still working');
+  store.setState(state => ({ ...state, conversations: state.conversations.filter(item => item.id !== id), activeConversationId: state.activeConversationId === id ? null : state.activeConversationId }));
+  void persistence.flush().catch(() => {});
+  return true;
+}
+/** Installed agents and the models each offers (listed, configured or added in Noai). */
+async function pluginListAgents() {
+  const installed = (runtime.harnesses || []).filter(item => item.installed);
+  return Promise.all(installed.map(async agent => {
+    let listed = [];
+    try { listed = await harnessModels(agent.id); } catch { /* the agent default still works */ }
+    const models = (Array.isArray(listed) ? listed : []).map(item => typeof item === 'string' ? { id: item, label: item } : { id: item.id, label: item.label || item.id });
+    for (const id of store.getState().preferences.customModels?.[agent.id] || []) if (!models.some(item => item.id === id)) models.push({ id, label: id });
+    return { id: agent.id, label: getHarness(agent.id)?.label || agent.label || agent.id, models };
+  }));
 }
 pluginHost = initPluginHost({
   native, platform: () => runtime.platform,
@@ -1421,10 +1479,12 @@ pluginHost = initPluginHost({
     getChat: id => {
       const item = store.getState().conversations.find(entry => entry.id === id);
       if (!item) throw new Error('No such chat');
-      return { id: item.id, title: item.title, harness: item.harness, model: item.model || '', projectPath: item.projectPath || '', messages: item.messages.map(message => ({ role: message.role, content: message.content, createdAt: message.createdAt, status: message.status || '' })) };
+      return { id: item.id, title: item.title, harness: item.harness, model: item.model || '', projectPath: item.projectPath || '', messages: item.messages.map(message => ({ role: message.role, content: message.content, createdAt: message.createdAt, status: message.status || '', ...(message.finishedAt ? { finishedAt: message.finishedAt } : {}), ...(message.tokens ? { tokens: message.tokens } : {}) })) };
     },
     openChat: id => { if (!store.getState().conversations.some(item => item.id === id)) throw new Error('No such chat'); selectConversation(id); return true; },
     sendChat: pluginSendChat,
+    removeChat: pluginRemoveChat,
+    listAgents: pluginListAgents,
     listJobs: async () => (await listScheduledTasks()).map(task => ({ id: task.id, title: task.title, status: task.status, harness: task.harness, model: task.model || '', intervalSeconds: task.intervalSeconds || null, nextRunAt: task.nextRunAt || null, lastResult: task.lastResult || null })),
     jobRuns: async id => (await getScheduledTaskRuns(id)).map(run => ({ runId: run.runId, status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt || null, result: run.result || null })),
     metricsSummary: async range => {
@@ -1438,6 +1498,7 @@ function renderPluginSettings() {
     // The agent list catches up in the background; the switch doesn't wait for it.
     setEnabled: async (id, enabled) => { await setPluginEnabled(id, enabled); void refreshRuntime(); },
     createExample: createExamplePlugin,
+    installBundled: installBundledPlugin,
     openFolder: openPluginsFolder,
     remove: async id => { await deletePlugin(id); void refreshRuntime(); },
   });
@@ -1484,7 +1545,7 @@ function chatWindowPayload(conversation) {
     agent: getHarness(conversation.harness)?.label || conversation.harness, model: conversation.model || '',
     project: conversation.projectPath ? basename(conversation.projectPath) : '',
     messages: conversation.messages, running: !!run, queued: conversation.queue?.length || 0, resumeId: conversation.resumeId || '', context: conversation.context || null,
-    status: run?.waiting ? `Waiting for quota · ${countdown(run.retryAt)}` : run ? 'Working in your project · You can stop at any time.' : 'Enter to send · Shift + Enter for a new line',
+    status: run?.waiting ? waitLine(run) : run ? 'Working in your project · You can stop at any time.' : 'Enter to send · Shift + Enter for a new line',
   };
 }
 function syncChatWindows(force = false) {

@@ -1,3 +1,4 @@
+import { waitKind, WAIT_TEXT } from '../core/waits.js';
 import { element } from './dom.js';
 import { getHarness } from '../core/catalog.js';
 
@@ -19,7 +20,7 @@ export function renderJobs(container, jobs, cancel) {
     const card = element('article', 'resume-card');
     const header = element('div', 'resume-card-header');
     header.append(element('h3', '', getHarness(job.harness)?.label || job.harness));
-    const labels = { waiting: 'Waiting for quota', running: 'Resuming', needs_attention: 'Needs attention' };
+    const labels = { waiting: WAIT_TEXT[waitKind(job.reason)].status, running: 'Resuming', needs_attention: 'Needs attention' };
     header.append(element('span', `resume-status ${job.status === 'running' ? 'is-running' : job.status === 'needs_attention' ? 'is-error' : ''}`, labels[job.status] || job.status));
     card.append(header, element('p', '', job.reason || 'Continuing your saved request.'));
     if (job.retryAt && job.status === 'waiting') {

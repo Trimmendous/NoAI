@@ -10,7 +10,13 @@ const SAVED_STATUSES = new Set(['complete', 'error', 'interrupted']);
 const TRANSIENT_STATUSES = new Set(['queued', 'running', 'streaming']);
 // What a reply did, in order: its text, tool calls, their output and thinking.
 // Tool output and thinking are clipped; reply text never is.
-const PART_KINDS = new Set(['text', 'tool', 'output', 'thinking', 'approval']);
+const PART_KINDS = new Set(['text', 'tool', 'output', 'thinking', 'approval', 'notice']);
+
+/** A pause or resume in a reply: why it stopped, when it was to try again, and when. */
+function noticePart(part) {
+  const seconds = value => Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
+  return { kind: 'notice', tone: ['connection', 'limit', 'resumed'].includes(part.tone) ? part.tone : 'limit', text: part.text.slice(0, 1000), retryAt: seconds(part.retryAt), at: seconds(part.at) };
+}
 
 /** An approval question in a reply: what the agent asked, its options and your answer. */
 function approvalPart(part) {
@@ -79,9 +85,12 @@ export function normalizeMessage(raw, now = new Date().toISOString()) {
   else if (status) normalized.status = 'interrupted';
   if (nullableText(input.runId)) normalized.runId = input.runId;
   if (Number.isSafeInteger(input.lastEventId) && input.lastEventId >= 0) normalized.lastEventId = input.lastEventId;
+  if (nullableText(input.finishedAt) && Number.isFinite(Date.parse(input.finishedAt))) normalized.finishedAt = input.finishedAt;
+  const tokens = object(input.tokens);
+  if (Number.isSafeInteger(tokens.input) && Number.isSafeInteger(tokens.output) && tokens.input >= 0 && tokens.output >= 0) normalized.tokens = { input: tokens.input, output: tokens.output };
   const parts = Array.isArray(input.parts)
     ? input.parts.map(object).filter(part => PART_KINDS.has(part.kind) && typeof part.text === 'string' && part.text.trim())
-      .slice(-PART_LIMIT).map(part => part.kind === 'approval' ? approvalPart(part) : ({ kind: part.kind, text: part.kind === 'text' ? part.text : part.text.slice(0, PART_TEXT_LIMIT), ...(part.isError === true ? { isError: true } : {}) }))
+      .slice(-PART_LIMIT).map(part => part.kind === 'approval' ? approvalPart(part) : part.kind === 'notice' ? noticePart(part) : ({ kind: part.kind, text: part.kind === 'text' ? part.text : part.text.slice(0, PART_TEXT_LIMIT), ...(part.isError === true ? { isError: true } : {}) }))
     : [];
   if (parts.some(part => part.kind !== 'text')) normalized.parts = parts;
   return normalized;
@@ -125,6 +134,8 @@ export function normalizeConversation(raw, now = new Date().toISOString()) {
     draft: text(input.draft),
     context: normalizeContext(input.context),
     pinned: input.pinned === true,
+    // The plugin that started this chat (it may remove it); '' for your own chats.
+    createdBy: typeof input.createdBy === 'string' && /^[a-z0-9-]{1,64}$/.test(input.createdBy) ? input.createdBy : '',
     // Messages typed while the agent was working, sent in order once it finishes.
     queue: (Array.isArray(input.queue) ? input.queue : []).flatMap(item => {
       const queued = object(item), body = text(queued.text).slice(0, 100000);

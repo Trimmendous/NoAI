@@ -76,3 +76,67 @@
 .flock-model-item small { color: var(--ink-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: right; }
 .flock-facts { margin: 0; overflow: hidden; color: var(--ink-muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .flock-details { animation: none; } }
+
+/* Models tab, solar view: each agent's own solar system on a starry panel. */
+.solar-card { margin: 0 0 24px; }
+.solar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); align-items: start; gap: 14px; }
+.solar-system { position: relative; overflow: hidden; border-radius: var(--radius-lg); color: var(--solar-ink); background: radial-gradient(ellipse at 50% 40%, var(--space-mid), var(--space-deep) 75%); box-shadow: inset 0 0 0 1px var(--solar-orbit); }
+.solar-head { position: absolute; z-index: 1; top: 12px; left: 14px; display: flex; align-items: center; gap: 9px; pointer-events: none; }
+.solar-head .solar-tile { width: 26px; height: 26px; border-radius: 8px; font-size: 12px; }
+.solar-title { display: grid; }
+.solar-title strong { font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; }
+.solar-title span { color: var(--solar-ink-soft); font-size: 11.5px; }
+.solar-sky { display: block; width: 100%; height: auto; }
+.solar-sky * { stroke-linecap: round; }
+.solar-space { fill: transparent; }
+.solar-star { fill: var(--solar-star); stroke: none; }
+.solar-star.is-warm { fill: var(--solar-star-warm); }
+.solar-star.is-cool { fill: var(--solar-star-cool); }
+.solar-orbit { fill: none; stroke: var(--solar-orbit); stroke-width: .8; }
+.solar-orbit.is-custom { stroke-dasharray: 3 4; }
+.solar-corona { stroke: none; transform-box: fill-box; transform-origin: center; }
+.solar-core { fill: var(--solar-sun-core); stroke: none; }
+.solar-logo { pointer-events: none; }
+.solar-initial { fill: var(--space-deep); stroke: none; font-size: 15px; font-weight: 700; }
+.solar-planet { cursor: pointer; outline: none; }
+.solar-hit { fill: transparent; stroke: none; }
+.solar-body, .solar-shine { stroke: none; pointer-events: none; }
+.solar-planet.is-idle .solar-body, .solar-planet.is-idle .solar-shine { opacity: .42; }
+.solar-ring { fill: none; stroke: var(--solar-sun-glow); stroke-opacity: .55; stroke-width: 1.4; pointer-events: none; }
+.solar-planet:hover .solar-body, .solar-planet:focus-visible .solar-body, .solar-planet.is-selected .solar-body { stroke: var(--solar-ink); stroke-width: 1.5; opacity: 1; }
+.solar-planet.is-selected .solar-shine { opacity: 1; }
+.solar-label { fill: var(--solar-ink); stroke: var(--space-deep); stroke-width: 3px; stroke-opacity: .75; stroke-linejoin: round; paint-order: stroke; font-size: 9.5px; font-weight: 600; letter-spacing: .01em; pointer-events: none; transition: opacity .2s var(--ease); }
+.solar-planet.is-idle .solar-label { fill: var(--solar-ink-soft); font-weight: 500; }
+.solar-label.is-on-demand { opacity: 0; }
+.solar-planet:hover .solar-label, .solar-planet:focus-visible .solar-label, .solar-planet.is-selected .solar-label { opacity: 1; fill: var(--solar-ink); }
+.solar-orbit.is-selected { stroke: var(--solar-sun-glow); stroke-opacity: .7; stroke-width: 1.2; }
+.solar-system.has-selection .solar-planet:not(.is-selected) { opacity: .45; }
+.solar-empty { fill: var(--solar-ink-soft); stroke: none; font-size: 12px; }
+.solar-details { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 11px 14px 13px; border-top: 1px solid var(--solar-orbit); color: var(--solar-ink); background: color-mix(in srgb, var(--space-deep) 88%, transparent); animation: solar-details-in .2s var(--ease); }
+.solar-details[hidden] { display: none; }
+@keyframes solar-details-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .solar-details { animation: none; } }
+:root[data-motion='reduce'] .solar-details { animation: none; }
+.solar-details-title { display: grid; min-width: 0; }
+.solar-details-title strong { overflow: hidden; font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.solar-details-title span { overflow: hidden; color: var(--solar-ink-soft); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.solar-details-id { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 3px 4px 3px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--solar-ink) 10%, transparent); }
+.solar-details-id code { overflow: hidden; font-family: var(--font-mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.solar-details-id .text-button { padding: 2px 8px; border-radius: var(--radius-pill); color: var(--solar-ink); font-size: 11.5px; }
+.solar-details-actions { display: flex; align-items: center; gap: 6px; }
+.solar-details .flock-close { color: var(--solar-ink-soft); background: color-mix(in srgb, var(--solar-ink) 10%, transparent); }
+.solar-key { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px 4px 0; color: var(--ink-muted); font-size: 12px; }
+.solar-key-item { display: inline-flex; align-items: center; gap: 6px; }
+.solar-key-item::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--solar-planet-4); opacity: .42; }
+.solar-key-item.is-used::before { width: 12px; height: 12px; opacity: 1; }
+.solar-key-item.is-custom::before { width: 16px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--ink-muted); background: none; opacity: 1; }
+.solar-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 4px 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .solar-star.is-twinkling { animation: solar-twinkle 4s ease-in-out infinite; }
+  .solar-corona { animation: solar-pulse 6s ease-in-out infinite; }
+  @keyframes solar-twinkle { 50% { opacity: .15; } }
+  @keyframes solar-pulse { 50% { transform: scale(1.06); } }
+}
+:root[data-motion='reduce'] .solar-star.is-twinkling, :root[data-motion='reduce'] .solar-corona { animation: none; }
+.solar-card.is-paused .solar-star.is-twinkling, .solar-card.is-paused .solar-corona { animation-play-state: paused; }

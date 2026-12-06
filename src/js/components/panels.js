@@ -3,6 +3,7 @@ import { buildProviderCards } from '../services/providers.js';
 import { getHarness } from '../core/catalog.js';
 import { countdown } from './jobs.js';
 import { duration, windowPace } from './plans.js';
+import { recordSamples, planPaces, firstLimit } from '../core/pace.js';
 import { agentTile, group, icon, pill, row, tile } from './ui.js';
 
 /** "Resets in 2h 5m" when soon, otherwise "Resets Tue 9:00 PM". */
@@ -109,7 +110,8 @@ const amount = value => Math.round(value).toLocaleString();
  * reports the window's length, when it runs out at the current pace. Windows
  * that share a reset and a trailing " · kind" (Gemini's "model · requests today") sit under one heading instead.
  */
-function usageBars(windows, detail) {
+function usageBars(windows, detail, snapshot = null) {
+  const paces = snapshot ? planPaces(snapshot, Date.now() / 1000) : [];
   const list = element('div', 'account-bars');
   if (!windows.length) { list.append(element('p', 'usage-empty', detail || 'Remaining quota is unavailable.')); return list; }
   const tail = label => (label.includes(' · ') ? label.slice(label.lastIndexOf(' · ') + 3) : null);
@@ -128,7 +130,8 @@ function usageBars(windows, detail) {
     const item = element('div', `account-bar${used === null ? '' : used >= 100 ? ' is-empty' : used >= 90 ? ' is-bad' : used >= 75 ? ' is-low' : ''}`);
     const label = grouped ? window.label.slice(0, window.label.lastIndexOf(' · ')) : window.label;
     item.append(element('span', 'account-bar-label', label), element('span', 'account-bar-number', number));
-    const pace = used !== null ? windowPace(window, Date.now() / 1000) : null;
+    const smart = paces[windows.indexOf(window)];
+    const pace = used !== null ? { ...windowPace(window, Date.now() / 1000), ...(smart ? { runsOutIn: smart.runsOutIn } : {}) } : null;
     if (used !== null) {
       const track = element('span', 'account-bar-track');
       track.setAttribute('role', 'meter');
@@ -204,7 +207,12 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
     card.append(header);
     const note = gateNote(gates[provider.harness]);
     if (note) card.append(note);
-    card.append(usageBars(snapshot?.windows || [], snapshot?.detail));
+    if (snapshot) {
+      recordSamples([snapshot]);
+      const first = firstLimit(snapshot, planPaces(snapshot, Date.now() / 1000));
+      if (first) card.append(element('p', 'account-first-limit', `At this pace your ${first.label.replace(/ limit$/i, '').toLowerCase()} limit runs out first, in about ${duration(first.runsOutIn)}.`));
+    }
+    card.append(usageBars(snapshot?.windows || [], snapshot?.detail, snapshot));
     const stale = snapshot?.status === 'stale' || (snapshot?.fetchedAt && Date.now() / 1000 - snapshot.fetchedAt > 600);
     if (stale) card.append(element('p', 'account-checked', `Checked ${timeLabel(snapshot.fetchedAt * 1000)}`));
     panels.append(card);

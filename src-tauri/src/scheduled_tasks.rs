@@ -51,6 +51,9 @@ pub struct CreateTaskInput {
     /// Work on a separate git worktree and wait for review (git projects only).
     #[serde(default)]
     pub worktree: bool,
+    /// Only run inside the off-hours window (Settings › Automation).
+    #[serde(default)]
+    pub off_hours_only: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -85,6 +88,10 @@ pub struct Task {
     /// Each run works on its own git worktree; changes wait in Changes.
     #[serde(default)]
     pub worktree: bool,
+    /// Starts only inside the off-hours window, and a run still going when
+    /// the window closes is stopped and continued at the next one.
+    #[serde(default)]
+    pub off_hours_only: bool,
 }
 
 impl Task {
@@ -200,6 +207,9 @@ pub struct AutomationSettings {
     /// limit of its agent is below 100 minus this. `None` means no budget.
     #[serde(default)]
     pub reserve_percent: Option<u8>,
+    /// When jobs marked "Only run in off hours" may run. Off by default.
+    #[serde(default)]
+    pub off_hours: OffHours,
 }
 
 impl Default for AutomationSettings {
@@ -209,7 +219,104 @@ impl Default for AutomationSettings {
             notify_problems: true,
             notify_limits: true,
             reserve_percent: None,
+            off_hours: OffHours::default(),
         }
+    }
+}
+
+/// A daily window in local time, minutes after midnight. `start > end` wraps
+/// past midnight (22:00–07:00); `start == end` is the whole day.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OffHours {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_off_start")]
+    pub start_minute: u16,
+    #[serde(default = "default_off_end")]
+    pub end_minute: u16,
+}
+
+fn default_off_start() -> u16 {
+    22 * 60
+}
+fn default_off_end() -> u16 {
+    7 * 60
+}
+
+impl Default for OffHours {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start_minute: default_off_start(),
+            end_minute: default_off_end(),
+        }
+    }
+}
+
+impl OffHours {
+    fn clamp(self) -> Self {
+        Self {
+            start_minute: self.start_minute.min(1439),
+            end_minute: self.end_minute.min(1439),
+            ..self
+        }
+    }
+
+    /// Whether `minute` (after local midnight) falls in the window.
+    pub fn contains_minute(self, minute: u16) -> bool {
+        let Self {
+            start_minute: start,
+            end_minute: end,
+            ..
+        } = self.clamp();
+        if start == end {
+            true
+        } else if start < end {
+            (start..end).contains(&minute)
+        } else {
+            minute >= start || minute < end
+        }
+    }
+
+    fn local_minute(at: u64) -> u16 {
+        use chrono::Timelike;
+        let local = chrono::DateTime::from_timestamp(at as i64, 0)
+            .unwrap_or_default()
+            .with_timezone(&chrono::Local);
+        (local.hour() * 60 + local.minute()) as u16
+    }
+
+    /// Whether jobs that only run in off hours may run at `at` (always, when the setting is off).
+    pub fn allows(self, at: u64) -> bool {
+        !self.enabled || self.contains_minute(Self::local_minute(at))
+    }
+
+    /// The next moment the window opens at or after `at` (`at` itself when it's open).
+    pub fn next_start(self, at: u64) -> u64 {
+        if self.allows(at) {
+            return at;
+        }
+        // Step minute by minute in local time, so DST changes are handled; at most a day.
+        let mut moment = at - at % 60 + 60;
+        for _ in 0..=1500 {
+            if self.contains_minute(Self::local_minute(moment)) {
+                return moment;
+            }
+            moment += 60;
+        }
+        at + 86_400
+    }
+
+    /// "22:00–07:00"
+    pub fn describe(self) -> String {
+        let clock = |minute: u16| format!("{:02}:{:02}", minute / 60, minute % 60);
+        let window = self.clamp();
+        format!(
+            "{}–{}",
+            clock(window.start_minute),
+            clock(window.end_minute)
+        )
     }
 }
 
@@ -496,6 +603,7 @@ impl ScheduledTasks {
             kind: None,
             anchor_at: None,
             worktree: input.worktree,
+            off_hours_only: input.off_hours_only,
         };
         Ok(task)
     }
@@ -593,6 +701,42 @@ impl ScheduledTasks {
             task.status = "scheduled".into();
             // Retain last run/result and all its events as an immutable attempt history.
             Ok(task.clone())
+        })
+    }
+
+    /// After an off-hours job was stopped because the window closed: queue
+    /// it for `at` (the next window), continuing the run's saved session.
+    pub fn continue_in_off_hours(
+        &self,
+        run_id: &str,
+        at: u64,
+        reason: &str,
+    ) -> Result<Option<Task>, String> {
+        self.update(|journal| {
+            let Some(run) = journal.runs.iter().find(|run| run.run_id == run_id) else {
+                return Ok(None);
+            };
+            let resume = run
+                .events
+                .iter()
+                .rev()
+                .find_map(|event| event.resume_id.clone());
+            let task_id = run.task_id.clone();
+            let Some(task) = journal.tasks.iter_mut().find(|task| task.id == task_id) else {
+                return Ok(None);
+            };
+            if task.status == "cancelled"
+                && task.next_run_at.is_none()
+                && task.last_result.as_deref() == Some("Cancelled")
+                && task.last_run_id.as_deref() != Some(run_id)
+            {
+                return Ok(None);
+            }
+            task.pending_resume_id = resume;
+            task.next_run_at = Some(at);
+            task.status = "scheduled".into();
+            task.last_result = Some(reason.to_owned());
+            Ok(Some(task.clone()))
         })
     }
 
@@ -948,6 +1092,7 @@ impl ScheduledTasks {
                     kind: Some(DIGEST_KIND.into()),
                     anchor_at: Some(input.start_at),
                     worktree: false,
+                    off_hours_only: false,
                 };
                 journal.tasks.push(task.clone());
                 return Ok(task);
@@ -1174,6 +1319,59 @@ fn save(path: &Path, journal: &Journal) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod off_hours_tests {
+    use super::OffHours;
+
+    fn window(start: u16, end: u16) -> OffHours {
+        OffHours {
+            enabled: true,
+            start_minute: start,
+            end_minute: end,
+        }
+    }
+
+    #[test]
+    fn windows_can_cross_midnight() {
+        let night = window(22 * 60, 7 * 60);
+        assert!(night.contains_minute(23 * 60));
+        assert!(night.contains_minute(3 * 60));
+        assert!(!night.contains_minute(7 * 60));
+        assert!(!night.contains_minute(12 * 60));
+        let lunch = window(12 * 60, 13 * 60);
+        assert!(lunch.contains_minute(12 * 60 + 30));
+        assert!(!lunch.contains_minute(13 * 60));
+        assert!(
+            window(9 * 60, 9 * 60).contains_minute(17 * 60),
+            "same start and end is all day"
+        );
+    }
+
+    #[test]
+    fn disabled_allows_any_time_and_next_start_lands_in_the_window() {
+        let off = OffHours {
+            enabled: false,
+            ..window(22 * 60, 7 * 60)
+        };
+        assert!(off.allows(1_800_000_000));
+        let night = window(22 * 60, 7 * 60);
+        for at in (1_800_000_000u64..1_800_000_000 + 86_400).step_by(3_607) {
+            let next = night.next_start(at);
+            assert!(next >= at && next <= at + 86_400);
+            assert!(night.allows(next));
+            if night.allows(at) {
+                assert_eq!(next, at);
+            } else {
+                assert!(
+                    !night.allows(next - 60),
+                    "it is the first minute of the window"
+                );
+            }
+        }
+        assert_eq!(night.describe(), "22:00–07:00");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn interrupted_runs_say_whether_the_computer_restarted() {
@@ -1201,6 +1399,7 @@ mod tests {
             dangerously_bypass_permissions: false,
             permissions: None,
             worktree: false,
+            off_hours_only: false,
         };
         let task = store.create(input("old", 3600)).unwrap();
         store.pause(&task.id).unwrap();
@@ -1267,6 +1466,7 @@ mod tests {
             dangerously_bypass_permissions: false,
             permissions: None,
             worktree: false,
+            off_hours_only: false,
         };
         store.create(input(Some(3600))).unwrap();
         store.create(input(None)).unwrap();
@@ -1339,6 +1539,7 @@ mod tests {
                 dangerously_bypass_permissions: false,
                 permissions: None,
                 worktree: false,
+                off_hours_only: false,
             })
             .unwrap();
         let paused = store.pause(&task.id).unwrap();
@@ -1510,6 +1711,7 @@ mod tests {
             dangerously_bypass_permissions: false,
             permissions: None,
             worktree: false,
+            off_hours_only: false,
         };
         let task = store.create(original.clone()).unwrap();
         assert_eq!(
@@ -1689,6 +1891,7 @@ mod tests {
                 dangerously_bypass_permissions: true,
                 permissions: None,
                 worktree: false,
+                off_hours_only: false,
             })
             .unwrap();
         let at = now();
@@ -1845,6 +2048,7 @@ mod tests {
                 dangerously_bypass_permissions: false,
                 permissions: None,
                 worktree: false,
+                off_hours_only: false,
             })
             .unwrap();
         store.claim_due(now()).unwrap();
@@ -1876,6 +2080,7 @@ mod tests {
             dangerously_bypass_permissions: false,
             permissions: None,
             worktree: false,
+            off_hours_only: false,
         };
         assert!(store.create(input).is_err());
         let task = store
@@ -1891,6 +2096,7 @@ mod tests {
                 dangerously_bypass_permissions: false,
                 permissions: None,
                 worktree: false,
+                off_hours_only: false,
             })
             .unwrap();
         store.cancel(&task.id).unwrap();
@@ -1919,6 +2125,7 @@ mod tests {
                 dangerously_bypass_permissions: false,
                 permissions: None,
                 worktree: false,
+                off_hours_only: false,
             })
             .unwrap();
         let claims = store.claim_due(now()).unwrap();

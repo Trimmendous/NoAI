@@ -1,0 +1,11 @@
+{
+  "id": "showdown",
+  "name": "Showdown",
+  "version": "1.0.0",
+  "description": "Put models from different agents head to head on the same prompts: replies side by side, speed, tokens and your picks, at scale.",
+  "author": "Noai",
+  "permissions": ["agents:read", "chats:read", "chats:write"],
+  "pages": [
+    { "id": "arena", "title": "Showdown", "icon": "S", "entry": "page.html" }
+  ]
+}

@@ -1,6 +1,7 @@
 import { element, timeLabel } from './dom.js';
 import { getHarness } from '../core/catalog.js';
 import { renderMarkdown } from './markdown.js';
+import { WAIT_TEXT, clockTime } from '../core/waits.js';
 
 // Agent replies render as Markdown; the user's own turns stay plain text.
 export function renderContent(text, role = 'assistant') {
@@ -57,6 +58,53 @@ function approvalNode(part, message) {
   return card;
 }
 
+/** "in 1:23" until `until` (Unix seconds); "now" once it's passed. */
+function untilText(until) {
+  const left = until - Date.now() / 1000;
+  return left > 0 ? `in ${elapsed(left)}` : 'now';
+}
+
+/**
+ * A pause in the reply, louder than its text: a lost connection or a usage
+ * limit (when it tries again, counting down), or the moment it picked up again.
+ */
+function noticeNode(part, message) {
+  const tone = ['connection', 'limit', 'resumed'].includes(part.tone) ? part.tone : 'limit';
+  const node = element('div', `message-notice is-${tone}`);
+  node.setAttribute('role', 'status');
+  const icon = element('span', 'message-notice-icon', tone === 'connection' ? '⚡︎' : tone === 'resumed' ? '↻' : '⏳︎');
+  icon.setAttribute('aria-hidden', 'true');
+  const copy = element('div', 'message-notice-copy');
+  const at = Number(part.at) || null;
+  if (tone === 'resumed') {
+    copy.append(element('strong', '', `Resumed${at ? ` at ${clockTime(at)}` : ''}`), element('span', '', part.text || 'The agent picked up where it left off.'));
+  } else {
+    const text = WAIT_TEXT[tone];
+    copy.append(element('strong', '', `${text.title}${at ? ` at ${clockTime(at)}` : ''}`));
+    // The backend's reason, without repeating its "Connection problem:" prefix.
+    const stripped = String(part.text || '').replace(/^connection problem:\s*/i, '').trim();
+    const reason = stripped ? stripped[0].toUpperCase() + stripped.slice(1) : '';
+    if (reason) copy.append(element('span', '', reason));
+    const retry = Number(part.retryAt) || null;
+    const parts = message.parts || [];
+    const live = message.status === 'waiting' && part === [...parts].reverse().find(item => item.kind === 'notice');
+    // A wait the agent came back from needs no time line: the green block below says when.
+    const next = parts.slice(parts.indexOf(part) + 1).find(item => item.kind === 'notice');
+    if (retry && live) {
+      const when = element('span', 'message-notice-when', `${text.retry} at ${clockTime(retry)} · `);
+      const clock = element('span', 'message-notice-countdown', untilText(retry));
+      clock.dataset.until = String(retry);
+      when.append(clock);
+      startTicker();
+      copy.append(when);
+    } else if (retry && next?.tone !== 'resumed') {
+      copy.append(element('span', 'message-notice-when', `Was due to retry at ${clockTime(retry)}`));
+    }
+  }
+  node.append(icon, copy);
+  return node;
+}
+
 /** A reply's steps in order: text as Markdown, tools and thinking as collapsed rows. */
 function renderParts(parts, message = {}) {
   const fragment = element('div', 'message-parts');
@@ -64,6 +112,7 @@ function renderParts(parts, message = {}) {
   for (const part of parts) {
     if (part.kind === 'text') { fragment.append(renderMarkdown(part.text, 'message-markdown')); tool = null; continue; }
     if (part.kind === 'approval') { fragment.append(approvalNode(part, message)); tool = null; continue; }
+    if (part.kind === 'notice') { fragment.append(noticeNode(part, message)); tool = null; continue; }
     if (part.kind === 'output') {
       // Output belongs to the tool call before it; a stray one gets its own row.
       const target = tool && !tool.classList.contains('has-output') ? tool : (() => { const details = element('details', 'message-step'), summary = element('summary'); summary.append(element('span', 'job-tool-name', 'Tool output')); details.append(summary); fragment.append(details); return details; })();
@@ -81,7 +130,10 @@ function renderParts(parts, message = {}) {
 
 /** What a running reply is doing right now, from its latest step. */
 export function workingLabel(message) {
-  if (message.status === 'waiting') return 'Waiting for the usage limit to reset · resumes on its own';
+  if (message.status === 'waiting') {
+    const wait = [...(message.parts || [])].reverse().find(part => part.kind === 'notice' && part.tone !== 'resumed');
+    return wait?.tone === 'connection' ? 'Connection lost · retrying on its own' : 'Waiting for the usage limit to reset · resumes on its own';
+  }
   const parts = message.parts || [];
   if (parts.some(part => part.kind === 'approval' && !part.answer)) return 'Waiting for your approval';
   const last = parts.at(-1);
@@ -108,8 +160,10 @@ export function elapsed(seconds) {
 let ticker = null;
 function tick() {
   const clocks = document.querySelectorAll('.message-working-time[data-since]');
-  if (!clocks.length) { clearInterval(ticker); ticker = null; return; }
+  const countdowns = document.querySelectorAll('.message-notice-countdown[data-until]');
+  if (!clocks.length && !countdowns.length) { clearInterval(ticker); ticker = null; return; }
   for (const clock of clocks) clock.textContent = elapsed(Date.now() / 1000 - Number(clock.dataset.since));
+  for (const clock of countdowns) clock.textContent = untilText(Number(clock.dataset.until));
 }
 function startTicker() { if (!ticker) ticker = setInterval(tick, 1000); }
 

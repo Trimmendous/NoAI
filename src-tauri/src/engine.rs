@@ -45,6 +45,8 @@ pub enum EngineEvent {
 pub struct Engine {
     pub scheduler: Scheduler,
     pub scheduled_tasks: ScheduledTasks,
+    /// Off-hours runs stopped because the window closed; continued at the next one.
+    pub off_hours_stops: Mutex<HashSet<String>>,
     pub active_runs: ActiveRuns,
     pub launch_gate: LaunchGate,
     /// Go / Wait / Stop per agent: whether its jobs may start.
@@ -64,6 +66,7 @@ impl Engine {
             scheduled_tasks: ScheduledTasks::open_in_dir(app_data_dir)?,
             active_runs: ActiveRuns::default(),
             launch_gate: LaunchGate::default(),
+            off_hours_stops: Mutex::new(HashSet::new()),
             rate_gates: crate::rate_gate::RateGates::open_in_dir(app_data_dir),
             home,
             event_sink,
@@ -118,6 +121,38 @@ fn kill_tree(pid: Option<u32>) {
         return;
     };
     crate::platform::kill_process_tree(pid);
+}
+
+/// Off hours ended: stop every running off-hours job (each continues at the next window).
+fn enforce_off_hours(engine: &Arc<Engine>, now: u64) {
+    let window = engine.scheduled_tasks.automation().off_hours;
+    if window.allows(now) {
+        return;
+    }
+    let running: Vec<String> = engine
+        .active_runs
+        .0
+        .lock()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    for run_id in running {
+        let Some(task) = engine.scheduled_tasks.task_for_run(&run_id) else {
+            continue;
+        };
+        if !task.off_hours_only || engine.off_hours_stops.lock().unwrap().contains(&run_id) {
+            continue;
+        }
+        engine
+            .off_hours_stops
+            .lock()
+            .unwrap()
+            .insert(run_id.clone());
+        if !engine.active_runs.cancel(&run_id) {
+            engine.off_hours_stops.lock().unwrap().remove(&run_id);
+        }
+    }
 }
 
 pub async fn start_run(engine: Arc<Engine>, mut request: RunRequest) -> Result<(), String> {
@@ -342,13 +377,37 @@ fn launch_reserved(
                     result.clone().unwrap_or_else(|| "Completed".into()),
                     scheduler::now_epoch(),
                 ) {
-                    notify_finished(
-                        &automation,
-                        &task,
-                        status,
-                        result.as_deref(),
-                        changes.as_ref(),
-                    );
+                    // Stopped because off hours ended: continue in the next window instead.
+                    let off_hours_stop = engine.off_hours_stops.lock().unwrap().remove(id);
+                    let task = if off_hours_stop && status == "cancelled" {
+                        let opens = automation.off_hours.next_start(scheduler::now_epoch() + 60);
+                        let reason = format!(
+                            "Paused when off hours ended ({}). It continues in the same session when they begin{}.",
+                            automation.off_hours.describe(),
+                            clock_text(opens)
+                        );
+                        if automation.notify_limits {
+                            crate::platform::notify(
+                                &format!("Job paused: {}", task.title),
+                                &reason,
+                            );
+                        }
+                        engine
+                            .scheduled_tasks
+                            .continue_in_off_hours(id, opens, &reason)
+                            .ok()
+                            .flatten()
+                            .unwrap_or(task)
+                    } else {
+                        notify_finished(
+                            &automation,
+                            &task,
+                            status,
+                            result.as_deref(),
+                            changes.as_ref(),
+                        );
+                        task
+                    };
                     engine.emit_task(task);
                 }
             }
@@ -1113,6 +1172,7 @@ pub fn start_scheduler(engine: Arc<Engine>) {
             let now = scheduler::now_epoch();
             wake.update(&engine, now).await;
             run_scheduled_due(&engine).await;
+            enforce_off_hours(&engine, now);
             let claims = match engine.scheduler.claim_due(now) {
                 Ok(claims) => claims,
                 Err(error) => {
@@ -1630,6 +1690,22 @@ async fn run_scheduled_due(engine: &Arc<Engine>) {
             );
         }
         let automation = engine.scheduled_tasks.automation();
+        // Off hours: a job that only runs then waits for the window to open.
+        if task.off_hours_only && !automation.off_hours.allows(scheduler::now_epoch()) {
+            let opens = automation.off_hours.next_start(scheduler::now_epoch());
+            let reason = format!(
+                "Waiting for off hours ({}). It starts when they begin{}.",
+                automation.off_hours.describe(),
+                clock_text(opens)
+            );
+            if let Ok(Some(updated)) = engine
+                .scheduled_tasks
+                .defer(&request.run_id, opens, &reason)
+            {
+                engine.emit_task(updated);
+            }
+            continue;
+        }
         // Go / Wait / Stop: an agent that hit a limit holds its jobs.
         if let Some((until, reason)) = gate_hold(engine, &request.harness) {
             if let Ok(Some(updated)) = engine

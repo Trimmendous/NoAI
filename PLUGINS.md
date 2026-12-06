@@ -7,7 +7,7 @@ A plugin is a folder in `~/.noai/plugins/<id>/` with a `plugin.json`. It can add
 - **Themes** next to Light, Dark and Matrix
 - **Agents**: another coding-agent CLI Noai can chat with and run jobs on
 
-Plugins are off until you turn them on in **Settings › Plugins**, which also lists exactly what each one is allowed to do. The quickest start: press **Create example plugin** there, turn on "Hello Noai", and read its files (they're also in `examples/plugins/hello-noai/` in this repo).
+Plugins are off until you turn them on in **Settings › Plugins**, which also lists exactly what each one is allowed to do. Noai also ships **Showdown** (`examples/plugins/showdown/`), which compares models from different agents on the same prompts: press **Add Showdown** in Settings › Plugins. The quickest start: press **Create example plugin** there, turn on "Hello Noai", and read its files (they're also in `examples/plugins/hello-noai/` in this repo).
 
 ## plugin.json
 
@@ -35,7 +35,8 @@ Plugins are off until you turn them on in **Settings › Plugins**, which also l
 | Permission | Lets the plugin |
 |---|---|
 | `chats:read` | list and read chats; hear `chat.finished` |
-| `chats:write` | start agent runs (`noai.chats.send`) |
+| `chats:write` | start agent runs (`noai.chats.send`) and remove chats the plugin started (`noai.chats.remove`) |
+| `agents:read` | list installed agents and their models (`noai.agents.list`) |
 | `jobs:read` | list jobs and their runs; hear `job.finished` |
 | `metrics:read` | read usage totals |
 | `notify` | show notifications |
@@ -58,7 +59,9 @@ Each page is one document. The SDK gets a private connection to Noai once, when 
 await noai.chats.list()               // [{ id, title, harness, model, messageCount, running, … }]   chats:read
 await noai.chats.get(id)              // { id, title, messages: [{ role, content, createdAt }] }      chats:read
 await noai.chats.open(id)             // shows the chat
-await noai.chats.send({ prompt, chatId?, harness?, model? })  // starts a run → { chatId }       chats:write
+await noai.chats.send({ prompt, chatId?, harness?, model?, title? })  // starts a run → { chatId } chats:write
+await noai.chats.remove(id)           // deletes a chat this plugin started (not one still working)  chats:write
+await noai.agents.list()              // [{ id, label, models: [{ id, label }] }]                     agents:read
 await noai.jobs.list()                // [{ id, title, status, nextRunAt, … }]                       jobs:read
 await noai.jobs.runs(jobId)           // [{ runId, status, startedAt, finishedAt, result }]          jobs:read
 await noai.metrics.summary('7d')      // { tokens, cacheRate, cost, sessions, toolEvents, calls }     metrics:read
@@ -70,6 +73,8 @@ noai.on('chat.finished', ({ chatId, error, stopped }) => {})        // chats:rea
 noai.on('job.finished', ({ jobId, title, status, result }) => {})   // jobs:read
 noai.onCommand('do-thing', async ({ chatId }) => { /* ⌘K command */ })
 ```
+
+Runs a plugin starts never stop to ask for approvals (nobody may be watching). In `chats.get`, a finished reply also has `finishedAt` and, when the agent reports them, `tokens: { input, output }`.
 
 Pages receive Noai's colours as `--noai-canvas`, `--noai-surface`, `--noai-ink`, `--noai-ink-muted`, `--noai-line`, `--noai-accent`, … and `data-theme` on `<html>`, updated when the user changes theme.
 
