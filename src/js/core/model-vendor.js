@@ -20,7 +20,7 @@ const VENDORS = [
 ];
 
 // Agents that serve only their own maker's models.
-const FIRST_PARTY = { claude: 'anthropic', codex: 'openai', gemini: 'google', qwen: 'alibaba', kimi: 'moonshot', grok: 'xai' };
+const FIRST_PARTY = { claude: 'anthropic', codex: 'openai', gemini: 'google', qwen: 'alibaba', kimi: 'moonshot', grok: 'xai', vibe: 'mistral' };
 
 /** The maker of a model, or null when the name doesn't say. */
 export function vendorOf(model) {

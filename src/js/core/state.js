@@ -130,6 +130,8 @@ export function normalizeConversation(raw, now = new Date().toISOString()) {
     model: text(input.model).trim(),
     projectPath: nullableText(input.projectPath),
     resumeId: nullableText(input.resumeId),
+    // Hand-offs and take-overs with other chats (the chat tree and Hand-offs panel).
+    links: Array.isArray(input.links) ? input.links.filter(link => link && typeof link.chatId === 'string' && ['handoff', 'takeover'].includes(link.kind) && ['to', 'from'].includes(link.direction)).slice(-50).map(link => ({ kind: link.kind, direction: link.direction, chatId: link.chatId.slice(0, 200), title: String(link.title || '').slice(0, 120), agent: String(link.agent || '').slice(0, 40), at: String(link.at || '') })) : [],
     // Earlier agent sessions of this chat (before Clear or Compact), oldest first.
     sessionChain: Array.isArray(input.sessionChain) ? input.sessionChain.filter(part => part && typeof part.id === 'string' && typeof part.harness === 'string').slice(-50).map(part => ({ harness: part.harness.slice(0, 40), id: part.id.slice(0, 200) })) : [],
     dangerouslyBypassPermissions: input.dangerouslyBypassPermissions === true,

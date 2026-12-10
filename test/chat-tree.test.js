@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { groupChats, liveSubagents, chatDigest, handoffPrompt, addLink, projectName } from '../src/js/core/chat-tree.js';
+
+const chat = (id, projectPath, updatedAt, extra = {}) => ({ id, title: `Chat ${id}`, harness: 'claude', projectPath, updatedAt, messages: [{ role: 'user', content: 'hi' }], ...extra });
+
+test('chats group by project, newest first, and search narrows them', () => {
+  const groups = groupChats([chat('a', '/x/atlas', '2026-12-01'), chat('b', '/x/notes', '2026-12-03'), chat('c', '/x/atlas', '2026-12-04'), chat('d', null, '2026-12-02'), { id: 'empty', messages: [] }]);
+  assert.deepEqual(groups.map(group => [group.name, group.chats.map(item => item.id)]), [['atlas', ['c', 'a']], ['notes', ['b']], ['No project', ['d']]]);
+  assert.deepEqual(groupChats([chat('a', '/x/atlas', '1'), chat('b', '/x/notes', '2')], { query: 'notes' }).map(group => group.name), ['notes']);
+  assert.equal(projectName('/Users/me/code/atlas-api/'), 'atlas-api');
+});
+
+test('a running reply lists the sub-agents it started', () => {
+  const reply = { status: 'streaming', parts: [
+    { kind: 'tool', text: 'Task\n{"description":"Find upload routes","prompt":"…"}' },
+    { kind: 'output', text: 'found' },
+    { kind: 'tool', text: 'Bash\nnpm test' },
+    { kind: 'tool', text: 'Agent\n{"description":"Write the limiter"}' },
+  ] };
+  assert.deepEqual(liveSubagents(reply).map(sub => [sub.description, sub.done]), [['Find upload routes', true], ['Write the limiter', false]]);
+  assert.deepEqual(liveSubagents({ ...reply, status: 'complete' }), []);
+});
+
+test('a hand-off carries the request and the conversation as background', () => {
+  const from = { title: 'Fix tests', projectPath: '/x/atlas', messages: [{ role: 'user', content: 'Fix the flaky test' }, { role: 'system', content: 'note' }, { role: 'assistant', content: 'Fixed: timezone.' }] };
+  assert.equal(chatDigest(from), 'User: Fix the flaky test\n\nAgent: Fixed: timezone.');
+  const prompt = handoffPrompt(from, 'Write release notes', { fromAgent: 'Codex' });
+  assert.match(prompt, /^Hand-off from the chat "Fix tests" \(worked on by Codex\) in \/x\/atlas\./);
+  assert.match(prompt, /What to do: Write release notes/);
+  assert.match(prompt, /<previous-chat>\nUser: Fix the flaky test/);
+  assert.match(handoffPrompt(from), /What to do: Continue this work\./);
+  const long = { messages: Array.from({ length: 40 }, (_, i) => ({ role: 'user', content: `message ${i} ${'x'.repeat(400)}` })) };
+  const digest = chatDigest(long, 2000);
+  assert.ok(digest.startsWith('(Earlier messages left out.)') && digest.includes('message 39'));
+});
+
+test('links are kept once per chat, kind and direction', () => {
+  let item = { links: [] };
+  item = addLink(item, { kind: 'handoff', direction: 'to', chatId: 'b', title: 'B', at: '1' });
+  item = addLink(item, { kind: 'handoff', direction: 'to', chatId: 'b', title: 'B again', at: '2' });
+  item = addLink(item, { kind: 'handoff', direction: 'from', chatId: 'b', title: 'B', at: '3' });
+  assert.equal(item.links.length, 2);
+  assert.equal(item.links[0].direction, 'to');
+  assert.equal(item.links[0].title, 'B again');
+});

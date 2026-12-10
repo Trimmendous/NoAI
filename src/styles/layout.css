@@ -77,7 +77,7 @@
 .nav-group-label:first-child { margin-top: 0; }
 .nav-item[data-view='models'] { --tile: var(--tile-models); }
 /* With the grouped nav, short windows scroll the sidebar instead of overlapping. */
-.sidebar { overflow-y: auto; overscroll-behavior: contain; }
+.sidebar { overflow-x: clip; overflow-y: auto; overscroll-behavior: contain; }
 
 /* Big windows: the sidebar and pages grow instead of leaving empty space. */
 @media (min-width: 1440px) {

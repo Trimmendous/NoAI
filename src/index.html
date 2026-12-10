@@ -69,7 +69,7 @@
             <span class="breadcrumb-project" id="header-project" hidden>No project</span><span class="breadcrumb-divider" aria-hidden="true" hidden>/</span><h1 id="main-title">Dashboard</h1>
           </div>
           <div class="topbar-actions">
-            <button id="rename-chat" class="icon-button chat-action" type="button" aria-label="Rename conversation" title="Rename conversation" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 11-11 4 4L8 20H4v-4ZM13 7l4 4" /></svg></button>
+            <button id="handoffs-toggle" class="icon-button chat-action" type="button" aria-label="Hand-offs" title="Hand-offs: pass this chat to another chat or agent" aria-controls="handoffs" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h11l-3-3M20 17H9l3 3" /></svg></button><button id="rename-chat" class="icon-button chat-action" type="button" aria-label="Rename conversation" title="Rename conversation" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 11-11 4 4L8 20H4v-4ZM13 7l4 4" /></svg></button>
             <button id="delete-chat" class="icon-button chat-action danger-action" type="button" aria-label="Delete conversation" title="Delete conversation" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" /></svg></button>
             <button id="header-help" class="icon-button" type="button" aria-label="Help" title="Help (?)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6" /><path d="M12 17v.01" /></svg></button>
             <button id="header-settings" class="icon-button" type="button" aria-label="Settings" title="Settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.07.08-1.85 1.85-.08-.07A1.7 1.7 0 0 0 16 18.4a1.7 1.7 0 0 0-1 1.56V20H9v-.04A1.7 1.7 0 0 0 8 18.4a1.7 1.7 0 0 0-1.88.34l-.08.07-1.85-1.85.07-.08A1.7 1.7 0 0 0 4.6 15 1.7 1.7 0 0 0 3.04 14H3v-4h.04A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.07-.08L6.04 5.2l.08.07A1.7 1.7 0 0 0 8 5.6 1.7 1.7 0 0 0 9 4.04V4h6v.04A1.7 1.7 0 0 0 16 5.6a1.7 1.7 0 0 0 1.88-.34l.08-.07 1.85 1.85-.07.08A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.56 1H21v4h-.04A1.7 1.7 0 0 0 19.4 15Z" /></svg></button>
@@ -79,6 +79,8 @@
         <div class="content-frame">
           <main class="main-content">
             <section id="view-chat" class="chat-view" aria-label="Chat" hidden>
+              <aside id="chat-tree" class="chat-tree" aria-label="Chats by project"></aside>
+              <aside id="handoffs" class="handoffs-panel" aria-label="Hand-offs" hidden></aside>
               <div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Open chats" hidden></div>
               <div id="chat-layout" class="chat-layout"></div>
               <div id="chat-dock-home" class="chat-dock-home" hidden>

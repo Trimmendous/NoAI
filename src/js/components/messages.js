@@ -162,6 +162,19 @@ function renderParts(parts, message = {}) {
   return fragment;
 }
 
+/** A tool call's input in a few words: its description, command, file or query rather than raw JSON. */
+function toolDetail(input) {
+  const text = String(input || '').trim();
+  if (text.startsWith('{')) {
+    try {
+      const value = JSON.parse(text);
+      const pick = ['description', 'command', 'file_path', 'path', 'pattern', 'query', 'url', 'prompt'].map(key => value?.[key]).find(item => typeof item === 'string' && item.trim());
+      if (pick) return pick.replace(/\s+/g, ' ').trim();
+    } catch { /* not JSON after all */ }
+  }
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 /** What a running reply is doing right now, from its latest step. */
 export function workingLabel(message) {
   if (message.status === 'streaming' && message.queueReason) return message.queueReason;
@@ -175,7 +188,7 @@ export function workingLabel(message) {
   if (!last) return message.content ? 'Writing…' : 'Starting…';
   if (last.kind === 'tool') {
     const [name, ...rest] = String(last.text || '').split('\n');
-    const detail = rest.join(' ').replace(/\s+/g, ' ').trim();
+    const detail = toolDetail(rest.join('\n'));
     return `Running ${name.trim() || 'a tool'}${detail ? ` · ${detail.length > 70 ? `${detail.slice(0, 69)}…` : detail}` : ''}`;
   }
   if (last.kind === 'thinking') return 'Thinking…';

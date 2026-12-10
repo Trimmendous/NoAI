@@ -35,7 +35,7 @@ impl Harness for Kimi {
         "kimi"
     }
     fn label(&self) -> &'static str {
-        "Kimi CLI"
+        "Kimi"
     }
     fn permissions(&self) -> &'static [Permission] {
         PERMISSIONS
@@ -54,19 +54,28 @@ impl Harness for Kimi {
     }
 
     fn args(&self, request: &RunRequest) -> Vec<String> {
-        let mut args: Vec<String> = ["--print", "--output-format", "stream-json"]
-            .map(str::to_owned)
-            .into();
-        if request.dangerously_bypass_permissions {
-            args.push("--yolo".into());
+        // Kimi Code (the newer CLI) takes the prompt as an argument.
+        if super::kimi_code::home().is_some() {
+            return super::kimi_code::args(request);
         }
-        if let Some(resume_id) = &request.resume_id {
-            args.extend(["--session".into(), resume_id.clone()]);
+        legacy_args(request)
+    }
+
+    fn stdin(&self, _request: &RunRequest, prompt: &str) -> String {
+        if super::kimi_code::home().is_some() {
+            String::new()
+        } else {
+            prompt.to_owned()
         }
-        if let Some(model) = &request.model {
-            args.extend(["--model".into(), model.clone()]);
+    }
+
+    fn stderr_notice(&self, request: &RunRequest, line: &str) -> Option<String> {
+        // Kimi Code says only "Prompt turn ended with reason: failed"; its log says why.
+        if !line.contains("Prompt turn ended with reason") {
+            return None;
         }
-        args
+        let home = super::kimi_code::home()?;
+        super::kimi_code::failure_reason(&home, &request.project_path).map(|reason| format!("Kimi Code: {reason}"))
     }
 
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent> {
@@ -87,8 +96,9 @@ impl Harness for Kimi {
     }
 
     fn models(&self) -> BoxFuture<Vec<HarnessModel>> {
-        // Kimi CLI has no command that lists models; configured ones come from `configured_models`.
-        Box::pin(async { Vec::new() })
+        // Kimi Code lists its models (with names) in config.toml; the older CLI
+        // has no list, and its configured models come from `configured_models`.
+        Box::pin(async { super::kimi_code::home().map(|home| super::kimi_code::models(&home)).unwrap_or_default() })
     }
 
     fn configured_models(&self, home: &Path) -> Vec<String> {
@@ -102,6 +112,9 @@ impl Harness for Kimi {
     }
 
     fn usage(&self) -> BoxFuture<ProviderUsageSnapshot> {
+        if super::kimi_code::home().is_some() {
+            return Box::pin(super::kimi_code::usage("kimi", "Kimi"));
+        }
         let snapshot = crate::providers::unavailable(
             self.id(),
             self.label(),
@@ -111,10 +124,32 @@ impl Harness for Kimi {
     }
 
     fn identity(&self) -> BoxFuture<Option<String>> {
-        Box::pin(async { None })
+        Box::pin(super::kimi_code::identity())
     }
 
     fn account_guide(&self) -> Vec<AccountSection> {
+        if super::kimi_code::home().is_some() {
+            return vec![
+                AccountSection::new(
+                    "Sign in",
+                    "Kimi Code signs in with your Kimi account. Kimi Code needs a paid Kimi plan; the Free plan can sign in but not run.",
+                    vec![
+                        SetupStep::run("Sign in (or switch account) in a terminal.", "kimi login"),
+                        SetupStep::say("Come back here and press Check again."),
+                    ],
+                ),
+                AccountSection::new(
+                    "Plans",
+                    "See which plans include Kimi Code.",
+                    vec![SetupStep::say("Visit kimi.com/code to compare plans.")],
+                ),
+                AccountSection::new(
+                    "Configure",
+                    "Kimi Code keeps its settings in ~/.kimi-code. Noai offers the models in ~/.kimi-code/config.toml.",
+                    vec![SetupStep::run("Check the configuration.", "kimi doctor")],
+                ),
+            ];
+        }
         vec![
             AccountSection::new(
                 "Check the account",
@@ -144,6 +179,23 @@ impl Harness for Kimi {
             ),
         ]
     }
+}
+
+/// The older Kimi CLI: print mode, prompt on stdin.
+fn legacy_args(request: &RunRequest) -> Vec<String> {
+    let mut args: Vec<String> = ["--print", "--output-format", "stream-json"]
+        .map(str::to_owned)
+        .into();
+    if request.dangerously_bypass_permissions {
+        args.push("--yolo".into());
+    }
+    if let Some(resume_id) = &request.resume_id {
+        args.extend(["--session".into(), resume_id.clone()]);
+    }
+    if let Some(model) = &request.model {
+        args.extend(["--model".into(), model.clone()]);
+    }
+    args
 }
 
 /// `default_model`, then the names under `models`, from ~/.kimi/config.json.
@@ -261,11 +313,11 @@ mod tests {
     #[test]
     fn args_use_print_mode_with_resume_and_model() {
         let mut r = request();
-        assert_eq!(Kimi.args(&r), ["--print", "--output-format", "stream-json"]);
+        assert_eq!(legacy_args(&r), ["--print", "--output-format", "stream-json"]);
         r.resume_id = Some("s1".into());
         r.model = Some("kimi-k2".into());
         r.dangerously_bypass_permissions = true;
-        let args = Kimi.args(&r);
+        let args = legacy_args(&r);
         assert!(args.contains(&"--yolo".to_owned()));
         assert!(args.windows(2).any(|pair| pair == ["--session", "s1"]));
         assert!(args.windows(2).any(|pair| pair == ["--model", "kimi-k2"]));

@@ -9,6 +9,7 @@ mod antigravity;
 mod antigravity_history;
 mod bedrock;
 mod claude;
+mod codebuddy;
 mod codex;
 mod codex_app;
 mod copilot;
@@ -17,11 +18,13 @@ mod gemini;
 mod gemini_usage;
 mod grok;
 mod kimi;
+mod kimi_code;
 mod ollama;
 mod opencode;
 mod pi;
 mod plugin_agent;
 mod qwen;
+mod vibe;
 
 use crate::adapters::{JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::FileState;
@@ -284,6 +287,8 @@ static BUILT_IN: &[&dyn Harness] = &[
     &grok::Grok,
     &pi::Pi,
     &pi::OhMyPi,
+    &codebuddy::CodeBuddy,
+    &vibe::Vibe,
 ];
 
 /// Agents added by enabled plugins. Each reload leaks the few small agent
