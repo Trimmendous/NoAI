@@ -601,6 +601,11 @@ pub fn cancel_scheduled_task(engine: Arc<Engine>, id: String) -> Result<(), Stri
     Ok(())
 }
 
+/// Tries a waiting run again on the scheduler's next tick, instead of at its retry time.
+pub fn retry_resume_job(engine: Arc<Engine>, job_id: String) -> Result<(), String> {
+    engine.scheduler.retry_soon(&job_id).map(|_| ())
+}
+
 pub fn cancel_resume_job(engine: Arc<Engine>, job_id: String) -> Result<(), String> {
     let gate = &engine.launch_gate;
     let _guard = gate.0.lock().unwrap();

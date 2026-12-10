@@ -670,6 +670,10 @@ pub(super) fn parse_claude(request: &RunRequest, value: &Value) -> Vec<RunEvent>
                 events.push(event);
             }
         }
+        // Claude's own error notes ("API Error: Can't reach the API server…",
+        // "You've hit your limit…") arrive as synthetic assistant messages. They
+        // aren't the agent's reply: the run's error or wait notice reports them.
+        "assistant" if is_synthetic_error(value) => {}
         "assistant" => {
             if let Some(blocks) = value["message"]["content"].as_array() {
                 for block in blocks {
@@ -1108,6 +1112,12 @@ fn claude_stderr_notice(project: &str, line: &str) -> Option<String> {
     ))
 }
 
+/// An error Claude Code wrote itself (no model call behind it).
+fn is_synthetic_error(value: &Value) -> bool {
+    value["isApiErrorMessage"] == true
+        || (value["message"]["model"] == "<synthetic>" && value["error"].is_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1345,4 +1355,17 @@ mod tests {
         assert_eq!(claude_aliases(help), ["fable", "opus", "sonnet"]);
         assert!(claude_aliases("no options here").is_empty());
     }
+
+    #[test]
+    fn claude_error_notes_are_not_reply_text() {
+        let note = json!({"type":"assistant","error":"server_error","isApiErrorMessage":true,
+            "message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"}]}});
+        assert!(is_synthetic_error(&note));
+        let stream = json!({"type":"assistant","error":"server_error",
+            "message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error"}]}});
+        assert!(is_synthetic_error(&stream));
+        let reply = json!({"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"Hi"}]}});
+        assert!(!is_synthetic_error(&reply));
+    }
+
 }

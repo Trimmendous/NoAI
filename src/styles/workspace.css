@@ -10,8 +10,6 @@
 .chat-tab.is-visible:not(.is-active) { color: var(--ink); }
 .chat-tab-open { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; padding: 8px 4px 8px 12px; border: 0; color: inherit; background: transparent; font-size: 12.5px; font-weight: 500; text-align: left; cursor: pointer; }
 .chat-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: chat-tab-pulse 1.4s ease-in-out infinite; }
-@keyframes chat-tab-pulse { 50% { opacity: .35; } }
 .chat-tab-close { flex: none; width: 22px; height: 22px; margin-right: 5px; border: 0; border-radius: 6px; color: var(--ink-muted); background: transparent; font-size: 15px; line-height: 1; opacity: 0; }
 .chat-tab:hover .chat-tab-close, .chat-tab.is-active .chat-tab-close, .chat-tab-close:focus-visible { opacity: 1; }
 .chat-tab-close:hover { color: var(--ink); background: var(--fill-hover); }

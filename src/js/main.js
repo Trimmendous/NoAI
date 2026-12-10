@@ -2,6 +2,8 @@ import { initSessions } from './components/sessions.js';
 import { listLocalSessions, getLocalSession, findLocalSession, editScheduledTask, retryScheduledTask } from './services/bridge.js';
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
 import { waitKind, WAIT_TEXT, clockTime } from './core/waits.js';
+import { chatStats, chatStatsLabel } from './core/chat-stats.js';
+import { extendChain, foldRecords } from './core/session-chain.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { initInsights } from './components/insights.js';
 import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval, printPage } from './services/bridge.js';
@@ -10,10 +12,10 @@ import { initActivityMetrics } from './components/activity-metrics.js';
 import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT, PART_TEXT_LIMIT } from './core/state.js';
 import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel, setHarnesses } from './core/catalog.js';
 import { initTheme } from './core/theme.js';
-import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate } from './services/bridge.js';
+import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate } from './services/bridge.js';
 import { loadInitialWorkspace, createWorkspacePersistence } from './services/workspace.js';
 import { basename, element, toast } from './components/dom.js';
-import { createMessageRenderer, setApprovalHandler } from './components/messages.js';
+import { createMessageRenderer, setApprovalHandler, setRetryHandler } from './components/messages.js';
 import { renderAccounts, renderActivity } from './components/panels.js';
 import { buildProviderCards } from './services/providers.js';
 import { renderJobs, countdown } from './components/jobs.js';
@@ -32,6 +34,11 @@ import { createSplash } from './components/splash.js';
 import { setSummaryReader } from './components/summary.js';
 import { initHelp, sectionForView, HELP_SECTIONS } from './components/help.js';
 import { getAutomation, setAutomation, listChanges, changeDiff, reviewChange, readSummary, openSummaryWindow } from './services/bridge.js';
+/** Activity metrics with each chat's cleared or compacted parts counted as one session. */
+async function chatMetrics() {
+  const data = await activityMetrics();
+  return { ...data, records: foldRecords(data?.records || [], store.getState().conversations) };
+}
 setSummaryReader(readSummary, isNative() ? (dirs, title) => openSummaryWindow(dirs, title).catch(error => toast(String(error.message || error), 'error')) : null);
 import { setPluginThemes } from './core/theme.js';
 import { normalizeMetrics, summarizeMetrics, outcomeTotals } from './core/metrics.js';
@@ -94,7 +101,7 @@ const scheduledTasks = initScheduledTasks({
   findSession: findLocalSession,
   onInsight: task => openInsights({ kind: 'job', id: task.id, title: task.title }),
   navigate: setView, list: listScheduledTasks, create: createScheduledTask, edit: editScheduledTask, retry: retryScheduledTask, cancel: cancelScheduledTask, pause: pauseScheduledTask, resume: resumeScheduledTask,
-  getRuns: getScheduledTaskRuns, getResumeJobs: resumeJobs, fetchMetrics: activityMetrics, getModels: harnessModels, ensureProject, native, toast,
+  getRuns: getScheduledTaskRuns, getResumeJobs: resumeJobs, fetchMetrics: chatMetrics, getModels: harnessModels, ensureProject, native, toast,
   getProjectPath: () => store.getState().projectPath,
   getAutoResume: () => store.getState().preferences.autoResume,
   getCustomModels: () => store.getState().preferences.customModels || {},
@@ -110,7 +117,7 @@ function chatWithModel(harness, model) {
   render();
   $('#prompt-input').focus();
 }
-const modelsPanel = initModels({ getRuntime: () => runtime, getModels: harnessModels, getCustomModels: () => store.getState().preferences.customModels || {}, fetchMetrics: activityMetrics, native, onChat: (harness, model) => chatWithModel(harness, model) });
+const modelsPanel = initModels({ getRuntime: () => runtime, getModels: harnessModels, getCustomModels: () => store.getState().preferences.customModels || {}, fetchMetrics: chatMetrics, native, onChat: (harness, model) => chatWithModel(harness, model) });
 const digestPanel = initDigest({
   get: getDigest, set: setDigest, runNow: runDigestNow, getModels: harnessModels, native, toast,
   getRuntime: () => runtime,
@@ -133,17 +140,17 @@ async function loadJobRuns() {
   }));
   return results;
 }
-const metricsPanel = initActivityMetrics({fetchMetrics:activityMetrics, native, fetchJobRuns:loadJobRuns});
+const metricsPanel = initActivityMetrics({fetchMetrics:chatMetrics, native, fetchJobRuns:loadJobRuns});
 let metricsTimer;
 // Insights: a metrics report for a time frame, a session or a job.
 const insights = initInsights({
-  fetchMetrics: activityMetrics, fetchSessions: listLocalSessions, fetchJobRuns: loadJobRuns, toast, print: printPage,
+  fetchMetrics: chatMetrics, fetchSessions: listLocalSessions, fetchJobRuns: loadJobRuns, toast, print: printPage,
   openSession: id => { history.pushState({ sessionId: id }, '', `#session=${encodeURIComponent(id)}`); void sessionsPanel.route(); },
   openJob: id => void scheduledTasks.openJob(id),
 });
 function openInsights(scope) { setView('insight'); void insights.open(scope); }
 $('#insight-generate').addEventListener('click', () => openInsights({ kind: 'all' }));
-const sessionsPanel = initSessions({onInsight: session => openInsights({ kind: 'session', id: session.id, title: session.title || 'Untitled session' }), list:listLocalSessions, detail:getLocalSession, fetchMetrics:activityMetrics, getConversations:() => store.getState().conversations, navigate:setView, native});
+const sessionsPanel = initSessions({onInsight: session => openInsights({ kind: 'session', id: session.id, title: session.title || 'Untitled session' }), list:listLocalSessions, detail:getLocalSession, fetchMetrics:chatMetrics, getConversations:() => store.getState().conversations, navigate:setView, native});
 
 function active() {
   const state = store.getState();
@@ -235,6 +242,24 @@ function waitLine(run) {
   if (!run.retryAt) return `${text.status} · ${text.retry.toLowerCase()} automatically`;
   return `${text.status} · ${text.retry.toLowerCase()} ${countdown(run.retryAt).toLowerCase()} (${clockTime(run.retryAt)})`;
 }
+/** The small "8 replies · 41K tokens · 12 min" chip; it opens the chat's session page. */
+function renderChatStats(conversation) {
+  const chip = $('#composer-stats');
+  const label = conversation ? chatStatsLabel(chatStats(conversation)) : '';
+  chip.hidden = !label;
+  if (!label) return;
+  chip.textContent = label;
+  const ready = conversation.context?.sessionId === conversation.resumeId && !!conversation.context?.localId;
+  chip.disabled = !ready;
+  chip.title = ready ? 'Session details: tokens, tools and timing' : 'Session details appear once the agent has saved this session';
+}
+$('#composer-stats').addEventListener('click', () => {
+  const conversation = active();
+  const id = conversation?.context?.localId;
+  if (!id) return;
+  const chatId = conversation.id;
+  void sessionsPanel.openFromChat(id, () => selectConversation(chatId));
+});
 function updateComposer() {
   const conversation = active();
   const run = running();
@@ -255,6 +280,7 @@ function updateComposer() {
   $('#chat-bypass-description').textContent = getHarness(harness)?.bypassDescription || '';
   fitTextarea($('#prompt-input'));
   renderContextMeter($('#composer-context'), conversation?.context, conversation?.resumeId);
+  renderChatStats(conversation);
   if (conversation) void refreshContext(conversation);
   $('#composer-status').textContent = run?.waiting ? `${waitLine(run)} · Cancel to send a different instruction.`
     : run ? 'Working in your project · You can stop at any time.'
@@ -277,7 +303,7 @@ async function refreshContext(conversation) {
   try {
     const session = await findLocalSession(conversation.harness, conversation.resumeId);
     if (!session) return;
-    const context = { sessionId: conversation.resumeId, used: session.context?.used ?? null, window: session.context?.window ?? null, compactions: session.compactions ?? null };
+    const context = { sessionId: conversation.resumeId, localId: session.id || null, used: session.context?.used ?? null, window: session.context?.window ?? null, compactions: session.compactions ?? null };
     updateConversation(conversation.id, item => JSON.stringify(item.context) === JSON.stringify(context) ? item : { ...item, context });
   } catch { contextChecks.delete(conversation.id); }
 }
@@ -479,7 +505,7 @@ async function refreshJobs() {
           changed = true;
         }
         if (['waiting', 'running'].includes(job.status)) {
-          runs.set(job.runId, { runId: job.runId, conversationId: job.conversationId, messageId: message.id, harness: job.harness, waiting: job.status === 'waiting', retryAt: job.retryAt, scheduled: true });
+          runs.set(job.runId, { ...runs.get(job.runId), runId: job.runId, jobId: job.id, conversationId: job.conversationId, messageId: message.id, harness: job.harness, waiting: job.status === 'waiting', retryAt: job.retryAt, waitKind: job.status === 'waiting' ? waitKind(job.reason) : undefined, scheduled: true });
         } else runs.delete(job.runId);
       }
       return next;
@@ -723,6 +749,22 @@ async function answerApproval(runId, requestId, option) {
 }
 setApprovalHandler(answerApproval);
 
+/** Tries a run that lost its connection again now, instead of at its retry time. */
+async function retryWaitingRun(runId) {
+  const run = runs.get(runId);
+  const jobId = run?.jobId || jobs.find(job => job.runId === runId)?.id;
+  if (!jobId) throw new Error('This run isn’t waiting any more');
+  try { await retryResumeJob(jobId); }
+  catch (error) { toast(String(error.message || error), 'error'); throw error; }
+  // The scheduler checks every 10 seconds; look again once it has.
+  setTimeout(() => void refreshJobs(), 11000);
+}
+setRetryHandler(retryWaitingRun);
+// Back online: runs waiting on a lost connection try again right away.
+window.addEventListener('online', () => {
+  for (const run of runs.values()) if (run.waiting && run.waitKind === 'connection') void retryWaitingRun(run.runId).catch(() => {});
+});
+
 /** Starts the agent on `prompt` in an existing conversation (any pane or window). */
 async function runPrompt(conversation, prompt, { display = prompt, compact = false, unattended = false } = {}) {
   const runId = crypto.randomUUID();
@@ -748,7 +790,9 @@ async function runPrompt(conversation, prompt, { display = prompt, compact = fal
 const COMPACT_PROMPT = 'Summarize our conversation so far so the work can continue in a fresh session without it. Include the goal, decisions made, the current state of the work (files changed, commands run and their results), open questions and next steps. Be complete but concise. Reply with the summary only.';
 const COMPACTED_PREFIX = 'Summary of this conversation so far (the earlier context was compacted):';
 function freshSession(conversationId, note, pendingSummary = '') {
-  updateConversation(conversationId, item => ({ ...item, resumeId: null, context: null, pendingSummary, messages: [...item.messages, createMessage('system', note)] }));
+  // The agent starts a new session, but the chat remembers the old one so its
+  // metrics stay one session (under the chat's first session ID).
+  updateConversation(conversationId, item => ({ ...item, sessionChain: extendChain(item), resumeId: null, context: null, pendingSummary, messages: [...item.messages, createMessage('system', note)] }));
   contextChecks.delete(conversationId);
   void persistence.flush().catch(() => {});
 }
@@ -1488,7 +1532,7 @@ pluginHost = initPluginHost({
     listJobs: async () => (await listScheduledTasks()).map(task => ({ id: task.id, title: task.title, status: task.status, harness: task.harness, model: task.model || '', intervalSeconds: task.intervalSeconds || null, nextRunAt: task.nextRunAt || null, lastResult: task.lastResult || null })),
     jobRuns: async id => (await getScheduledTaskRuns(id)).map(run => ({ runId: run.runId, status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt || null, result: run.result || null })),
     metricsSummary: async range => {
-      const report = summarizeMetrics(normalizeMetrics((await activityMetrics()).records || []), { range });
+      const report = summarizeMetrics(normalizeMetrics((await chatMetrics()).records || []), { range });
       return { range, tokens: report.tokens, input: report.input, output: report.output, cacheRate: report.cacheRate, cost: report.cost, sessions: report.runs, toolEvents: report.toolCount, calls: outcomeTotals(report.outcomes) };
     },
   },

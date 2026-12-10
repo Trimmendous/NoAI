@@ -68,6 +68,9 @@ mod unix {
         CancelResumeJob {
             job_id: String,
         },
+        RetryResumeJob {
+            job_id: String,
+        },
         SetBackgroundMode {
             enabled: bool,
         },
@@ -516,6 +519,7 @@ mod unix {
             Request::CancelResumeJob { job_id } => {
                 result(engine::cancel_resume_job(engine, job_id))
             }
+            Request::RetryResumeJob { job_id } => result(engine::retry_resume_job(engine, job_id)),
             Request::SetBackgroundMode { enabled } => {
                 json!({"ok": true, "data": engine::set_background_mode(engine, enabled)})
             }

@@ -79,6 +79,11 @@ export async function resumeJobs() {
   return isNative() ? invoke('get_resume_jobs') : [];
 }
 
+/** Tries a waiting run again within a few seconds instead of at its retry time. */
+export async function retryResumeJob(jobId) {
+  return invoke('retry_resume_job', { jobId });
+}
+
 export async function cancelResumeJob(jobId) {
   return invoke('cancel_resume_job', { jobId });
 }

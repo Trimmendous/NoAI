@@ -1,3 +1,4 @@
+import { mergeChains, foldRecords, chainOf } from '../core/session-chain.js';
 import { element, basename } from './dom.js';
 import { summaryCard } from './summary.js';
 import { renderMarkdown } from './markdown.js';
@@ -81,7 +82,9 @@ function errorCell(outcome) {
 
 export function combineSessions(local, conversations) {
   const ids = new Set(local.map(session => `${session.harness}:${session.sessionId}`));
-  return [...local, ...conversations.filter(chat => !chat.resumeId || !ids.has(`${chat.harness}:${chat.resumeId}`)).map(chat => ({
+  // A chat already listed by any of its agent sessions (current or before a clear) isn't added again.
+  const listed = chat => chainOf(chat).some(part => ids.has(`${part.harness}:${part.id}`));
+  return [...local, ...conversations.filter(chat => !listed(chat)).map(chat => ({
     id:`noai:${chat.id}`, sessionId:chat.resumeId || chat.id, title:chat.title, harness:chat.harness, model:chat.model,
     projectPath:chat.projectPath, startedAt:Date.parse(chat.createdAt)/1000, updatedAt:Date.parse(chat.updatedAt)/1000,
     messageCount:chat.messages.length, conversation:chat, sourcePath:'Saved in Noai',
@@ -211,7 +214,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
       try {
         const [data, metrics] = await Promise.all([list(), fetchMetrics ? fetchMetrics().catch(() => null) : null]);
         if (metrics) outcomes = sessionOutcomes(normalizeMetrics(metrics.records || []));
-        sessions = combineSessions(data.sessions || [], getConversations()); render();
+        sessions = mergeChains(combineSessions(data.sessions || [], getConversations()), getConversations()); render();
         $('#sessions-status').textContent = data.errors || data.parseErrors ? `${data.errors || 0} unreadable files · ${data.parseErrors || 0} malformed records skipped. Partial histories are shown.` : native ? '' : 'Showing saved Noai conversations';
       } catch (error) { $('#sessions-status').textContent = `Could not read sessions: ${String(error)}`; }
       finally { $('#sessions-refresh').disabled = false; loading = null; }
@@ -259,7 +262,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     $('#session-id').textContent = session.sessionId || session.id || '';
     $('#session-agent').textContent = `${getHarness(session.harness)?.label || session.harness} · ${session.model || 'Default model'}`;
     $('#session-workdir').replaceChildren(workdirRow(session.projectPath || ''));
-    $('#session-meta').textContent = `Started ${date(session.startedAt)} · Updated ${date(session.updatedAt)}`;
+    $('#session-meta').textContent = `Started ${date(session.startedAt)} · Updated ${date(session.updatedAt)}${session.parts?.length ? ` · ${session.parts.length + 1} parts (context cleared or compacted); the transcript shows the latest` : ''}`;
     $('#session-source').textContent = `${session.sessionId}\n${session.sourcePath || ''}`;
     $('#session-original-prompt').hidden=true;$('#session-original-prompt').open=false;
     $('#session-statistics').replaceChildren();
@@ -269,8 +272,11 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     const messages = session.conversation?.messages || [];
     try {
       const data = await fetchPage(session, 0);
+      // Earlier parts of a cleared or compacted chat count toward the same session.
+      const earlier = await Promise.all((session.parts || []).map(part => detail(part.id, 0).then(page => page.records || [], () => [])));
       if (request !== generation) return;
       overview = data;
+      data.records = foldRecords([...earlier.flat(), ...(data.records || [])], getConversations());
       const runIds = new Set(messages.map(message => message.runId).filter(Boolean));
       const rows = normalizeMetrics(data.records || []).filter(row => !session.conversation || runIds.has(row.runId) || row.harness === session.harness && row.sessionId === session.sessionId).map(row => ({...row, runId:session.id}));
       const run = {runId:session.id, historyAvailable:false, elapsedLabel:'Session span', startedAt:session.startedAt, finishedAt:session.updatedAt, events:[]};
@@ -340,7 +346,22 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
   $('#session-conversation-top').addEventListener('click', toTop);
   $('#session-conversation-bottom').addEventListener('click', toBottom);
   $('#session-conversation-back').addEventListener('click', () => { ++conversationRequest; navigate('session'); $('#session-open-conversation').focus({ preventScroll: true }); });
-  function back() { ++generation; history.pushState({}, '', '#sessions'); navigate('sessions'); render(); $('.main-content').scrollTop=listScroll; }
+  // Opened from a chat's stats: the back button returns to that chat.
+  let backToChat = null;
+  function setBackToChat(handler) {
+    backToChat = handler;
+    $('#session-back').textContent = handler ? '← Back to chat' : '← All sessions';
+  }
+  function back() {
+    if (backToChat) { const handler = backToChat; setBackToChat(null); handler(); return; }
+    ++generation; history.pushState({}, '', '#sessions'); navigate('sessions'); render(); $('.main-content').scrollTop=listScroll;
+  }
+  /** Shows a chat's session page; Back goes to `onBack` instead of the list. */
+  async function openFromChat(id, onBack) {
+    setBackToChat(onBack);
+    history.pushState({ sessionId: id }, '', `#session=${encodeURIComponent(id)}`);
+    await route();
+  }
   $('#session-open-conversation').addEventListener('click', () => void openConversation());
   $('#session-insight').addEventListener('click', () => { if (selected) onInsight(selected); });
   $('#session-back').addEventListener('click', back);
@@ -361,6 +382,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
   $('#sessions-first').addEventListener('click', () => { page = 0; render(); });
   $('#sessions-last').addEventListener('click', () => { page = lastPage; render(); });
   async function route() {
+    if (!location.hash.startsWith('#session=') && backToChat) setBackToChat(null);
     if (location.hash.startsWith('#session=')) {
       let id; try { id = decodeURIComponent(location.hash.slice(9)); } catch { return; }
       if (!sessions.length) await refresh();
@@ -370,5 +392,5 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     } else if (location.hash === '#sessions' || selected) { ++generation; navigate('sessions'); }
   }
   window.addEventListener('popstate', () => void route());
-  return {refresh, route};
+  return {refresh, route, openFromChat};
 }

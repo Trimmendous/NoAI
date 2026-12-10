@@ -4,14 +4,45 @@ A calm little desktop app for working with coding agents like Codex, Claude Code
 
 It's built with Tauri, Rust and plain HTML/CSS/JS: no frameworks, no tracking.
 
+![A quick tour of Noai: the Dashboard, models as solar systems, account limits, a chat at work and its session stats, and scheduled jobs](docs/images/tour.gif)
+
+<table>
+  <tr>
+    <td><img src="docs/images/dashboard.png" alt="Dashboard: plan limits with pace projections, tokens, cache hits, sessions and streak"></td>
+    <td><img src="docs/images/models-orbits.png" alt="Models drawn as solar systems: each agent is a sun, its models orbit it"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Dashboard</b>: limits, pace and usage at a glance</td>
+    <td align="center"><b>Models</b>: every agent's models, as orbits</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/chat-working.png" alt="A chat while the agent works: each tool call, and a live strip saying what it's doing now"></td>
+    <td><img src="docs/images/session-from-chat.png" alt="A chat's session page: tokens, timing and tools, with a Back to chat button"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Chat</b>: see what the agent is doing, live</td>
+    <td align="center"><b>Session stats</b>: one click from the chat, and back</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/jobs.png" alt="Jobs: scheduled agent work with success rates and history"></td>
+    <td><img src="docs/images/themes-world-flags.png" alt="World flag themes: the working indicator stays clear on every one"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Jobs</b>: agent work on a schedule</td>
+    <td align="center"><b>Themes</b>: including 239 world flags</td>
+  </tr>
+</table>
+
+<sub>Screenshots use invented demo data. Regenerate them with `scripts/readme-demo/record.mjs`.</sub>
+
 ## What it does
 
 - **Chat** with whichever agent you have installed. Noai finds them for you. Open several chats as tabs, split the window into as many panes as you like, or drag a chat out into its own window.
 - **Jobs**: tell an agent to do something now, later, or every day. Closing the window doesn't stop them. Each job can work on its own git branch, so it never touches your working copy, and you review its changes in **Changes** (merge, open a pull request, or discard). Noai notifies you when jobs finish or need you, and a usage budget keeps part of each limit for you.
-- **Auto-resume**: if an agent hits its usage limit, Noai waits for the reset and picks up where it left off.
+- **Auto-resume**: if an agent hits its usage limit, Noai waits for the reset and picks up where it left off. If your connection drops, it retries on its own, and right away once you're back online.
 - **Sessions**: every past conversation in one list, including ones you started outside Noai. Each one shows how full its context got and how many tokens it used.
 - **Dashboard and Activity**: charts of your token use, tool calls and errors over time.
-- **Models**: every agent on your computer and the models it can use, drawn as a little graph.
+- **Models**: every agent on your computer and the models it can use, drawn as flocks, solar systems or a graph.
 - **Accounts**: how much of your Claude or Codex quota you have left.
 - **Daily digest**: a short morning report on what ran, what broke and what needs you.
 - **Plugins**: add your own pages, ⌘K commands, themes and even new agents. See [PLUGINS.md](PLUGINS.md).

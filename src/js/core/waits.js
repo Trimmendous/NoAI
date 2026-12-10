@@ -16,3 +16,13 @@ export function clockTime(seconds, now = Date.now()) {
   const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return date.toDateString() === new Date(now).toDateString() ? time : `${date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${time}`;
 }
+
+/** How long a wait lasted: "40 sec", "26 min", "1 hr 5 min". */
+export function waitedText(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  if (total < 60) return `${total} sec`;
+  const minutes = Math.round(total / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return rest ? `${hours} hr ${rest} min` : `${hours} hr`;
+}

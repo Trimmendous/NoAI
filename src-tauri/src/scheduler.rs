@@ -398,6 +398,27 @@ impl Scheduler {
         })
     }
 
+    /// Brings a waiting job's retry forward to now (for example, when the
+    /// computer is back online); the scheduler picks it up on its next tick.
+    pub fn retry_soon(&self, id: &str) -> Result<ResumeJob, String> {
+        let now = now_epoch();
+        self.update(|journal| {
+            let job = journal
+                .jobs
+                .iter_mut()
+                .find(|job| job.public.id == id)
+                .ok_or_else(|| "Resume job not found".to_string())?;
+            if job.public.status != "waiting" {
+                return Err("Resume job is not waiting".into());
+            }
+            if job.public.retry_at.is_some_and(|at| at > now) {
+                job.public.retry_at = Some(now);
+                job.public.updated_at = now;
+            }
+            Ok(job.public.clone())
+        })
+    }
+
     pub fn cancel(&self, id: &str) -> Result<ResumeJob, String> {
         let now = now_epoch();
         self.update(|journal| {
@@ -599,5 +620,30 @@ mod tests {
         assert_eq!(scheduler.claim_due(retry_at + 90).unwrap().len(), 1);
         drop(scheduler);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn retry_soon_brings_only_waiting_jobs_forward() {
+        let dir = test_dir();
+        let scheduler = Scheduler::open_in_dir(&dir).unwrap();
+        let retry_at = now_epoch() + 1800;
+        let job = scheduler
+            .waiting(WaitingInput {
+                request: &request(),
+                resume_id: Some("session".into()),
+                activity_seen: true,
+                fingerprint: "account-1".into(),
+                reason: "Connection problem: offline".into(),
+                retry_at,
+                initial_events: &[],
+            })
+            .unwrap();
+        assert!(scheduler.claim_due(now_epoch()).unwrap().is_empty());
+        let sooner = scheduler.retry_soon(&job.id).unwrap();
+        assert!(sooner.retry_at.unwrap() <= now_epoch());
+        assert_eq!(scheduler.claim_due(now_epoch()).unwrap().len(), 1);
+        assert!(scheduler.retry_soon(&job.id).is_err());
+        assert!(scheduler.retry_soon("missing").is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

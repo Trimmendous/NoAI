@@ -5,6 +5,8 @@ import { agentColor, agentLogo, filterTiles, group, pill, row } from './ui.js';
 import { renderFlocks } from './model-flocks.js';
 import { renderSolar } from './model-solar.js';
 
+const LAST_LISTED = 'noai.lastListedModels';
+
 // Models tab: every agent on this computer and the models it can use, from
 // what the CLI lists, the user's CLI settings, local history and IDs typed into
 // Noai. Nothing is hardcoded. The
@@ -50,7 +52,7 @@ function renderGraph(agent, models, usage) {
     const label = model.label || model.id;
     const shown = label.length > 26 ? `${label.slice(0, 25)}…` : label, usageText = used ? compact(used) : '';
     const w = Math.max(84, shown.length * 7.4 + 38 + (used ? usageText.length * 6.8 + 10 : 0)), h = 32;
-    const node = svg('g', { class: `model-node${used ? ' is-used' : ''}${model.source === 'agent' ? '' : ' is-custom'}`, transform: `translate(${x - w / 2} ${y - h / 2})` });
+    const node = svg('g', { class: `model-node${used ? ' is-used' : ''}${['agent', 'saved'].includes(model.source) ? '' : ' is-custom'}`, transform: `translate(${x - w / 2} ${y - h / 2})` });
     node.append(svg('title', {}, `${label} (${model.id})${used ? ` · ${compact(used)} tokens in 30 days` : ''}`));
     node.append(svg('rect', { width: w, height: h, rx: h / 2, class: 'model-node-bg' }));
     node.append(svg('circle', { cx: 15, cy: h / 2, r: 4.5, class: 'model-node-dot' }));
@@ -101,16 +103,47 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
   }
 
   function renderSky(agents) {
-    const flocks = agents.map(agent => {
+    // Only agents with models get a flock or a solar system; the rest are named below.
+    const withModels = agents.filter(agent => modelsFor(agent.id).length);
+    const flocks = withModels.map(agent => {
       const label = getHarness(agent.id)?.label || agent.label || agent.id;
       const models = modelsFor(agent.id).map(model => ({ ...model, used: usage.get(`${agent.id}:${model.id}`) || 0 }));
       return { agent: { id: agent.id, label, version: agent.version || '', path: agent.path || '' }, models };
     });
     const reducedMotion = document.documentElement.dataset.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches;
-    return mode === 'solar' ? renderSolar(flocks, { reducedMotion, onChat }) : renderFlocks(flocks, { reducedMotion, onChat });
+    const sky = mode === 'solar' ? renderSolar(flocks, { reducedMotion, onChat }) : renderFlocks(flocks, { reducedMotion, onChat });
+    const without = agents.filter(agent => !withModels.includes(agent));
+    if (!without.length) return sky;
+    const fragment = document.createDocumentFragment();
+    fragment.append(sky, element('p', 'ui-footnote', noModelsNote(without)));
+    return fragment;
+  }
+
+  const agentLabel = agent => getHarness(agent.id)?.label || agent.label || agent.id;
+  function noModelsNote(agents) {
+    const names = agents.map(agentLabel);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+    return loading ? `Still looking for models for ${list}…` : `No models found for ${list}: ${names.length > 1 ? 'they' : 'it'} didn’t list any, none are in ${names.length > 1 ? 'their' : 'its'} settings, and none appear in your history. You can still type a model ID when starting a chat or job.`;
   }
 
   const installed = () => (getRuntime()?.harnesses || []).filter(item => item.installed);
+
+  // Some agents list models from their service (none while offline), others
+  // from the installed CLI. Keep each agent's last list so going offline
+  // doesn't empty its column; those show as "last listed".
+  function withLastListed(agentId, models) {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(LAST_LISTED) || '{}') || {}; } catch { /* start over */ }
+    const listed = models.filter(model => model.source === 'agent');
+    if (listed.length) {
+      saved[agentId] = { at: Math.floor(Date.now() / 1000), models: listed.map(({ id, label }) => ({ id, label })) };
+      try { localStorage.setItem(LAST_LISTED, JSON.stringify(saved)); } catch { /* not kept */ }
+      return models;
+    }
+    const last = saved[agentId];
+    if (!last?.models?.length) return models;
+    return [...last.models.filter(model => !models.some(item => item.id === model.id)).map(model => ({ ...model, source: 'saved', savedAt: last.at })), ...models];
+  }
 
   async function refresh(force = false) {
     if (!native) { render(); return; }
@@ -123,8 +156,8 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
         if (cache.has(agent.id)) return;
         try {
           const found = await getModels(agent.id);
-          cache.set(agent.id, (Array.isArray(found) ? found : []).map(item => typeof item === 'string' ? { id: item, label: item, source: 'agent' } : { id: item.id, label: item.label || item.id, source: item.source || 'agent' }));
-        } catch { cache.set(agent.id, []); }
+          cache.set(agent.id, withLastListed(agent.id, (Array.isArray(found) ? found : []).map(item => typeof item === 'string' ? { id: item, label: item, source: 'agent' } : { id: item.id, label: item.label || item.id, source: item.source || 'agent' })));
+        } catch { cache.set(agent.id, withLastListed(agent.id, [])); }
       }));
       try {
         const since = Date.now() / 1000 - MONTH;
@@ -142,8 +175,7 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
         }
       } catch { usage = new Map(); }
       $('#models-status').textContent = '';
-      render();
-    })().finally(() => { loading = null; $('#models-refresh').disabled = false; });
+    })().finally(() => { loading = null; $('#models-refresh').disabled = false; render(); });
     return loading;
   }
 
@@ -166,6 +198,13 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
       return;
     }
     if (!agents.some(agent => agent.id === selected)) selected = agents[0].id;
+    // Nothing to draw yet: no flocks, solar systems or graph, just say so.
+    if (!agents.some(agent => modelsFor(agent.id).length)) {
+      const empty = element('div', 'scheduled-empty-state');
+      empty.append(element('h3', '', loading ? 'Looking for models…' : 'No models found'), element('p', '', loading ? 'Asking each agent which models it can use.' : noModelsNote(agents)));
+      view.replaceChildren(empty);
+      return;
+    }
     const fragment = document.createDocumentFragment();
     fragment.append(viewSwitch());
     if (mode === 'flocks' || mode === 'solar') {
@@ -190,7 +229,7 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
 
     const rows = [...models].sort((a, b) => (usageFor.get(b.id) || 0) - (usageFor.get(a.id) || 0)).map(model => {
       const used = usageFor.get(model.id) || 0;
-      const from = { agent: `Listed by ${label}`, settings: `From your ${label} settings`, history: 'Seen in your history', noai: 'Added by you in Noai' }[model.source] || '';
+      const from = { agent: `Listed by ${label}`, saved: `Last listed by ${label}${model.savedAt ? ` on ${new Date(model.savedAt * 1000).toLocaleDateString()}` : ''} (it couldn’t list models just now)`, settings: `From your ${label} settings`, history: 'Seen in your history', noai: 'Added by you in Noai' }[model.source] || '';
       return row({
         title: model.label || model.id,
         subtitle: [model.label && model.label !== model.id ? model.id : '', from].filter(Boolean).join(' · '),

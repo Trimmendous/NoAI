@@ -130,6 +130,8 @@ export function normalizeConversation(raw, now = new Date().toISOString()) {
     model: text(input.model).trim(),
     projectPath: nullableText(input.projectPath),
     resumeId: nullableText(input.resumeId),
+    // Earlier agent sessions of this chat (before Clear or Compact), oldest first.
+    sessionChain: Array.isArray(input.sessionChain) ? input.sessionChain.filter(part => part && typeof part.id === 'string' && typeof part.harness === 'string').slice(-50).map(part => ({ harness: part.harness.slice(0, 40), id: part.id.slice(0, 200) })) : [],
     dangerouslyBypassPermissions: input.dangerouslyBypassPermissions === true,
     draft: text(input.draft),
     context: normalizeContext(input.context),

@@ -363,6 +363,14 @@ pub fn resume_scheduled_task(app: AppHandle, id: String) -> Result<Task, String>
 }
 
 #[tauri::command]
+pub fn retry_resume_job(app: AppHandle, job_id: String) -> Result<(), String> {
+    ipc::request(
+        &app,
+        json!({"command":"retry_resume_job", "job_id":job_id}),
+    )
+}
+
+#[tauri::command]
 pub fn cancel_resume_job(app: AppHandle, job_id: String) -> Result<(), String> {
     ipc::request(
         &app,

@@ -72,6 +72,7 @@ pub fn run() {
             runtime::respond_approval,
             runtime::get_resume_jobs,
             runtime::cancel_resume_job,
+            runtime::retry_resume_job,
             runtime::set_background_mode,
             runtime::connect_events,
             runtime::get_active_runs,

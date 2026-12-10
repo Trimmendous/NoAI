@@ -1,7 +1,7 @@
 import { element, timeLabel } from './dom.js';
 import { getHarness } from '../core/catalog.js';
 import { renderMarkdown } from './markdown.js';
-import { WAIT_TEXT, clockTime } from '../core/waits.js';
+import { WAIT_TEXT, clockTime, waitedText } from '../core/waits.js';
 
 // Agent replies render as Markdown; the user's own turns stay plain text.
 export function renderContent(text, role = 'assistant') {
@@ -28,6 +28,9 @@ function stepNode(part) {
 let approvalHandler = null;
 /** Who answers approval questions: `(runId, requestId, option)` → Promise. */
 export function setApprovalHandler(handler) { approvalHandler = handler; }
+let retryHandler = null;
+/** Who tries a run waiting on a lost connection again now: `(runId)` → Promise. */
+export function setRetryHandler(handler) { retryHandler = handler; }
 
 /**
  * The agent asks before acting: what it wants to do, and its own options
@@ -66,16 +69,31 @@ function untilText(until) {
 
 /**
  * A pause in the reply, louder than its text: a lost connection or a usage
- * limit (when it tries again, counting down), or the moment it picked up again.
+ * limit (when it tries again, counting down). Once the agent is back, the
+ * pause folds into one quiet line saying how long it lasted.
  */
-function noticeNode(part, message) {
+function noticeNode(part, message, back = null) {
   const tone = ['connection', 'limit', 'resumed'].includes(part.tone) ? part.tone : 'limit';
+  const at = Number(part.at) || null;
+  if (back) {
+    // Resolved: "Connection lost at 7:55 PM · back at 8:21 PM after 26 min".
+    const node = element('div', `message-notice is-resolved is-${tone}`);
+    node.setAttribute('role', 'note');
+    const backAt = Number(back.at) || null;
+    const icon = element('span', 'message-notice-icon', '✓');
+    icon.setAttribute('aria-hidden', 'true');
+    const took = at && backAt ? ` after ${waitedText(backAt - at)}` : '';
+    const line = element('span', 'message-notice-line', `${WAIT_TEXT[tone].title}${at ? ` at ${clockTime(at)}` : ''} · back${backAt ? ` at ${clockTime(backAt)}` : ''}${took}`);
+    const stripped = String(part.text || '').replace(/^connection problem:\s*/i, '').trim();
+    if (stripped) line.title = stripped;
+    node.append(icon, line);
+    return node;
+  }
   const node = element('div', `message-notice is-${tone}`);
   node.setAttribute('role', 'status');
   const icon = element('span', 'message-notice-icon', tone === 'connection' ? '⚡︎' : tone === 'resumed' ? '↻' : '⏳︎');
   icon.setAttribute('aria-hidden', 'true');
   const copy = element('div', 'message-notice-copy');
-  const at = Number(part.at) || null;
   if (tone === 'resumed') {
     copy.append(element('strong', '', `Resumed${at ? ` at ${clockTime(at)}` : ''}`), element('span', '', part.text || 'The agent picked up where it left off.'));
   } else {
@@ -88,8 +106,6 @@ function noticeNode(part, message) {
     const retry = Number(part.retryAt) || null;
     const parts = message.parts || [];
     const live = message.status === 'waiting' && part === [...parts].reverse().find(item => item.kind === 'notice');
-    // A wait the agent came back from needs no time line: the green block below says when.
-    const next = parts.slice(parts.indexOf(part) + 1).find(item => item.kind === 'notice');
     if (retry && live) {
       const when = element('span', 'message-notice-when', `${text.retry} at ${clockTime(retry)} · `);
       const clock = element('span', 'message-notice-countdown', untilText(retry));
@@ -97,8 +113,16 @@ function noticeNode(part, message) {
       when.append(clock);
       startTicker();
       copy.append(when);
-    } else if (retry && next?.tone !== 'resumed') {
-      copy.append(element('span', 'message-notice-when', `Was due to retry at ${clockTime(retry)}`));
+    } else if (!live && at && Date.parse(message.finishedAt) / 1000 > at) {
+      // It never came back on its own (stopped, failed or restarted): say how long it waited.
+      copy.append(element('span', 'message-notice-when', `Waited ${waitedText(Date.parse(message.finishedAt) / 1000 - at)}`));
+    }
+    if (live && tone === 'connection' && retryHandler && message.runId) {
+      const button = element('button', 'message-notice-retry', 'Retry now');
+      button.type = 'button';
+      button.addEventListener('click', () => { button.disabled = true; button.textContent = 'Retrying…'; void Promise.resolve(retryHandler(message.runId)).catch(() => { button.disabled = false; button.textContent = 'Retry now'; }); });
+      node.append(icon, copy, button);
+      return node;
     }
   }
   node.append(icon, copy);
@@ -109,10 +133,20 @@ function noticeNode(part, message) {
 function renderParts(parts, message = {}) {
   const fragment = element('div', 'message-parts');
   let tool = null;
+  const folded = new Set();
   for (const part of parts) {
     if (part.kind === 'text') { fragment.append(renderMarkdown(part.text, 'message-markdown')); tool = null; continue; }
     if (part.kind === 'approval') { fragment.append(approvalNode(part, message)); tool = null; continue; }
-    if (part.kind === 'notice') { fragment.append(noticeNode(part, message)); tool = null; continue; }
+    if (part.kind === 'notice') {
+      // A wait the agent came back from folds into one line; its "resumed" notice goes with it.
+      if (part.tone === 'resumed' && folded.has(part)) continue;
+      const next = part.tone !== 'resumed' ? parts.slice(parts.indexOf(part) + 1).find(item => item.kind === 'notice') : null;
+      const back = next?.tone === 'resumed' ? next : null;
+      if (back) folded.add(back);
+      fragment.append(noticeNode(part, message, back));
+      tool = null;
+      continue;
+    }
     if (part.kind === 'output') {
       // Output belongs to the tool call before it; a stray one gets its own row.
       const target = tool && !tool.classList.contains('has-output') ? tool : (() => { const details = element('details', 'message-step'), summary = element('summary'); summary.append(element('span', 'job-tool-name', 'Tool output')); details.append(summary); fragment.append(details); return details; })();

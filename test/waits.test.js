@@ -15,3 +15,22 @@ test('retry times show the date only when it is not today', () => {
   assert.doesNotMatch(clockTime(new Date(2026, 11, 5, 15, 42).getTime() / 1000, now), /Dec/);
   assert.match(clockTime(new Date(2026, 11, 6, 9, 5).getTime() / 1000, now), /Dec/);
 });
+
+test('a resolved wait says how long it lasted', async () => {
+  const { waitedText } = await import('../src/js/core/waits.js');
+  assert.equal(waitedText(40), '40 sec');
+  assert.equal(waitedText(26 * 60 + 10), '26 min');
+  assert.equal(waitedText(65 * 60), '1 hr 5 min');
+  assert.equal(waitedText(-5), '0 sec');
+});
+
+test('a wait seen only in the journal still gets a connection notice', async () => {
+  const { recoverJobMessage } = await import('../src/js/core/recovery.js');
+  const message = { id: 'm', role: 'assistant', content: '', status: 'streaming', parts: [] };
+  const job = { runId: 'r', status: 'waiting', reason: 'Connection problem: offline (ENOTFOUND)', retryAt: 2000, updatedAt: 1000, events: [] };
+  const recovered = recoverJobMessage(message, job);
+  assert.equal(recovered.status, 'waiting');
+  assert.deepEqual(recovered.parts.at(-1), { kind: 'notice', tone: 'connection', text: job.reason, retryAt: 2000, at: 1000 });
+  // Not added twice.
+  assert.equal(recoverJobMessage(recovered, job).parts.length, 1);
+});

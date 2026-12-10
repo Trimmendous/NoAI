@@ -228,7 +228,7 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
     pick.orbit?.classList.add('is-selected');
     const { agent, model, models, item } = pick;
     const total = models.reduce((sum, entry) => sum + (entry.used || 0), 0);
-    const from = { agent: `Listed by ${agent.label}`, settings: `From your ${agent.label} settings`, history: 'Seen in your history', noai: 'Added by you in Noai' }[model.source] || '';
+    const from = { agent: `Listed by ${agent.label}`, saved: `Last listed by ${agent.label} (it couldn’t list models just now)`, settings: `From your ${agent.label} settings`, history: 'Seen in your history', noai: 'Added by you in Noai' }[model.source] || '';
     const close = element('button', 'flock-close', '×');
     close.type = 'button';
     close.setAttribute('aria-label', 'Close and let the planets move on');
