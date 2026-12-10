@@ -101,7 +101,7 @@ pub fn start(request: &RunRequest, prompt: &str) -> String {
         call(
             INITIALIZE,
             "initialize",
-            json!({"clientInfo": {"name": "noai", "title": "Noai", "version": env!("CARGO_PKG_VERSION")}}),
+            json!({"clientInfo": {"name": "noai", "title": "Noai", "version": env!("NOAI_APP_VERSION")}}),
         )
     )
 }

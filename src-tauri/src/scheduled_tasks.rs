@@ -1,12 +1,13 @@
 use crate::adapters::{RunEvent, RunRequest};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, HashMap},
     fs::{self, OpenOptions},
-    io::Write,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -47,6 +48,8 @@ pub struct CreateTaskInput {
     #[serde(default)]
     pub dangerously_bypass_permissions: bool,
     #[serde(default)]
+    pub allow_automatic_approval: bool,
+    #[serde(default)]
     pub permissions: Option<crate::adapters::JobPermissions>,
     /// Work on a separate git worktree and wait for review (git projects only).
     #[serde(default)]
@@ -74,6 +77,8 @@ pub struct Task {
     #[serde(default)]
     pub dangerously_bypass_permissions: bool,
     #[serde(default)]
+    pub allow_automatic_approval: bool,
+    #[serde(default)]
     pub permissions: Option<crate::adapters::JobPermissions>,
     pub created_at: u64,
     #[serde(default)]
@@ -93,6 +98,9 @@ pub struct Task {
     #[serde(default)]
     pub off_hours_only: bool,
 }
+
+pub const AUTOMATIC_APPROVAL_REQUIRED: &str =
+    "Review this job’s permissions and explicitly allow automatic approval before running it.";
 
 impl Task {
     fn schedule_next_occurrence(&mut self, scheduled_at: u64, at: u64, interval: u64) {
@@ -161,8 +169,11 @@ pub struct TaskRun {
     #[serde(default)]
     pub dangerously_bypass_permissions: bool,
     #[serde(default)]
+    pub allow_automatic_approval: bool,
+    #[serde(default)]
     pub permissions: Option<crate::adapters::JobPermissions>,
-    pub events: Vec<StoredEvent>,
+    #[serde(default)]
+    pub events: Arc<Vec<StoredEvent>>,
     /// The run's git worktree, when the job uses one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::worktrees::Worktree>,
@@ -191,6 +202,8 @@ struct Journal {
     instructions: JobInstructions,
     #[serde(default)]
     automation: AutomationSettings,
+    #[serde(default)]
+    separate_events: bool,
 }
 
 /// Notifications and the usage budget, used by the background service.
@@ -401,6 +414,7 @@ fn with_standing(instructions: &JobInstructions, task: &Task) -> String {
 
 pub struct ScheduledTasks {
     path: PathBuf,
+    events_path: PathBuf,
     journal: Mutex<Journal>,
 }
 
@@ -424,7 +438,8 @@ impl ScheduledTasks {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Journal::default(),
             Err(error) => return Err(format!("Cannot read scheduled tasks: {error}")),
         };
-        let mut changed = false;
+        let events_path = dir.join("scheduled-task-events.jsonl");
+        let mut changed = restore_events(&events_path, &mut journal)?;
         let booted = crate::platform::boot_time();
         for run in &mut journal.runs {
             if run.status == "running" {
@@ -494,6 +509,7 @@ impl ScheduledTasks {
         }
         Ok(Self {
             path,
+            events_path,
             journal: Mutex::new(journal),
         })
     }
@@ -536,6 +552,24 @@ impl ScheduledTasks {
             .iter()
             .find(|task| task.id == task_id)
             .cloned()
+    }
+
+    pub fn run_requires_automatic_approval(&self, request: &RunRequest) -> bool {
+        let mode = request
+            .permissions
+            .unwrap_or_else(|| crate::adapters::JobPermissions::for_harness(&request.harness));
+        if request.dangerously_bypass_permissions
+            || !mode.requires_unattended_approval(&request.harness)
+        {
+            return false;
+        }
+        self.journal
+            .lock()
+            .unwrap()
+            .runs
+            .iter()
+            .find(|run| run.run_id == request.run_id)
+            .is_some_and(|run| !run.allow_automatic_approval)
     }
 
     pub fn launchable(&self, run_id: &str) -> bool {
@@ -582,6 +616,12 @@ impl ScheduledTasks {
             .permissions
             .unwrap_or_else(|| crate::adapters::JobPermissions::for_harness(&input.harness));
         permissions.validate(&input.harness)?;
+        if permissions.requires_unattended_approval(&input.harness)
+            && !input.allow_automatic_approval
+            && !input.dangerously_bypass_permissions
+        {
+            return Err(AUTOMATIC_APPROVAL_REQUIRED.into());
+        }
         input.permissions = Some(permissions);
         let task = Task {
             id: unique_id("task"),
@@ -597,6 +637,7 @@ impl ScheduledTasks {
             last_result: None,
             auto_resume: input.auto_resume,
             dangerously_bypass_permissions: input.dangerously_bypass_permissions,
+            allow_automatic_approval: input.allow_automatic_approval,
             permissions: input.permissions,
             created_at: now(),
             pending_resume_id: None,
@@ -684,6 +725,12 @@ impl ScheduledTasks {
             if !matches!(task.status.as_str(), "needs_attention" | "paused" | "failed" | "cancelled")
                 || task.last_run_id != expected_last_run_id {
                 return Err("Job changed or is already scheduled, running, or successful. Refresh before retrying.".into());
+            }
+            let permissions = task.permissions.unwrap_or_else(|| crate::adapters::JobPermissions::for_harness(&task.harness));
+            if permissions.requires_unattended_approval(&task.harness)
+                && !task.allow_automatic_approval && !task.dangerously_bypass_permissions
+            {
+                return Err(AUTOMATIC_APPROVAL_REQUIRED.into());
             }
             let run = journal.runs.iter().find(|run| Some(&run.run_id) == task.last_run_id.as_ref());
             let mut due = start_at.max(now().saturating_add(60));
@@ -1086,6 +1133,7 @@ impl ScheduledTasks {
                     last_result: None,
                     auto_resume: input.auto_resume,
                     dangerously_bypass_permissions: false,
+                    allow_automatic_approval: false,
                     permissions: Some(permissions),
                     created_at: now(),
                     pending_resume_id: None,
@@ -1203,8 +1251,9 @@ impl ScheduledTasks {
                     finished_at: None,
                     result: None,
                     dangerously_bypass_permissions: task.dangerously_bypass_permissions,
+                    allow_automatic_approval: task.allow_automatic_approval,
                     permissions: task.permissions,
-                    events: Vec::new(),
+                    events: Arc::default(),
                     worktree: None,
                 });
                 claims.push((task.clone(), request));
@@ -1214,24 +1263,25 @@ impl ScheduledTasks {
     }
 
     pub fn append_event(&self, run_id: &str, event: &RunEvent) -> Result<(), String> {
-        self.update(|journal| {
-            let run = journal
-                .runs
-                .iter_mut()
-                .find(|run| run.run_id == run_id)
-                .ok_or_else(|| "Scheduled run not found".to_string())?;
-            run.events.push(StoredEvent {
-                model: event.model.clone().filter(|model| !model.is_empty()),
-                event_id: run.events.last().map_or(1, |old| old.event_id + 1),
-                kind: event.kind.into(),
-                text: event.text.clone(),
-                resume_id: event.resume_id.clone(),
-                retry_at: event.retry_at,
-                usage: event.usage.clone(),
-                at: now(),
-            });
-            Ok(())
-        })
+        let mut journal = self.journal.lock().unwrap();
+        let run = journal
+            .runs
+            .iter_mut()
+            .find(|run| run.run_id == run_id)
+            .ok_or("Scheduled run not found")?;
+        let entry = StoredEvent {
+            model: event.model.clone().filter(|model| !model.is_empty()),
+            event_id: run.events.last().map_or(1, |old| old.event_id + 1),
+            kind: event.kind.into(),
+            text: event.text.clone(),
+            resume_id: event.resume_id.clone(),
+            retry_at: event.retry_at,
+            usage: event.usage.clone(),
+            at: now(),
+        };
+        append_events(&self.events_path, [(run_id, &entry)])?;
+        Arc::make_mut(&mut run.events).push(entry);
+        Ok(())
     }
 
     pub fn waiting(&self, run_id: &str) -> Result<(), String> {
@@ -1292,15 +1342,122 @@ impl ScheduledTasks {
                 task.schedule_next_occurrence(scheduled_at, at, interval);
             } else {
                 task.next_run_at = None;
-                task.status = status.into();
+                task.status = if status == "permission_required" {
+                    "needs_attention"
+                } else {
+                    status
+                }
+                .into();
             }
             Ok(Some(task.clone()))
         })
     }
 }
 
+/// Merge older embedded events with the append-only file. A crash after the file
+/// sync and before the snapshot rename leaves both copies, keyed by run and event ID.
+fn restore_events(path: &Path, journal: &mut Journal) -> Result<bool, String> {
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .write(true)
+        .create(!journal.separate_events);
+    crate::platform::restrict_new_file(&mut options);
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("Cannot open scheduled task event history: {error}"))?;
+    let mut histories = HashMap::<String, BTreeMap<u64, StoredEvent>>::new();
+    let mut reader = BufReader::new(&mut file);
+    let mut offset = 0;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let bytes = reader
+            .read_until(b'\n', &mut line)
+            .map_err(|error| error.to_string())?;
+        if bytes == 0 {
+            break;
+        }
+        if !line.ends_with(b"\n") {
+            reader
+                .get_mut()
+                .set_len(offset)
+                .and_then(|_| reader.get_mut().sync_data())
+                .map_err(|error| format!("Cannot recover scheduled task event history: {error}"))?;
+            break;
+        }
+        let (id, event): (String, StoredEvent) = serde_json::from_slice(&line)
+            .map_err(|error| format!("Cannot read scheduled task event history: {error}"))?;
+        histories
+            .entry(id)
+            .or_default()
+            .insert(event.event_id, event);
+        offset += bytes as u64;
+    }
+
+    let mut migrated = false;
+    for run in &mut journal.runs {
+        let mut history = histories.remove(&run.run_id).unwrap_or_default();
+        let missing = run
+            .events
+            .iter()
+            .filter(|event| !history.contains_key(&event.event_id))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            append_events(
+                path,
+                missing
+                    .into_iter()
+                    .map(|event| (run.run_id.as_str(), event)),
+            )?;
+            migrated = true;
+        }
+        for event in std::mem::take(Arc::make_mut(&mut run.events)) {
+            history.entry(event.event_id).or_insert(event);
+        }
+        run.events = Arc::new(history.into_values().collect());
+    }
+    let changed = !journal.separate_events || migrated;
+    if !journal.separate_events {
+        // Persist the sidecar directory entry before publishing a snapshot that needs it.
+        crate::platform::sync_parent_dir(path).map_err(|error| error.to_string())?;
+        journal.separate_events = true;
+    }
+    Ok(changed)
+}
+
+fn append_events<'a>(
+    path: &Path,
+    events: impl IntoIterator<Item = (&'a str, &'a StoredEvent)>,
+) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("Cannot open scheduled task event history: {error}"))?;
+    let offset = file.metadata().map_err(|error| error.to_string())?.len();
+    let result = (|| -> std::io::Result<()> {
+        let mut writer = std::io::BufWriter::new(&mut file);
+        for event in events {
+            serde_json::to_writer(&mut writer, &event)?;
+            writer.write_all(b"\n")?;
+        }
+        writer.into_inner().map_err(|error| error.into_error())?;
+        file.sync_data()
+    })();
+    if let Err(error) = result {
+        file.set_len(offset).and_then(|_| file.sync_data())
+            .map_err(|rollback| format!("Cannot save scheduled task event: {error}. Cannot roll back the append: {rollback}"))?;
+        return Err(format!("Cannot save scheduled task event: {error}"));
+    }
+    Ok(())
+}
+
 fn save(path: &Path, journal: &Journal) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(journal).map_err(|error| error.to_string())?;
+    let mut snapshot = journal.clone();
+    for run in &mut snapshot.runs {
+        run.events = Arc::default();
+    }
+    let bytes = serde_json::to_vec_pretty(&snapshot).map_err(|error| error.to_string())?;
     let temp = path.with_extension(format!("{}.tmp", unique_id("write")));
     let result = (|| -> std::io::Result<()> {
         let mut options = OpenOptions::new();
@@ -1397,6 +1554,7 @@ mod tests {
             interval_seconds: Some(interval),
             auto_resume: false,
             dangerously_bypass_permissions: false,
+            allow_automatic_approval: false,
             permissions: None,
             worktree: false,
             off_hours_only: false,
@@ -1464,6 +1622,7 @@ mod tests {
             interval_seconds: interval,
             auto_resume: false,
             dangerously_bypass_permissions: false,
+            allow_automatic_approval: false,
             permissions: None,
             worktree: false,
             off_hours_only: false,
@@ -1537,6 +1696,7 @@ mod tests {
                 interval_seconds: Some(60),
                 auto_resume: true,
                 dangerously_bypass_permissions: false,
+                allow_automatic_approval: false,
                 permissions: None,
                 worktree: false,
                 off_hours_only: false,
@@ -1709,6 +1869,7 @@ mod tests {
             interval_seconds: Some(3600),
             auto_resume: true,
             dangerously_bypass_permissions: false,
+            allow_automatic_approval: false,
             permissions: None,
             worktree: false,
             off_hours_only: false,
@@ -1742,7 +1903,7 @@ mod tests {
         assert_eq!(request.harness, "claude");
         assert_eq!(
             request.permissions,
-            Some(crate::adapters::JobPermissions::AutoReview)
+            Some(crate::adapters::JobPermissions::ProviderDefault)
         );
         assert_eq!(
             store.runs(&task.id).unwrap()[0].permissions,
@@ -1889,6 +2050,7 @@ mod tests {
                 interval_seconds: Some(60),
                 auto_resume: false,
                 dangerously_bypass_permissions: true,
+                allow_automatic_approval: false,
                 permissions: None,
                 worktree: false,
                 off_hours_only: false,
@@ -2046,6 +2208,7 @@ mod tests {
                 interval_seconds: None,
                 auto_resume: false,
                 dangerously_bypass_permissions: false,
+                allow_automatic_approval: false,
                 permissions: None,
                 worktree: false,
                 off_hours_only: false,
@@ -2078,6 +2241,7 @@ mod tests {
             interval_seconds: Some(59),
             auto_resume: false,
             dangerously_bypass_permissions: false,
+            allow_automatic_approval: false,
             permissions: None,
             worktree: false,
             off_hours_only: false,
@@ -2094,6 +2258,7 @@ mod tests {
                 interval_seconds: Some(60),
                 auto_resume: false,
                 dangerously_bypass_permissions: false,
+                allow_automatic_approval: false,
                 permissions: None,
                 worktree: false,
                 off_hours_only: false,
@@ -2123,6 +2288,7 @@ mod tests {
                 interval_seconds: Some(60),
                 auto_resume: true,
                 dangerously_bypass_permissions: false,
+                allow_automatic_approval: false,
                 permissions: None,
                 worktree: false,
                 off_hours_only: false,
@@ -2141,5 +2307,127 @@ mod tests {
         assert!(!reopened.launchable(&run_id));
         drop(reopened);
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod journal_benchmark {
+    use super::*;
+
+    fn fixture_event(event_id: u64) -> StoredEvent {
+        StoredEvent {
+            model: None,
+            event_id,
+            kind: "text".into(),
+            text: Some("x".repeat(1024)),
+            resume_id: None,
+            retry_at: None,
+            usage: None,
+            at: 1,
+        }
+    }
+
+    fn fixture_run(run: usize, count: u64) -> TaskRun {
+        serde_json::from_value(serde_json::json!({
+            "runId": format!("run-{run}"), "taskId": "fixture", "conversationId": "fixture",
+            "status": "completed", "startedAt": 1, "finishedAt": 2, "result": "completed",
+            "events": (1..=count).map(fixture_event).collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn automatic_approval_is_explicit_and_saved_per_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        let mut input: CreateTaskInput = serde_json::from_value(serde_json::json!({
+            "title": "Fixture", "prompt": "Review the project", "harness": "kimi",
+            "projectPath": dir.path(), "startAt": now(),
+        }))
+        .unwrap();
+        assert_eq!(
+            store.create(input.clone()).unwrap_err(),
+            AUTOMATIC_APPROVAL_REQUIRED
+        );
+        input.allow_automatic_approval = true;
+        let task = store.create(input).unwrap();
+        let (_, request) = store.claim_due(now()).unwrap().pop().unwrap();
+        assert!(!store.run_requires_automatic_approval(&request));
+
+        // Legacy runs lack the per-attempt consent. Editing the task cannot retroactively approve them.
+        store
+            .update(|journal| {
+                journal.runs[0].allow_automatic_approval = false;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.run_requires_automatic_approval(&request));
+        let updated = store
+            .finish(
+                &request.run_id,
+                "permission_required",
+                AUTOMATIC_APPROVAL_REQUIRED.into(),
+                now(),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.id, task.id);
+        assert_eq!(updated.status, "needs_attention");
+        assert_eq!(updated.next_run_at, None);
+    }
+
+    #[test]
+    fn migration_replays_each_event_once_and_recovers_a_partial_append() {
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = dir.path().join("scheduled-tasks.json");
+        let sidecar = dir.path().join("scheduled-task-events.jsonl");
+        let legacy = Journal {
+            runs: vec![fixture_run(0, 2)],
+            ..Journal::default()
+        };
+        fs::write(&snapshot, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        // An interrupted migration wrote the first event and part of the next.
+        let mut bytes = serde_json::to_vec(&("run-0", fixture_event(1))).unwrap();
+        bytes.extend_from_slice(b"\n[");
+        fs::write(&sidecar, bytes).unwrap();
+        let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        let saved: Journal = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+        assert!(saved.separate_events);
+        assert!(saved.runs[0].events.is_empty());
+        assert_eq!(store.count_events("run-0", "text"), 2);
+        drop(store);
+
+        let reopened = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        assert_eq!(reopened.count_events("run-0", "text"), 2);
+        assert_eq!(fs::read_to_string(sidecar).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    #[ignore = "manual disk benchmark"]
+    fn append_to_large_job_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut journal = Journal::default();
+        for run in 0..100 {
+            journal.runs.push(fixture_run(run, 100));
+        }
+        let path = dir.path().join("scheduled-tasks.json");
+        fs::write(&path, serde_json::to_vec_pretty(&journal).unwrap()).unwrap();
+        let bytes = fs::metadata(&path).unwrap().len();
+        let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        let request: RunRequest = serde_json::from_value(serde_json::json!({
+            "runId": "run-99", "conversationId": "fixture", "harness": "codex",
+            "projectPath": "/tmp", "prompt": "fixture"
+        }))
+        .unwrap();
+        let event = RunEvent::new(&request, "text", Some("x".repeat(1024)));
+        let start = std::time::Instant::now();
+        for _ in 0..30 {
+            store.append_event(&request.run_id, &event).unwrap();
+        }
+        eprintln!(
+            "{bytes} bytes of legacy history, 30 event appends in {:?}",
+            start.elapsed()
+        );
     }
 }

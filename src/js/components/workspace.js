@@ -238,19 +238,24 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
     layoutEl.classList.toggle('is-split', list.length > 1);
   }
 
+  // The tab being renamed. Tabs redraw on every app update (streaming text,
+  // timers), which would throw the text field away mid-typing, so they wait.
+  let renaming = null;
   /** Rename in place: the tab's title becomes a text field (Enter saves, Escape cancels). */
   function renameInTab(tab, conversation) {
-    const title = tab.querySelector('.chat-tab-title');
-    if (!title) return;
+    // The field replaces the whole tab button: WebKit won't type into a field inside a <button>.
+    const open = tab.querySelector('.chat-tab-open');
+    if (!open || renaming) return;
     const input = element('input', 'chat-tab-rename');
     input.type = 'text'; input.value = conversation.title; input.maxLength = 120;
     input.setAttribute('aria-label', 'Chat name');
     let done = false;
     const finish = save => {
       if (done) return; done = true;
+      renaming = null;
       const value = input.value.replace(/\s+/g, ' ').trim();
       if (save && value && value !== conversation.title) onRename(conversation.id, value);
-      else drawTabs(getState().conversations);
+      drawTabs(getState().conversations);
     };
     input.addEventListener('keydown', event => {
       if (event.key === 'Enter') { event.preventDefault(); finish(true); }
@@ -258,8 +263,9 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
       event.stopPropagation();
     });
     input.addEventListener('blur', () => finish(true));
-    input.addEventListener('click', event => event.stopPropagation());
-    title.replaceWith(input);
+    for (const type of ['click', 'mousedown', 'dblclick', 'dragstart']) input.addEventListener(type, event => event.stopPropagation());
+    renaming = { id: conversation.id, input };
+    open.replaceWith(input);
     tab.draggable = false;
     input.focus(); input.select();
   }
@@ -293,6 +299,8 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
   window.addEventListener('blur', closeMenu);
 
   function drawTabs(conversations) {
+    if (renaming?.input.isConnected) return;
+    renaming = null;
     const focused = focusedPane();
     const fragment = document.createDocumentFragment();
     // Pinned chats come first and always keep a tab.

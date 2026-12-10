@@ -61,7 +61,10 @@ test('permission bypass requires an explicit boolean and maps to the create requ
 test('job permissions default to useful non-bypass modes and validate per harness', () => {
   const argv = ['jobs', 'create', '--title', 'Permissions', '--prompt', 'Build'];
   assert.equal(parse(argv).request.input.permissions, 'workspace-network');
-  assert.equal(parse([...argv, '--harness', 'claude']).request.input.permissions, 'auto-review');
+  assert.equal(parse([...argv, '--harness', 'claude']).request.input.permissions, 'provider-default');
+  assert.throws(() => parse([...argv, '--harness', 'kimi']), /--allow-automatic-approval/);
+  assert.throws(() => parse([...argv, '--harness', 'claude', '--permissions', 'auto-review']), /--allow-automatic-approval/);
+  assert.equal(parse([...argv, '--harness', 'kimi', '--allow-automatic-approval', 'true']).request.input.allowAutomaticApproval, true);
   for (const mode of ['read-only', 'workspace-write', 'workspace-network', 'provider-default']) {
     const input = parse([...argv, '--permissions', mode]).request.input;
     assert.equal(input.permissions, mode);

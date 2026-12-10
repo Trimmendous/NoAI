@@ -20,13 +20,13 @@ Noai is a new application, not a Jean fork. The frontend consists of native brow
 
 ## Persistence
 
-Schema version 1 stores conversations, messages, project paths, drafts, native session IDs, chosen models, and preferences. The desktop saves `workspace.json` in Tauri's `dev.noai.desktop` application data directory. Writes use a temporary file, sync, then rename. Browser preview storage is isolated under `noai.workspace.v1`.
+Schema version 1 stores conversations, messages, project paths, drafts, native session IDs, chosen models, and preferences. The desktop saves `workspace.json` in the same application data directory as the daemon, including when overridden with `NOAI_DATA_DIR`. Writes use a temporary file, sync, then rename. Browser preview storage is isolated under `noai.workspace.v1`.
 
 Appearance is also cached as `noai.appearance` so the standalone early script can set data attributes before CSS loads. The persistent workspace remains authoritative after startup.
 
 Live state is not treated as durable execution. Saved streaming/running statuses normalize to `interrupted` on startup, then scheduled-job records reconcile them. Waiting jobs recover their schedule; jobs that were running during a crash become `needs_attention`. There is no blind replay of potentially side-effecting agent work.
 
-Scheduled runs retain ordered events with increasing `eventId`. The frontend saves its last observed ID and reconstructs scheduled assistant output from the journal. Replay replaces accumulated output instead of appending it twice. Older snapshots cannot overwrite newer live output.
+Scheduled runs retain ordered events with increasing `eventId`. Job metadata is saved atomically in `scheduled-tasks.json`. Event appends are synced to `scheduled-task-events.jsonl` and hydrated into run history on startup. Older embedded events migrate by run and event ID before the snapshot is replaced. Back up both files together. The frontend saves its last observed ID and reconstructs scheduled assistant output from the journal. Replay replaces accumulated output instead of appending it twice. Older snapshots cannot overwrite newer live output.
 
 ## IPC contract
 
@@ -66,4 +66,4 @@ Interactive permissions require a bidirectional agent transport; the initial pri
 
 `noai --daemon` starts Tokio, opens the journals and a private local socket, and handles SIGTERM/SIGINT by cancelling its owned process groups. The systemd user unit uses `KillMode=control-group` as an additional shutdown guarantee. Desktop commands forward to the daemon. `connect_events` begins replay only after frontend listeners are ready; `get_active_runs` restores in-flight chat controls. Per-run event IDs prevent replay duplicates.
 
-`daemon-events.jsonl` persists socket events before delivery, including terminal event IDs. Complete lines recover across daemon restarts; an incomplete final line is discarded. The current implementation retains the full journal; compaction is a future optimization. Scheduled run histories and resume journals remain authoritative for task recovery. The GUI can quit without terminating the daemon.
+`daemon-events.jsonl` persists socket events before delivery, including terminal event IDs. Complete lines recover across daemon restarts; an incomplete final line is discarded. Compaction keeps a week of full events and retains older events in reduced form for usage metrics. Scheduled run histories and resume journals remain authoritative for task recovery. The GUI can quit without terminating the daemon.

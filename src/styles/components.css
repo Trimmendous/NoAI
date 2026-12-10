@@ -457,3 +457,5 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 .off-hours-times .ui-row-trailing { display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font-size: 12.5px; }
 .off-hours-times[hidden] { display: none; }
 .off-hours-times .text-field { width: auto; padding: 5px 8px; }
+/* Accounts: the installed CLI's version beside its name. */
+.account-version { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: var(--radius-pill); color: var(--ink-muted); background: var(--fill); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; vertical-align: 2px; }

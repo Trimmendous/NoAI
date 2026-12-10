@@ -28,7 +28,7 @@ node test/native-smoke.mjs                 # needs the debug build; fake CLIs, n
 node test/digest-smoke.mjs
 ```
 
-- **Browser test (optional):** start `npm run dev` (it serves http://127.0.0.1:1420), then run `NOAI_PLAYWRIGHT_MODULE=/abs/path/playwright/index.mjs node test/browser.mjs`. Screenshots go to `/tmp/noai-check/`.
+- **Browser tests:** `npm ci`, `npx playwright install chromium`, then `npm run test:browser`. The runner starts a preview server. Set `NOAI_CHROMIUM` to use an already installed Chromium executable.
 - **Paid inference:** never use it in automated checks.
 - **Restarting the daemon:** if the daemon runs as a macOS LaunchAgent, restart it after a rebuild with `launchctl kickstart -k gui/$(id -u)/dev.noai.daemon`.
 
@@ -83,7 +83,7 @@ Add it to `ALL` in `harness/mod.rs`. Optionally drop a logo at `src/logos/<id>.s
   - macOS: `~/Library/Application Support/dev.noai.desktop`.
   - Linux: `$XDG_DATA_HOME/dev.noai.desktop`, or `~/.local/share/dev.noai.desktop`.
   - Override it with `NOAI_DATA_DIR` to run an isolated daemon, GUI and CLI.
-  - It holds `control.sock`, `daemon-events.jsonl` (no retention limit), `local-metrics-v4.json` and `claude-limits.json`.
+  - It holds `control.sock`, `daemon-events.jsonl` (seven days of full events, older metrics retained in reduced form), `local-metrics-v4.json` and `claude-limits.json`. Back up both `scheduled-tasks.json` and `scheduled-task-events.jsonl` to preserve job definitions and output.
 - **Control socket:** send one JSON line, e.g. `{"command":"metrics"}`. Shut down the write side, then read until EOF. The CLI accepts `--socket PATH`.
 - **Finding agent CLIs:** Noai checks PATH first, then the user's login shell, then common install folders (npm, bun, volta, pnpm, nvm, fnm, Homebrew, `~/.local/bin`, `~/.claude/local`, per-OS locations). Children get those folders on PATH so npm CLIs can find `node`.
 - **Codex:**
@@ -152,13 +152,13 @@ Add it to `ALL` in `harness/mod.rs`. Optionally drop a logo at `src/logos/<id>.s
 | Codex | `workspace-write` | Same, network off |
 | Codex | `read-only` | Read-only sandbox |
 | Codex | `provider-default` | Existing CLI settings |
-| Claude | `auto-review` (new-job default) | Provider's automatic permission review |
-| Claude | `provider-default` | Configured rules with `dontAsk` |
+| Claude | `auto-review` (explicit opt-in) | Provider's automatic permission review |
+| Claude | `provider-default` (new-job default) | Configured rules with `dontAsk` |
 | Gemini | `workspace-write` (new-job default) | `auto_edit`: file edits, no shell (tools needing approval are unavailable headless) |
 | Gemini | `read-only` | `plan` mode |
 | Gemini | `provider-default` | `default`: the CLI's own settings and policies |
-| Copilot | `auto-review` (new-job default) | `--assisted-approval`: Copilot's model-based judge reviews each tool request |
-| Copilot | `workspace-write` | `--allow-tool=write`: file edits and read-only commands, other commands refused |
+| Copilot | `auto-review` (explicit opt-in) | `--assisted-approval`: Copilot's model-based judge reviews each tool request |
+| Copilot | `workspace-write` (new-job default) | `--allow-tool=write`: file edits and read-only commands, other commands refused |
 | Copilot | `read-only` | `--deny-tool=write`, `shell` and `memory` |
 | Copilot | `provider-default` | Saved approvals only |
 | OpenCode | `provider-default` (new-job default) | The default agent and the user's rules (OpenCode's built-ins allow edits and shell) |

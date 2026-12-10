@@ -8,6 +8,7 @@ const output = process.env.NOAI_SCREENSHOTS || '/tmp/noai-readability';
 await mkdir(output, {recursive:true});
 try {
  const page = await browser.newPage({timezoneId:'America/New_York'});
+ page.setDefaultTimeout(8000);
  const errors=[]; page.on('pageerror', error=>errors.push(error.message));
  await page.addInitScript(()=>{
   window.copiedGuideText = '';
@@ -21,7 +22,7 @@ try {
   window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
    switch(command){
     case 'load_workspace':return null;
-    case 'runtime_status':return {platform:'linux',harnesses:[]};
+    case 'runtime_status':return {platform:'linux',harnesses:[{id:'codex',label:'Codex',installed:true,permissions:[{id:'workspace-network',label:'Project + network'}]}]};
     case 'list_scheduled_tasks':return window.fixtureTasks;
     case 'get_scheduled_task_runs':return window.fixtureRuns[args.id]||[];
     case 'get_activity_metrics':return {records:Array.from({length:8},(_,i)=>({id:`m${i}`,at:now-i*3600,runId:'done-run',harness:'codex',model:'fixture-model',type:'usage',usage:{kind:'tokens',scope:'turn',inputTokens:1000+i*100,cacheReadTokens:300,outputTokens:150}}))};
@@ -41,7 +42,7 @@ try {
   await page.locator('.metrics-figure').first().scrollIntoViewIfNeeded();
   await page.screenshot({path:`${output}/chart-${theme}-${width}.png`});
   assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
-  await nav('jobs'); await page.locator('.main-content').evaluate(n=>n.scrollTop=0); await page.getByRole('button',{name:'Completed one-time',exact:true}).waitFor();
+  await nav('jobs'); await page.locator('.job-filter.is-scheduled').click(); await page.locator('.main-content').evaluate(n=>n.scrollTop=0); await page.getByRole('button',{name:/^Recurring review/}).waitFor();
   await page.locator('#job-guide summary').click();
   assert.equal(await page.locator('#job-guide').evaluate(n=>n.open),true);
   assert.match(await page.locator('#job-guide pre').innerText(), /--dry-run true/);
@@ -85,6 +86,7 @@ try {
   await page.locator('#job-guide summary').click();
   assert.equal(await page.locator('#job-guide').evaluate(n=>n.open),false);
   await page.screenshot({path:`${output}/jobs-${theme}-${width}.png`});
+  await page.locator('#scheduled-new-job').click();
   await page.locator('#scheduled-title-input').fill('DST fixture');
   await page.locator('#scheduled-prompt').fill('Do not launch');
   await page.locator('input[name="scheduled-start"][value="later"]').check();
@@ -96,9 +98,10 @@ try {
   await page.locator('#scheduled-time-wrap').scrollIntoViewIfNeeded();
   await page.screenshot({path:`${output}/schedule-validation-${theme}-${width}.png`});
   await page.locator('input[name="scheduled-start"][value="now"]').check();
-  await page.locator('#scheduled-prompt').fill(originalPrompt);
+  await page.locator('#scheduled-edit-cancel').click();
 
-  await page.getByRole('button',{name:'Completed one-time',exact:true}).click();
+  await page.locator('.job-filter.is-completed').click();
+  await page.getByRole('button',{name:/^Completed one-time/}).click();
   assert.equal(await page.locator('#job-open-conversation').isEnabled(),true);
   await page.screenshot({path:`${output}/detail-${theme}-${width}.png`});
   await page.locator('#job-open-conversation').click();
@@ -107,27 +110,29 @@ try {
   await page.locator('#job-conversation-back').click();
   assert.equal(await page.locator('#job-open-conversation').evaluate(n=>n===document.activeElement),true);
   await page.locator('#job-back').click();
-  await page.getByRole('button',{name:'Recurring review',exact:true}).first().click();
-  await page.locator('.job-run-picker select').selectOption('historical');
+  await page.locator('.job-filter.is-scheduled').click();
+  await page.getByRole('button',{name:/^Recurring review/}).first().click();
+  await page.locator('.job-run-row').getByText('Run 1', {exact:true}).click();
   if (!await page.locator('#job-content .job-prompt').evaluate(n=>n.open)) await page.locator('#job-content .job-prompt summary').click();
   assert.equal(await page.locator('#job-content .job-prompt').evaluate(n=>n.open),true);
   await page.locator('#job-open-conversation').click();
   await page.getByText('Historical answer',{exact:true}).waitFor();
   assert.equal(await page.getByText('Latest answer',{exact:true}).count(),0);
   assert.equal(await page.locator('.job-message details:not([open])').count(),2);
-  assert.equal(await page.locator('#job-conversation-stream .job-copy').count(),4);
+  assert.equal(await page.locator('#job-conversation-stream .job-copy').count(),3);
   await page.locator('.main-content').evaluate(n=>n.scrollTop=n.scrollHeight);
   const back=await page.locator('#job-conversation-back').boundingBox();
   assert.ok(back.y>=0 && back.y<180,'Back stays at top of scrollport');
   await page.locator('#job-conversation-back').click();
-  assert.equal(await page.locator('.job-run-picker select').inputValue(),'historical');
+  assert.match(await page.locator('#job-id').textContent(), /Run historical/);
   assert.equal(await page.locator('#job-content .job-prompt').evaluate(n=>n.open),true);
-  await page.locator('#job-back').click();
-  await page.getByRole('button',{name:'Legacy completion',exact:true}).click();
+  await nav('jobs');
+  await page.locator('.job-filter.is-completed').click();
+  await page.getByRole('button',{name:/^Legacy completion/}).click();
   await page.locator('#job-open-conversation').click();
   await page.getByText('No conversation history was saved for this occurrence.',{exact:false}).waitFor();
   assert.equal(await page.locator('.job-message').count(),0,'No invented transcript or prompt');
-  await nav('sessions'); await page.getByRole('link',{name:'Fixture session'}).click();
+  await nav('sessions'); await page.getByRole('button',{name:/^Fixture session/}).click();
   await page.screenshot({path:`${output}/session-${theme}-${width}.png`});
   await page.locator('#session-open-conversation').click();
   await page.screenshot({path:`${output}/session-conversation-${theme}-${width}.png`});
@@ -135,17 +140,19 @@ try {
  }
  // Open a completed recurring occurrence directly, rather than its active schedule.
  await nav('jobs');
- await page.locator('.scheduled-group').last().getByRole('button',{name:'Recurring review',exact:true}).last().click();
- assert.equal(await page.locator('.job-run-picker select').inputValue(),'historical');
+ await page.locator('.job-filter.is-completed').click();
+ await page.getByRole('button',{name:/^Recurring review/}).last().click();
+ assert.match(await page.locator('#job-id').textContent(), /Run historical/);
  await page.locator('#job-open-conversation').focus();
  await page.keyboard.press('Enter');
  await page.getByText('Historical answer',{exact:true}).waitFor();
  // A disappearing selected historical run must not display the latest transcript.
- await nav('jobs');await page.getByRole('button',{name:'Recurring review',exact:true}).first().click();
- await page.locator('.job-run-picker select').selectOption('historical');
+ await nav('jobs');await page.locator('.job-filter.is-scheduled').click();
+ await page.getByRole('button',{name:/^Recurring review/}).first().click();
+ await page.locator('.job-run-row').getByText('Run 1', {exact:true}).click();
  await page.evaluate(()=>window.fixtureRuns.recurring=window.fixtureRuns.recurring.filter(r=>r.runId!=='historical'));
  await page.locator('#job-refresh').click();
- await page.getByText('Selected run unavailable',{exact:true}).waitFor({state:'attached'});
+ await page.getByText('Selected run unavailable',{exact:false}).waitFor({state:'attached'});
  await page.locator('#job-open-conversation').click();
  assert.equal(await page.getByText('Latest answer',{exact:true}).count(),0);
  assert.deepEqual(errors,[]);

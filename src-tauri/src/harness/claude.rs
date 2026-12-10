@@ -703,6 +703,13 @@ pub(super) fn parse_claude(request: &RunRequest, value: &Value) -> Vec<RunEvent>
                     }
                 }
             }
+            if value["message"]["stop_reason"] == "max_tokens" {
+                events.push(RunEvent::new(
+                    request,
+                    "notice",
+                    Some("Claude reached its output token limit. This reply may be incomplete.".into()),
+                ));
+            }
             if value["message"]["stop_reason"] == "refusal" {
                 events.push(RunEvent::new(
                     request,
@@ -1142,6 +1149,7 @@ mod tests {
             json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"clean"}]}}),
             json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":[{"type":"text","text":"no such file"}]}]}}),
             json!({"type":"assistant","message":{"content":[],"stop_reason":"refusal"}}),
+            json!({"type":"assistant","message":{"content":[],"stop_reason":"max_tokens"}}),
         ];
         let events: Vec<RunEvent> = lines
             .iter()
@@ -1150,7 +1158,7 @@ mod tests {
         let kinds: Vec<_> = events.iter().map(|event| event.kind).collect();
         assert_eq!(
             kinds,
-            ["activity", "tool_output", "tool_error", "safeguard"]
+            ["activity", "tool_output", "tool_error", "safeguard", "notice"]
         );
         assert_eq!(events[0].text.as_deref(), Some("Bash\ngit status"));
         assert_eq!(events[1].text.as_deref(), Some("clean"));

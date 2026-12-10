@@ -168,7 +168,7 @@ export async function runDigestNow() { return invoke('run_digest_now'); }
 /** The newest GitHub release and whether it's newer than this build (`level`: major, minor, patch or null). */
 export async function checkForUpdate() { return isNative() ? invoke('check_for_update') : null; }
 /** Downloads a release installer to ~/Downloads and opens it; returns the saved path. */
-export async function installUpdate(url, name) { return invoke('install_update', {url, name}); }
+export async function installUpdate(assetId) { return invoke('install_update', {assetId}); }
 export async function listReleases() { return isNative() ? invoke('list_releases') : []; }
 /** A desktop notification (Notification Center, notify-send, a Windows toast). */
 export async function notifyUser(title, body) { if (isNative()) await invoke('notify_user', {title, body}); }

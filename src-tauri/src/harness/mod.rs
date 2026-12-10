@@ -15,9 +15,11 @@ mod copilot;
 mod copilot_usage;
 mod gemini;
 mod gemini_usage;
+mod grok;
 mod kimi;
 mod ollama;
 mod opencode;
+mod pi;
 mod plugin_agent;
 mod qwen;
 
@@ -122,6 +124,9 @@ impl SessionUsage {
 pub trait Harness: Send + Sync {
     fn id(&self) -> &'static str;
     fn label(&self) -> &'static str;
+    fn uses_local_server(&self) -> bool {
+        false
+    }
     /// Command looked up on PATH, in common install folders and via the login shell.
     fn executable(&self) -> &'static str {
         self.id()
@@ -143,6 +148,9 @@ pub trait Harness: Send + Sync {
     fn read_only_is_enforced(&self) -> bool {
         true
     }
+    fn unattended_auto_approves(&self) -> bool {
+        false
+    }
     fn bypass_description(&self) -> &'static str;
 
     /// CLI arguments for a headless run; the prompt is written to stdin.
@@ -151,6 +159,11 @@ pub trait Harness: Send + Sync {
     /// prompt as plain text; some want it wrapped in their own input format.
     fn stdin(&self, _request: &RunRequest, prompt: &str) -> String {
         prompt.to_owned()
+    }
+    /// Whether `text` events are small streamed pieces rather than whole
+    /// paragraphs; the engine joins them into paragraphs.
+    fn streams_text_deltas(&self) -> bool {
+        false
     }
     /// Whether chats can run this agent so it asks before acting (`RunRequest::interactive`).
     /// Such runs keep stdin open; `respond`, `turn_finished` and `approval_reply`
@@ -268,6 +281,9 @@ static BUILT_IN: &[&dyn Harness] = &[
     &qwen::Qwen,
     &kimi::Kimi,
     &bedrock::Bedrock,
+    &grok::Grok,
+    &pi::Pi,
+    &pi::OhMyPi,
 ];
 
 /// Agents added by enabled plugins. Each reload leaks the few small agent

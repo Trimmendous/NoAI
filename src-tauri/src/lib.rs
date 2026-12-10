@@ -3,6 +3,7 @@ mod chat_windows;
 mod control;
 mod daemon;
 mod digest;
+mod admission;
 mod engine;
 mod harness;
 mod ipc;

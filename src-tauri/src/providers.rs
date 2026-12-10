@@ -219,6 +219,10 @@ pub async fn get_provider_usage() -> Vec<ProviderUsageSnapshot> {
         openrouter,
     ]);
     expire_windows(&mut snapshots, now());
+    // Accounts show the plan only: no email or account name reaches the app.
+    for snapshot in &mut snapshots {
+        snapshot.account_label = None;
+    }
     snapshots
 }
 

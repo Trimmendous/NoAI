@@ -76,6 +76,9 @@ fn turns() -> std::sync::MutexGuard<'static, BTreeMap<String, Turn>> {
 }
 
 impl Harness for Ollama {
+    fn uses_local_server(&self) -> bool {
+        true
+    }
     fn id(&self) -> &'static str {
         ID
     }
@@ -216,7 +219,7 @@ impl Harness for Ollama {
                 .map(|tags| tag_names(&tags).len())
                 .unwrap_or(0);
             let mut detail = format!(
-                "Runs on this computer, so there are no usage limits. Ollama {} at {url} · {installed} model{} installed",
+                "Local server. Ollama {} at {url} · {installed} model{} installed",
                 version["version"].as_str().unwrap_or("(version not reported)"),
                 if installed == 1 { "" } else { "s" },
             );

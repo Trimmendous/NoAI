@@ -1,4 +1,5 @@
 import { recordSamples, planPaces, firstLimit } from '../core/pace.js';
+import { recordCycles } from '../core/limit-history.js';
 import { element } from './dom.js';
 import { agentTile, relativeTime } from './ui.js';
 
@@ -43,7 +44,7 @@ export function windowPace(window, now) {
 /** The short figure beside a window: the count left when reported ("498 left"), else "28% used". */
 export function usedText(window) {
   return Number.isFinite(window.remaining) && Number.isFinite(window.limit) && window.limit > 0
-    ? `${Math.round(window.remaining)} left`
+    ? `${Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(Math.round(window.remaining))}${window.unit ? ` ${window.unit}` : ''} left`
     : `${Math.round(window.usedPercent)}% used`;
 }
 
@@ -54,6 +55,7 @@ export function initPlans(container, { onReset, openAccounts }) {
     snapshots = list || [];
     // Keep a short history of each limit, for the recent pace and the caps.
     recordSamples(snapshots);
+    recordCycles(snapshots);
     const plans = snapshots.filter(snapshot => snapshot.windows?.some(window => window.usedPercent != null || window.resetsAt));
     const head = element('div', 'plans-head');
     head.append(element('h3', '', 'Your plans'));
@@ -73,7 +75,7 @@ export function initPlans(container, { onReset, openAccounts }) {
       const copy = element('div', 'plan-card-copy');
       // Compact: name and plan on one line; the account and refresh time are in Accounts.
       copy.append(element('strong', '', snapshot.label), element('span', '', snapshot.plan || ''));
-      if (snapshot.fetchedAt) top.title = `${snapshot.accountLabel ? `${snapshot.accountLabel} · ` : ''}Updated ${relativeTime(snapshot.fetchedAt).toLowerCase()}`;
+      if (snapshot.fetchedAt) top.title = `Updated ${relativeTime(snapshot.fetchedAt).toLowerCase()}`;
       top.append(agentTile(snapshot.id, snapshot.label, 'is-small'), copy);
       card.dataset.provider = snapshot.id;
       // The limit you'll hit first at this pace (filled in by tick).

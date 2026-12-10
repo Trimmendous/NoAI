@@ -97,6 +97,32 @@ struct Journal {
     jobs: Vec<StoredJob>,
 }
 
+impl Journal {
+    // Leave one scheduler tick between automatic retries for the same agent account.
+    fn retry_slot(&self, id: &str, harness: &str, account: &str, earliest: u64) -> u64 {
+        let mut occupied: Vec<_> = self
+            .jobs
+            .iter()
+            .filter(|job| {
+                job.public.status == "waiting"
+                    && job.public.id != id
+                    && job.public.harness == harness
+                    && job.account_fingerprint == account
+            })
+            .filter_map(|job| job.public.retry_at)
+            .collect();
+        occupied.sort_unstable();
+        let mut slot = earliest;
+        for time in occupied {
+            if slot.saturating_add(10) <= time {
+                break;
+            }
+            slot = slot.max(time.saturating_add(10));
+        }
+        slot
+    }
+}
+
 #[derive(Clone)]
 pub struct RetryClaim {
     pub job: ResumeJob,
@@ -213,6 +239,8 @@ impl Scheduler {
         } = input;
         let now = now_epoch();
         self.update(|journal| {
+            let retry_at =
+                journal.retry_slot(&request.run_id, &request.harness, &fingerprint, retry_at);
             let existing = journal
                 .jobs
                 .iter_mut()
@@ -378,11 +406,15 @@ impl Scheduler {
     ) -> Result<ResumeJob, String> {
         let now = now_epoch();
         self.update(|journal| {
-            let job = journal
+            let index = journal
                 .jobs
-                .iter_mut()
-                .find(|job| job.public.id == id)
+                .iter()
+                .position(|job| job.public.id == id)
                 .ok_or_else(|| "Resume job not found".to_string())?;
+            let job = &journal.jobs[index];
+            let retry_at =
+                journal.retry_slot(id, &job.public.harness, &job.account_fingerprint, retry_at);
+            let job = &mut journal.jobs[index];
             if job.public.status != "running" {
                 return Err("Resume job is no longer claimed".into());
             }
@@ -520,6 +552,36 @@ mod tests {
             permissions: None,
             interactive: false,
         }
+    }
+
+    #[test]
+    fn automatic_retries_share_slots_only_with_the_same_agent_account() {
+        let directory = tempfile::tempdir().unwrap();
+        let scheduler = Scheduler::open_in_dir(directory.path()).unwrap();
+        let base = now_epoch() + 300;
+        for (id, account, delay) in [("a", "one", 0), ("b", "one", 10), ("c", "two", 0)] {
+            let mut request = request();
+            request.run_id = id.into();
+            let saved = scheduler
+                .waiting(WaitingInput {
+                    request: &request,
+                    resume_id: None,
+                    activity_seen: false,
+                    fingerprint: account.into(),
+                    reason: "Provider reset".into(),
+                    retry_at: base,
+                    initial_events: &[],
+                })
+                .unwrap();
+            assert_eq!(saved.retry_at, Some(base + delay));
+        }
+        drop(scheduler);
+        let scheduler = Scheduler::open_in_dir(directory.path()).unwrap();
+        assert_eq!(scheduler.claim_due(base).unwrap().len(), 2);
+        let moved = scheduler
+            .defer_claim("a", base + 8, "Later reset".into())
+            .unwrap();
+        assert_eq!(moved.retry_at, Some(base + 20));
     }
 
     #[test]

@@ -185,7 +185,7 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
     // Installed agents always get a card at the top, even when they report no limits.
     if (!available && !snapshot?.windows?.length && !(native && ready)) {
       const note = gateNote(gates[provider.harness]);
-      const item = row({ leading: agentTile(provider.id, provider.label), title: provider.label, subtitle: [plan || snapshot?.detail || (native ? (ready ? 'Installed · usage not reported by this agent' : 'Not installed on this computer') : 'Open the desktop app to check this account'), note?.textContent].filter(Boolean).join(' · '), trailing: [gate, statusBadge(status, snapshot, provider.label, openSetup), accountButton(provider, snapshot, openAccount), planButton] });
+      const item = row({ leading: agentTile(provider.id, provider.label), title: provider.version ? `${provider.label} · ${provider.version}` : provider.label, subtitle: [plan || snapshot?.detail || (native ? (ready ? 'Installed · usage not reported by this agent' : 'Not installed on this computer') : 'Open the desktop app to check this account'), note?.textContent].filter(Boolean).join(' · '), trailing: [gate, statusBadge(status, snapshot, provider.label, openSetup), accountButton(provider, snapshot, openAccount), planButton] });
       item.classList.add('account-card');
       others.push(item);
       continue;
@@ -196,7 +196,9 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
     name.type = 'button';
     name.title = `Change, configure or sign out of ${provider.label}`;
     name.addEventListener('click', () => openAccount(provider, snapshot));
-    name.append(element('h3', '', provider.label), element('p', '', [snapshot?.accountLabel, plan].filter(Boolean).join(' · ') || 'Account not reported'));
+    const title = element('h3', '', provider.label);
+    if (provider.version) { const chip = element('span', 'account-version', provider.version); chip.title = `${provider.label} ${provider.version} is installed`; title.append(chip); }
+    name.append(title, element('p', '', plan || ''));
     const light = gates[provider.harness]?.light || 'go';
     const menu = [
       { label: 'Account…', run: () => openAccount(provider, snapshot) },

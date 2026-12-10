@@ -46,6 +46,9 @@ impl Harness for Kimi {
     fn read_only_is_enforced(&self) -> bool {
         false
     }
+    fn unattended_auto_approves(&self) -> bool {
+        true
+    }
     fn bypass_description(&self) -> &'static str {
         "Approve every Kimi CLI action without asking (--yolo). Print mode already does this."
     }

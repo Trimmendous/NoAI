@@ -28,7 +28,10 @@ else if (process.argv.includes('app-server')) {
   console.log(JSON.stringify({type:'thread.started',thread_id:'fixture-session'}));
   if (prompt.includes('WAIT_FOR_RESET') && !process.argv.includes('resume')) {
     console.log(JSON.stringify({type:'turn.failed',error:{message:'Usage limit reached. Retry after 1 second'}})); process.exitCode=1;
+  } else if (prompt.includes('WAIT_FOR_CONNECTION') && !process.argv.includes('resume')) {
+    console.log(JSON.stringify({type:'turn.failed',error:{message:'Network error: connection reset'}})); process.exitCode=1;
   } else {
+    if (process.argv.includes('resume') && fs.existsSync('connection-fixture')) fs.writeFileSync('review.txt', 'Recovered worktree output.\\n');
     console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Native fixture completed safely.'}}));
     console.log(JSON.stringify({type:'item.completed',item:{id:'tool-1',type:'command_execution',command:'echo fixture'}}));
     console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output_tokens:20,cached_input_tokens:30}}));
@@ -51,8 +54,20 @@ delete env.OPENROUTER_API_KEY;
 delete env.DISPLAY;
 delete env.WAYLAND_DISPLAY;
 const binary = path.resolve('src-tauri/target/debug/noai');
-const app = spawn(binary, ['--daemon'], {env, stdio:['ignore','pipe','pipe']});
-let logs=''; app.stderr.on('data', chunk=>logs+=chunk);
+let logs = '';
+function startDaemon() {
+  const child = spawn(binary, ['--daemon'], {env, stdio:['ignore','ignore','pipe']});
+  child.stderr.on('data', chunk => logs += chunk);
+  return child;
+}
+async function stopDaemon(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise(resolve => {
+    child.once('exit', resolve);
+    child.kill('SIGTERM');
+  });
+}
+let app = startDaemon();
 const cli = path.resolve('bin/noai');
 const command = async (...args) => JSON.parse((await exec(cli,args,{env,timeout:20000})).stdout);
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
@@ -91,10 +106,15 @@ try {
   assert.ok(runs[0].events.some(event=>event.type==='waiting'));
   assert.ok(runs[0].events.some(event=>event.type==='text' && event.text==='Native fixture completed safely.'));
   for (const [harness,bypass] of [['codex',false],['claude',false],['claude',true]]) {
-    const other=await command('jobs','create','--title',`${harness} ${bypass}`,'--prompt','Complete fixture','--project',root,'--harness',harness,'--auto-resume','false','--dangerously-bypass-permissions',String(bypass));
+    const other=await command('jobs','create','--title',`${harness} ${bypass}`,'--prompt','Complete fixture','--project',root,'--harness',harness,'--auto-resume','false','--dangerously-bypass-permissions',String(bypass), ...(harness === 'claude' ? ['--permissions','auto-review','--allow-automatic-approval','true'] : []));
     await until(async()=> (await command('jobs','list')).some(item=>item.id===other.id && item.status==='completed'));
   }
   const sandboxed=await command('jobs','create','--title','Sandboxed resume fixture','--prompt','WAIT_FOR_RESET','--project',root,'--permissions','workspace-write');
+  const sandboxedWaiting = await until(async () => {
+    const response = await sendRequest(socket, {command:'resume_jobs'});
+    return response.ok && response.data.find(job => job.status === 'waiting');
+  });
+  assert.equal((await sendRequest(socket, {command:'retry_resume_job',job_id:sandboxedWaiting.id})).ok,true);
   await until(async()=> (await command('jobs','list')).some(item=>item.id===sandboxed.id && item.status==='completed'));
   const sandboxedRuns=await command('jobs','runs',sandboxed.id);
   assert.equal(sandboxedRuns[0].permissions,'workspace-write');
@@ -145,12 +165,54 @@ try {
   // Codex shell steps are recorded under their readable name ("Shell"), as shown in chat.
   assert.ok(metrics.data.records.some(row=>row.type==='activity' && row.harness==='codex' && row.tool==='Shell'));
   assert.ok(metrics.data.records.every(row=>row.at>0));
+  const repo = path.join(root, 'review-repo');
+  await mkdir(repo);
+  const git = (...args) => exec('git', ['-C', repo, '-c', 'user.name=Noai Fixture', '-c', 'user.email=fixture@example.test', '-c', 'core.hooksPath=/dev/null', ...args]);
+  await git('init');
+  await git('config','--local','user.name','Noai Fixture');
+  await git('config','--local','user.email','fixture@example.test');
+  await git('config','--local','commit.gpgsign','false');
+  await writeFile(path.join(repo,'connection-fixture'),'fixture\n');
+  await git('add','connection-fixture');
+  await git('commit','-m','Fixture baseline');
+  const offline = await command('jobs','create','--title','Connection recovery fixture','--prompt','WAIT_FOR_CONNECTION','--project',repo,'--at','now','--worktree','true');
+  const disconnected = await until(async () => {
+    const attempt = (await command('jobs','runs',offline.id))[0];
+    const waiting = attempt?.events.find(event => event.type === 'waiting');
+    return waiting && {...waiting, runId: attempt.runId};
+  });
+  assert.match(disconnected.text, /^Connection problem/);
+  assert.ok(disconnected.retryAt > disconnected.at);
+  assert.ok(disconnected.retryAt <= disconnected.at + 120, 'Connection backoff uses no quota reset grace');
+  await stopDaemon(app);
+  app = startDaemon();
+  const pending = await until(async () => {
+    const response = await sendRequest(socket, {command:'resume_jobs'});
+    return response.ok && response.data.find(job => job.status === 'waiting' && job.runId === disconnected.runId);
+  });
+  assert.equal(pending.retryAt, disconnected.retryAt);
+  assert.equal((await sendRequest(socket, {command:'retry_resume_job',job_id:pending.id})).ok,true);
+  await until(async () => (await command('jobs','list')).find(item => item.id === offline.id && item.status === 'completed'));
+  const offlineRuns = await command('jobs','runs',offline.id);
+  assert.equal(offlineRuns.length,1);
+  assert.ok(offlineRuns[0].events.some(event => event.type === 'resumed'));
+  assert.ok(offlineRuns[0].events.some(event => event.type === 'text' && event.text === 'Native fixture completed safely.'));
+  const changes = await until(async () => {
+    const response = await sendRequest(socket, {command:'list_changes'});
+    return response.ok && response.data.find(change => change.runId === offlineRuns[0].runId && change.worktree.review === 'pending');
+  });
+  await assert.rejects(stat(path.join(repo, 'review.txt')), {code:'ENOENT'});
+  const diff = await sendRequest(socket, {command:'change_diff',run_id:changes.runId});
+  assert.equal(diff.ok,true);
+  assert.match(diff.data,/\+Recovered worktree output/);
+  const merge = await sendRequest(socket, {command:'review_change',run_id:changes.runId,action:'merge'});
+  assert.equal(merge.ok,true,merge.error);
+  assert.equal(await readFile(path.join(repo,'review.txt'),'utf8'),'Recovered worktree output.\n');
   const journal=JSON.parse(await readFile(path.join(dataDir,'scheduled-tasks.json'),'utf8'));
-  assert.equal(journal.tasks.length,7);
-  console.log('Headless native smoke passed (no DISPLAY): CLI socket, UUID folder, future recurrence, persisted settings/cancel, actual CLI fixture run timed auto-resume and normal/bypass argv for both harnesses, recorded token/tool metrics.');
+  assert.equal(journal.tasks.length,8);
+  console.log('Headless native smoke passed (no DISPLAY): CLI socket, UUID folder, future recurrence, persisted settings/cancel, actual CLI fixture run timed auto-resume and normal/bypass argv for both harnesses, recorded token/tool metrics, connection recovery across daemon restart, and reviewed worktree merge.');
 } finally {
-  app.kill('SIGTERM');
-  await new Promise(resolve=>{if(app.exitCode!==null || app.signalCode!==null)resolve();else app.once('exit',resolve);});
+  await stopDaemon(app);
   if(generated) await rmdir(generated); // Only our empty generated workspace, never recursive.
   await rm(root,{recursive:true,force:true});
 }

@@ -20,13 +20,13 @@ pub async fn runtime_status() -> Result<RuntimeStatus, String> {
 }
 
 #[tauri::command]
-pub fn load_workspace(app: AppHandle) -> Result<Option<Value>, String> {
-    crate::storage::load(&app)
+pub fn load_workspace() -> Result<Option<Value>, String> {
+    crate::storage::load()
 }
 
 #[tauri::command]
-pub fn save_workspace(app: AppHandle, workspace: Value) -> Result<(), String> {
-    crate::storage::save(&app, workspace)
+pub fn save_workspace(workspace: Value) -> Result<(), String> {
+    crate::storage::save(workspace)
 }
 
 #[tauri::command]

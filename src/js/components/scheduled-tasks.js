@@ -17,6 +17,7 @@ function permissionLabel(harness, id = 'provider-default') {
 }
 
 export function runStatus(run) {
+  if (run.status === 'permission_required') return 'needs_attention';
   if (run.status === 'needs_attention' && run.events?.at(-1)?.type === 'error') return 'failed';
   return run.status;
 }
@@ -189,13 +190,20 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
 
   function permissionControls(reset = false) {
     const select = $('#scheduled-permissions');
-    const modes = getHarness(harnessNode.value)?.permissions || [];
+    const harness = getHarness(harnessNode.value);
+    const modes = harness?.permissions || [];
     const values = modes.map(mode => mode.id);
     const previous = select.value;
     select.replaceChildren(...modes.map(mode => new Option(mode.label, mode.id)));
-    select.value = !reset && values.includes(previous) ? previous : values[0];
-    select.disabled = editLocked || $('#scheduled-bypass-permissions').checked;
-    $('#scheduled-permissions-description').textContent = $('#scheduled-bypass-permissions').checked ? 'Explicit permission bypass overrides the selected mode.' : modes.find(mode => mode.id === select.value)?.description || '';
+    select.value = !reset && values.includes(previous) ? previous : values.find(id => id !== 'auto-review') || values[0];
+    const bypass = $('#scheduled-bypass-permissions').checked;
+    select.disabled = editLocked || bypass;
+    const needsConsent = !bypass && (harness?.unattendedAutoApproves || select.value === 'auto-review');
+    const consent = $('#scheduled-automatic-approval');
+    $('#scheduled-automatic-approval-control').hidden = !needsConsent;
+    consent.required = !!needsConsent;
+    consent.disabled = editLocked || !needsConsent;
+    $('#scheduled-permissions-description').textContent = bypass ? harness?.bypassDescription || '' : modes.find(mode => mode.id === select.value)?.description || '';
   }
   $('#scheduled-permissions').addEventListener('change', () => permissionControls());
   $('#scheduled-bypass-permissions').addEventListener('change', () => permissionControls());
@@ -240,7 +248,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       if (harnessNode.value === harness) void updateModels();
     } catch { modelCache.set(harness, []); }
   }
-  harnessNode.addEventListener('change', () => { harnessTouched = true; $('#scheduled-bypass-permissions').checked = false; updateControls(); modelNode.value = ''; updateCustomModel(); void updateModels(); });
+  harnessNode.addEventListener('change', () => { harnessTouched = true; $('#scheduled-automatic-approval').checked = false; $('#scheduled-bypass-permissions').checked = false; updateControls(); modelNode.value = ''; updateCustomModel(); void updateModels(); });
   modelNode.addEventListener('change', () => {
     updateCustomModel();
     if (!customModelNode.hidden) customModelNode.focus();
@@ -287,8 +295,10 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     $('#scheduled-worktree').checked = !!task.worktree;
     $('#scheduled-off-hours').checked = !!task.offHoursOnly;
     $('#scheduled-bypass-permissions').checked = !!task.dangerouslyBypassPermissions;
+    $('#scheduled-automatic-approval').checked = !!task.allowAutomaticApproval;
     permissionControls(true);
-    $('#scheduled-permissions').value = task.permissions || 'provider-default';
+    if (task.permissions) $('#scheduled-permissions').value = task.permissions;
+    permissionControls();
     form.elements['scheduled-repeat'].value = task.intervalSeconds ? 'interval' : 'once';
     if (task.intervalSeconds) {
       const unit = [86400, 3600, 60, 1].find(unit => task.intervalSeconds % unit === 0);
@@ -572,7 +582,8 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const latest = runs[0];
     const workdir = workdirRow(latest?.worktree?.workdir || latest?.projectPath || task.projectPath || '', latest?.worktree?.workdir ? `Newest run's git worktree of ${latest.projectPath || task.projectPath}` : '');
     const readme = summaryCard(runFolders(task, latest), { refresh: !!latest && !['running', 'waiting'].includes(latest.status) && latest.finishedAt > Date.now() / 1000 - 60 });
-    content.replaceChildren(summary, actions, stats, prompt, workdir, readme, analytics);
+    // The job's summary near the top: it's usually what you came to read.
+    content.replaceChildren(summary, actions, readme, stats, prompt, workdir, analytics);
     // The same charts as the Dashboard, for this job only.
     renderItemAnalytics(analytics, jobRows(task, runs, metricsCache), { what: 'this job' });
     void sessionMetrics().then(metrics => { if (analytics.isConnected) renderItemAnalytics(analytics, jobRows(task, runs, metrics), { what: 'this job' }); }).catch(() => {});
@@ -633,6 +644,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const workdir = workdirRow(run?.worktree?.workdir || project, run?.worktree?.workdir && project ? `Git worktree of ${project}` : '');
     content.replaceChildren(meta, workdir, prompt);
     if (runErrors.has(task.id)) content.append(element('p', '', runErrors.get(task.id)));
+    if (!run && selectedRun) content.append(element('p', 'scheduled-empty', 'Selected run unavailable.'));
     if (run) {
       const stats = element('section', 'session-stats'); stats.setAttribute('aria-label', 'Session stats');
       let shown = run, metrics = metricsCache, note = '';
@@ -1026,7 +1038,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       const enteredPath = $('#scheduled-project').value.trim();
       const projectPath = enteredPath || await ensureProject();
       if (!projectPath) throw new Error('Could not create a job folder.');
-      const input = { permissions: $('#scheduled-permissions').value, title, prompt, harness: harnessNode.value, model: (modelNode.value === '__custom__' ? customModelNode.value.trim() : modelNode.value) || null, projectPath, startAt, intervalSeconds, autoResume: $('#scheduled-auto-resume').checked, worktree: $('#scheduled-worktree').checked, offHoursOnly: $('#scheduled-off-hours').checked, dangerouslyBypassPermissions: $('#scheduled-bypass-permissions').checked };
+      const input = { permissions: $('#scheduled-permissions').value, allowAutomaticApproval: !$('#scheduled-automatic-approval').disabled && $('#scheduled-automatic-approval').checked, title, prompt, harness: harnessNode.value, model: (modelNode.value === '__custom__' ? customModelNode.value.trim() : modelNode.value) || null, projectPath, startAt, intervalSeconds, autoResume: $('#scheduled-auto-resume').checked, worktree: $('#scheduled-worktree').checked, offHoursOnly: $('#scheduled-off-hours').checked, dangerouslyBypassPermissions: $('#scheduled-bypass-permissions').checked };
       if (editTarget) await edit(editTarget.id, input, editTarget.lastRunId);
       else await create(input);
       // Run again on a stopped recurring job replaces it, so it doesn't run twice.
@@ -1041,13 +1053,10 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   });
   $('#scheduled-refresh').addEventListener('click', () => void refresh());
   function onRuntime() {
+    const previous = harnessNode.value;
     renderHarnessOptions();
-    if (!harnessNode.value || editing) updateControls();
-    if (editing || harnessTouched) return;
-    const preferred = preferredHarness(detected(), harnessNode.value);
-    if (preferred === harnessNode.value) return;
-    harnessNode.value = preferred;
-    modelNode.value = '';
+    if (!editing && !harnessTouched) harnessNode.value = preferredHarness(detected(), previous);
+    if (harnessNode.value !== previous) modelNode.value = '';
     updateControls();
     updateCustomModel();
     void updateModels();

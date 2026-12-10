@@ -7,7 +7,8 @@
     { id: 'claude', label: 'Claude Code', models: [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5'], ['claude-fable-5-2', 'Fable 5.2']] },
     { id: 'codex', label: 'Codex', models: [['gpt-5.5-codex', 'GPT-5.5 Codex'], ['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']] },
     { id: 'gemini', label: 'Gemini CLI', models: [['gemini-3-pro', 'Gemini 3 Pro'], ['gemini-3-flash', 'Gemini 3 Flash'], ['gemini-3-flash-lite', 'Gemini 3 Flash-Lite']] },
-    { id: 'antigravity', label: 'Antigravity', models: [['gemini-3-pro-high', 'Gemini 3 Pro (High)'], ['claude-sonnet-5-5', 'Sonnet 5.5']] },
+    { id: 'antigravity', label: 'Antigravity', models: [['gemini-3-pro-high', 'Gemini 3 Pro (High)'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['gpt-oss-120b', 'GPT-OSS 120B']] },
+    { id: 'ollama', label: 'Ollama', models: [['qwen3:latest', 'qwen3:latest'], ['llama3.2:3b', 'llama3.2:3b']] },
   ];
   // Seeded random so every run draws the same charts.
   let seed = 7;
@@ -79,7 +80,7 @@
       switch (command) {
         case 'load_workspace': return workspace;
         case 'save_workspace': window.__lastSaved = args; return null;
-        case 'runtime_status': return { platform: window.__demoPlatform || 'macos', version: 'demo', harnesses: agents.map(agent => ({ id: agent.id, label: agent.label, installed: true, version: 'demo', approvals: agent.id === 'claude', permissions })) };
+        case 'runtime_status': return { platform: window.__demoPlatform || 'macos', version: 'demo', harnesses: agents.map(agent => ({ id: agent.id, label: agent.label, installed: true, version: ({ claude: '2.1.333 (Claude Code)', codex: 'codex-cli 0.98.0', gemini: '0.21.0', antigravity: 'agy 1.4.2', ollama: 'ollama version is 0.13.1' })[agent.id] || 'demo', approvals: agent.id === 'claude', permissions })) };
         case 'get_activity_metrics': return { records: window.__demoNoModels === 'all' ? [] : records.filter(record => !window.__demoNoModels?.includes?.(record.harness)), importStatus: { files: sessions.length, errors: 0 } };
         case 'list_local_sessions': return { sessions, errors: 0 };
         case 'find_local_session': { const s = sessions.find(item => item.sessionId === args.sessionId) || { ...sessions[0], sessionId: args.sessionId }; return { ...s, compactions: 0 }; }
@@ -87,7 +88,7 @@
           { role: 'user', at: now - 3000, text: 'Add rate limiting to the upload API.' },
           { role: 'assistant', at: now - 2950, activities: [{ kind: 'tool', text: 'Grep\nupload' }, { kind: 'tool', text: 'Read\nsrc/routes/upload.ts' }], text: 'I’ll add a token-bucket limiter in front of the upload route.' },
           { role: 'assistant', at: now - 2800, activities: [{ kind: 'tool', text: 'Edit\nsrc/routes/upload.ts' }, { kind: 'tool', text: 'Bash\nnpm test' }], text: 'Done. Uploads are limited to 20 a minute per user, with a `Retry-After` header. All 148 tests pass.' }], nextOffset: null };
-        case 'get_provider_usage': return usage;
+        case 'get_provider_usage': return [...usage, { id: 'ollama', label: 'Ollama', plan: 'Local', source: 'local server', status: 'available', fetchedAt: now, detail: 'Local server', windows: [] }];
         case 'get_harness_models': if (window.__demoNoModels === 'all' || window.__demoNoModels?.includes?.(args.harness)) return [];
           return (agents.find(agent => agent.id === args.harness)?.models || []).map(([id, label]) => ({ id, label, source: 'agent' }));
         case 'list_scheduled_tasks': return tasks;

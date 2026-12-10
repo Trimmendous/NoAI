@@ -2194,10 +2194,13 @@ dependencies = [
  "libc",
  "reqwest 0.12.4",
  "rfd",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
+ "tempfile",
  "tokio",
  "uuid",
 ]

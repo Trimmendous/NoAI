@@ -6,15 +6,15 @@ A job is work you hand to an agent: **now**, **at a set time**, or **repeating**
 
 Open **Jobs → New job** and give it a title, what to do, an agent, and a folder.
 
-- **Work on a separate copy (git worktree)**: the job works on its own git branch and never touches your folder. Its changes wait in **Changes**. Recommended for anything that edits code.
-- **Automatically resume**: if the agent hits a usage limit, the job waits for the reset and carries on.
-- **Job permissions**: what the agent may do without asking. *Automatic permission review* (Claude) and *workspace* modes (Codex) work in any folder.
+- **Work on a separate copy (git worktree)**: the job starts in its own checkout and git branch. Its changes wait in **Changes**. Recommended for anything that edits code.
+- **Automatically resume** waits through a temporary usage limit or connection failure, then resumes the saved session when possible.
+- **Job permissions** shows what the selected agent may do while unattended. Automatic review and Kimi print mode require explicit approval for each job. Review older jobs that use these modes before retrying them.
 
 ## While it runs and after
 
 Open a job to see every run, numbered, newest first. Click a run to read its conversation.
 
-- **Pause / Resume**: find paused jobs under **Needs you**. Resuming skips any missed runs.
+- **Pause / Resume**: find paused jobs under **Paused**. Resuming skips any missed runs.
 - **Edit**: change the prompt, agent, model, schedule or permissions. A run in progress finishes with the old settings.
 - **Retry** a failed run, or **Run again** a finished one-off job.
 

@@ -1,6 +1,6 @@
 # Noai
 
-A calm little desktop app for working with coding agents like Codex, Claude Code and Gemini CLI. Chat with them, schedule jobs that run while you're away, and see what they've been up to. Everything stays on your machine.
+A calm little desktop app for working with coding agents like Codex, Claude Code and Gemini CLI. Chat with them, schedule jobs that run while you're away, and see what they've been up to. Noai stores its workspace and job history locally. The agent you choose may send prompts, context, and tool results to its provider. The daily digest sends selected job and session details to its configured agent.
 
 It's built with Tauri, Rust and plain HTML/CSS/JS: no frameworks, no tracking.
 
@@ -38,7 +38,7 @@ It's built with Tauri, Rust and plain HTML/CSS/JS: no frameworks, no tracking.
 ## What it does
 
 - **Chat** with whichever agent you have installed. Noai finds them for you. Open several chats as tabs, split the window into as many panes as you like, or drag a chat out into its own window.
-- **Jobs**: tell an agent to do something now, later, or every day. Closing the window doesn't stop them. Each job can work on its own git branch, so it never touches your working copy, and you review its changes in **Changes** (merge, open a pull request, or discard). Noai notifies you when jobs finish or need you, and a usage budget keeps part of each limit for you.
+- **Jobs**: tell an agent to do something now, later, or every day. Closing the window doesn't stop them. A job can start in a separate git checkout and branch, with its changes queued for review in **Changes** (merge, open a pull request, or discard). Noai notifies you when jobs finish or need you, and a usage budget keeps part of each limit for you.
 - **Auto-resume**: if an agent hits its usage limit, Noai waits for the reset and picks up where it left off. If your connection drops, it retries on its own, and right away once you're back online.
 - **Sessions**: every past conversation in one list, including ones you started outside Noai. Each one shows how full its context got and how many tokens it used.
 - **Dashboard and Activity**: charts of your token use, tool calls and errors over time.
@@ -81,8 +81,8 @@ Run `./bin/noai help` for everything else.
 
 ## A note on permissions
 
-Jobs run with sensible, sandboxed permissions by default. There's a **Dangerously bypass permissions** switch if you really want the agent to have free rein. It's off unless you turn it on.
+The Jobs form describes what the selected agent and permission mode allow. Some modes use an operating-system sandbox and others rely on the agent’s own controls and settings. Automatic review and agents such as Kimi that approve their own actions require explicit consent. **Dangerously bypass permissions** is a separate per-job option. A git worktree gives you a separate checkout to review changes.
 
 ## Hacking on it
 
-`npm test` and `npm run check` cover the basics. The technical notes are in [AGENTS.md](AGENTS.md): code layout, how to add a new agent, permission modes and the full test list. They're written for coding agents, but humans are welcome too.
+`npm test` and `npm run check` cover the basics. To run the browser checks locally, run `npm ci`, `npx playwright install chromium`, then `npm run test:browser`. The release version lives in `package.json`. Use the same version for the GitHub release tag and publish installers as GitHub release assets with SHA-256 digests. The technical notes are in [AGENTS.md](AGENTS.md): code layout, how to add a new agent, permission modes and the full test list. They're written for coding agents, but humans are welcome too.

@@ -37,6 +37,7 @@ export function buildProviderCards(runtime = {}) {
       harness: provider.harness,
       account: provider.account || [],
       installed: harness ? harness.installed === true : null,
+      version: harness?.installed ? cleanVersion(harness.version) : '',
       plan: null,
       remaining: null,
       resetAt: null,
@@ -44,4 +45,10 @@ export function buildProviderCards(runtime = {}) {
       detail: harness?.detail ?? 'Usage is unavailable in this app.',
     };
   });
+}
+
+/** "v1.9.0" from whatever `--version` printed ("claude 2.1.3 (Claude Code)", "codex-cli 0.98.0"); '' when there's no number. */
+export function cleanVersion(raw) {
+  const match = String(raw || '').match(/\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?/);
+  return match ? `v${match[0]}` : '';
 }

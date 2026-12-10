@@ -1,6 +1,6 @@
 {
   "name": "noai",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "A quiet, local workspace for your coding agents.",
   "type": "module",
@@ -11,11 +11,14 @@
     "desktop:build": "cargo tauri build",
     "test": "node --test test/*.test.js",
     "check": "node scripts/check.mjs",
-    "test:browser": "node test/browser/jobs.mjs",
+    "test:browser": "node scripts/browser-check.mjs",
     "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "cli": "node bin/noai"
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
   }
 }

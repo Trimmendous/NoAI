@@ -15,12 +15,13 @@ const id = new URLSearchParams(location.search).get('id') || '';
 const tauri = window.__TAURI__;
 const renderMessages = createMessageRenderer($('#chat-window-messages'));
 let chat = null;
+let renamingTitle = false;
 
 const send = (action, extra = {}) => tauri?.event?.emitTo('main', 'noai:chat-window-action', { id, action, ...extra });
 
 function render() {
   document.title = chat ? `${chat.title} · Noai` : 'Noai chat';
-  $('#chat-window-title').textContent = chat?.title || 'Chat not found';
+  if (!renamingTitle) $('#chat-window-title').textContent = chat?.title || 'Chat not found';
   $('#chat-window-meta').textContent = chat ? [chat.agent, chat.model, chat.project].filter(Boolean).join(' · ') : '';
   renderMessages(chat ? { id: chat.id, harness: chat.harness, agentLabel: chat.agent, messages: chat.messages } : null);
   renderContextMeter($('#chat-window-context'), chat?.context, chat?.resumeId);
@@ -81,3 +82,30 @@ $('#dock-handle').addEventListener('dragstart', event => {
   event.dataTransfer.effectAllowed = 'move';
 });
 $('#dock-handle').addEventListener('click', () => send('dock'));
+
+// Double-click the title to rename the chat (Enter saves, Escape cancels).
+$('#chat-window-title').title = 'Double-click to rename';
+$('#chat-window-title').addEventListener('dblclick', () => {
+  if (!chat || renamingTitle) return;
+  renamingTitle = true;
+  const heading = $('#chat-window-title');
+  const input = document.createElement('input');
+  input.className = 'chat-window-rename'; input.type = 'text'; input.maxLength = 120;
+  input.value = chat.title; input.setAttribute('aria-label', 'Chat name');
+  let done = false;
+  const finish = save => {
+    if (done) return; done = true;
+    const value = input.value.replace(/\s+/g, ' ').trim();
+    renamingTitle = false;
+    input.replaceWith(heading);
+    if (save && value && value !== chat.title) { chat = { ...chat, title: value }; send('rename', { title: value }); }
+    render();
+  };
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+    else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+  heading.replaceWith(input);
+  input.focus(); input.select();
+});

@@ -16,6 +16,7 @@ test('job replay replaces partial saved output rather than duplicating it', () =
   const recovered = recoverJobMessage(message, job);
   assert.equal(recovered.content, 'First block\n\nContinued block');
   assert.equal(recovered.status, 'complete');
+  assert.deepEqual(recovered.parts.filter(part => part.kind === 'text').map(part => part.text), ['First block', 'Continued block']);
   assert.equal(recovered.lastEventId, 5);
   assert.deepEqual(recoverJobMessage(recovered, job), recovered);
 });

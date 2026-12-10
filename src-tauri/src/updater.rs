@@ -4,34 +4,25 @@
 //! (`platform::open_installer`), so the person finishes the install with
 //! their OS's usual installer. Nothing is installed silently.
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use sha2::{Digest, Sha256};
+use std::io::Write;
 
 /// The repository whose releases are checked.
 pub const REPOSITORY: &str = "Trimmendous/NoAI";
 
 fn current_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    env!("NOAI_APP_VERSION")
 }
 
-/// `v1.2.3`, `1.2.3-beta.1` → (1, 2, 3). Pre-release suffixes are ignored.
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
-    let core = text.trim().trim_start_matches(['v', 'V']);
-    let core = core.split(['-', '+']).next()?;
-    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
-    let major = parts.next()??;
-    let minor = parts.next().unwrap_or(Some(0))?;
-    let patch = parts.next().unwrap_or(Some(0))?;
-    Some((major, minor, patch))
-}
-
-/// How big a jump `latest` is from `current`: "major", "minor", "patch", or None if not newer.
+/// How big a jump the latest version is from the current build.
 fn update_level(current: &str, latest: &str) -> Option<&'static str> {
-    let (current, latest) = (parse_version(current)?, parse_version(latest)?);
-    if latest <= current {
+    let current = semver::Version::parse(current.trim_start_matches(['v', 'V'])).ok()?;
+    let latest = semver::Version::parse(latest.trim_start_matches(['v', 'V'])).ok()?;
+    if !latest.cmp_precedence(&current).is_gt() {
         None
-    } else if latest.0 != current.0 {
+    } else if latest.major != current.major {
         Some("major")
-    } else if latest.1 != current.1 {
+    } else if latest.minor != current.minor {
         Some("minor")
     } else {
         Some("patch")
@@ -60,18 +51,20 @@ fn arch_rank(name: &str) -> Option<u8> {
     }
 }
 
-/// The best installer among a release's assets for this OS and processor.
-fn pick_asset(assets: &[Value]) -> Option<(String, String)> {
+/// The best verifiable installer among a release's assets for this OS and processor.
+fn pick_asset(assets: &[Value]) -> Option<&Value> {
     assets
         .iter()
         .filter_map(|asset| {
             let name = asset["name"].as_str()?;
-            let url = asset["browser_download_url"].as_str()?;
+            asset["id"].as_u64()?;
+            asset_digest(asset)?;
+            safe_file_name(name)?;
             let rank = crate::platform::installer_rank(name)? as u16 * 10 + arch_rank(name)? as u16;
-            Some((rank, name.to_owned(), url.to_owned()))
+            Some((rank, asset))
         })
         .max_by_key(|(rank, ..)| *rank)
-        .map(|(_, name, url)| (name, url))
+        .map(|(_, asset)| asset)
 }
 
 fn summarize_release(release: &Value) -> Value {
@@ -88,13 +81,14 @@ fn summarize_release(release: &Value) -> Value {
         "notes": release["body"].as_str().unwrap_or("").chars().take(20_000).collect::<String>(),
         "url": release["html_url"].as_str().unwrap_or(""),
         "publishedAt": release["published_at"].as_str().unwrap_or(""),
-        "asset": asset.map(|(name, url)| json!({"name": name, "url": url})),
+        "asset": asset.map(|asset| json!({"name": asset["name"], "id": asset["id"]})),
     })
 }
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent("Noai-updater")
+        .https_only(true)
         .timeout(std::time::Duration::from_secs(300))
         .build()
         .map_err(|error| error.to_string())
@@ -178,30 +172,78 @@ fn safe_file_name(name: &str) -> Option<String> {
     valid.then(|| name.to_owned())
 }
 
-/// Downloads the installer to ~/Downloads and opens it. Returns its path.
+fn asset_digest(asset: &Value) -> Option<&str> {
+    let digest = asset["digest"].as_str()?.strip_prefix("sha256:")?;
+    (digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(digest)
+}
+
+/// Resolve the selected asset through this repository, verify the download, then open it.
 #[tauri::command]
-pub async fn install_update(url: String, name: String) -> Result<String, String> {
-    if !allowed_download(&url) {
-        return Err("That download isn't one of Noai's releases.".into());
-    }
-    let name = safe_file_name(&name).ok_or("The installer has an unexpected name.")?;
-    crate::platform::installer_rank(&name).ok_or("That installer isn't for this computer.")?;
-    let response = client()?
-        .get(&url)
+pub async fn install_update(asset_id: u64) -> Result<String, String> {
+    let client = client()?;
+    let asset: Value = client
+        .get(format!(
+            "https://api.github.com/repos/{REPOSITORY}/releases/assets/{asset_id}"
+        ))
+        .header("Accept", "application/vnd.github+json")
         .send()
         .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| format!("Could not verify this release asset: {error}"))?
+        .json()
+        .await
+        .map_err(|error| format!("Could not read release asset metadata: {error}"))?;
+    let digest = asset_digest(&asset)
+        .ok_or("GitHub did not provide a SHA-256 digest for this installer.")?;
+    let size = asset["size"]
+        .as_u64()
+        .filter(|size| *size > 0)
+        .ok_or("GitHub did not provide the installer size.")?;
+    let url = asset["browser_download_url"]
+        .as_str()
+        .filter(|url| allowed_download(url))
+        .ok_or("That download isn't one of Noai's releases.")?;
+    let name = asset["name"]
+        .as_str()
+        .and_then(safe_file_name)
+        .ok_or("The installer has an unexpected name.")?;
+    crate::platform::installer_rank(&name)
+        .and_then(|_| arch_rank(&name))
+        .ok_or("That installer isn't for this computer.")?;
+
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
         .map_err(|error| format!("Download failed: {error}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Download failed: GitHub answered {}",
-            response.status()
-        ));
-    }
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-    let folder: PathBuf = crate::platform::home_dir()?.join("Downloads");
+    let folder = crate::platform::home_dir()?.join("Downloads");
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let path = folder.join(&name);
-    std::fs::write(&path, &bytes).map_err(|error| error.to_string())?;
+    let mut file = tempfile::Builder::new()
+        .prefix("Noai-download-")
+        .suffix(&format!("-{name}"))
+        .tempfile_in(&folder)
+        .map_err(|error| error.to_string())?;
+    let mut received = 0;
+    let mut hash = Sha256::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        received += chunk.len() as u64;
+        if received > size {
+            return Err("The installer is larger than the release metadata reports.".into());
+        }
+        hash.update(&chunk);
+        file.write_all(&chunk).map_err(|error| error.to_string())?;
+    }
+    if received != size || !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(digest) {
+        return Err("The download did not match the published installer.".into());
+    }
+    file.as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    let path = file
+        .into_temp_path()
+        .keep()
+        .map_err(|error| error.to_string())?;
     crate::platform::open_installer(&path).map_err(|error| error.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -245,8 +287,20 @@ mod tests {
     }
 
     #[test]
+    fn only_assets_with_valid_sha256_metadata_are_installable() {
+        assert_eq!(asset_digest(&json!({})), None);
+        assert_eq!(
+            asset_digest(&json!({"digest": format!("sha256:{}", "z".repeat(64))})),
+            None
+        );
+        assert_eq!(asset_digest(&json!({"digest": "sha256:123"})), None);
+        assert_eq!(update_level("0.1.0", "v0.1.0-beta.1"), None);
+        assert_eq!(update_level("0.1.0-beta.1", "v0.1.0"), Some("patch"));
+    }
+
+    #[test]
     fn picks_an_installer_for_this_computer() {
-        let assets = json!([
+        let mut assets = json!([
             {"name":"latest.json","browser_download_url":"https://x/latest.json"},
             {"name":"Noai_1.0.0_aarch64.dmg","browser_download_url":"https://x/a.dmg"},
             {"name":"Noai_1.0.0_x64.dmg","browser_download_url":"https://x/i.dmg"},
@@ -256,7 +310,13 @@ mod tests {
             {"name":"Noai_1.0.0_arm64.AppImage","browser_download_url":"https://x/arm.AppImage"},
             {"name":"Noai_1.0.0_amd64.deb","browser_download_url":"https://x/a.deb"}
         ]);
-        let (name, _) = pick_asset(assets.as_array().unwrap()).expect("an installer");
+        for asset in assets.as_array_mut().unwrap() {
+            asset["id"] = json!(1);
+            asset["digest"] = json!(format!("sha256:{}", "a".repeat(64)));
+        }
+        let name = pick_asset(assets.as_array().unwrap()).expect("an installer")["name"]
+            .as_str()
+            .unwrap();
         let arm = std::env::consts::ARCH == "aarch64";
         let expected = if cfg!(target_os = "macos") {
             if arm {

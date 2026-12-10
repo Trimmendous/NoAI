@@ -24,8 +24,15 @@ export function summaryCard(dirs, { refresh = false } = {}) {
   card.open = true;
   const key = JSON.stringify(dirs);
   if (!reader || !dirs.length) return card;
-  if (refresh || !cache.has(key)) cache.set(key, reader(dirs).catch(() => null));
-  void cache.get(key).then(summary => {
+  // A found summary is reused for half a minute; a miss is never remembered, so a
+  // job page opened before its run wrote SUMMARY.md finds it next time.
+  const cached = cache.get(key);
+  if (refresh || !cached || Date.now() - cached.at > 30000) {
+    const entry = { at: Date.now(), promise: reader(dirs).catch(() => null) };
+    cache.set(key, entry);
+    void entry.promise.then(summary => { if (!summary?.text?.trim() && cache.get(key) === entry) cache.delete(key); });
+  }
+  void cache.get(key).promise.then(summary => {
     if (!summary?.text?.trim()) return;
     const head = element('summary', 'run-summary-head');
     const when = summary.modified ? new Date(summary.modified * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';

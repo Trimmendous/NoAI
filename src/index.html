@@ -29,9 +29,9 @@
             <a class="brand" href="#home" aria-label="Noai home" data-view="home">
               <span class="wordmark" aria-hidden="true"><span class="wordmark-prompt">&gt;</span>NoA<svg class="wordmark-glyph" viewBox="-20 0 94 100" aria-hidden="true"><g transform="skewX(-11)"><rect class="wordmark-stem" x="6" y="0" width="17" height="100" /><g class="wordmark-cursor"><rect x="23" y="42" width="30" height="15" /><rect x="53" y="0" width="17" height="100" /></g></g></svg></span>
             </a>
-              <div class="version-row"><button id="version-button" class="version-button" type="button" aria-haspopup="dialog" title="What’s new">v0.0.0</button><button id="github-link" class="github-link" type="button" title="Noai on GitHub" aria-label="Noai on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="github-mark" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg></button></div>
+              <div class="version-row"><button id="version-button" class="version-button" type="button" aria-haspopup="dialog" title="What’s new">Version</button><button id="github-link" class="github-link" type="button" title="Noai on GitHub" aria-label="Noai on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="github-mark" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg></button></div>
             </div>
-            <button id="sidebar-collapse" class="icon-button sidebar-collapse" type="button" aria-label="Hide sidebar" title="Hide sidebar (⌘\)" aria-controls="sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg></button>
+            <button id="sidebar-collapse" class="icon-button sidebar-collapse" type="button" aria-label="Hide sidebar" title="Hide sidebar (⌘\)" aria-controls="sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /><path class="sidebar-icon-hide" d="m16 9-3 3 3 3" /><path class="sidebar-icon-show" d="m13 9 3 3-3 3" /></svg></button>
             <button id="sidebar-toggle" class="icon-button sidebar-close" type="button" aria-label="Close sidebar" aria-controls="sidebar" aria-expanded="true">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
             </button>
@@ -60,6 +60,7 @@
           <div class="runtime-row"><span class="status-dot" aria-hidden="true"></span><span id="runtime-label">Connecting to local runtime…</span></div>
         </div>
       </aside>
+      <div class="sidebar-edge" aria-hidden="false"><button id="sidebar-edge" class="sidebar-edge-button" type="button" aria-controls="sidebar" aria-label="Hide sidebar" title="Hide sidebar (⌘\)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="sidebar-icon-hide" d="m14 7-5 5 5 5" /><path class="sidebar-icon-show" d="m10 7 5 5-5 5" /></svg></button></div>
 
       <div class="main-frame">
         <header class="topbar">
@@ -185,7 +186,7 @@
               <div id="models-content"></div>
             </section>
             <section id="view-accounts" class="page-view" aria-labelledby="accounts-title" hidden>
-              <div class="page-heading page-heading-actions"><div><h2 id="accounts-title">Accounts</h2><p>Who you’re signed in as, and how much of each plan is left.</p></div><div class="page-actions"><button id="refresh-accounts" class="secondary-button" type="button">Refresh</button></div></div>
+              <div class="page-heading page-heading-actions"><div><h2 id="accounts-title">Accounts</h2><p>Your plans, and how much of each plan is left.</p></div><div class="page-actions"><button id="refresh-accounts" class="secondary-button" type="button">Refresh</button></div></div>
               <div id="account-list" class="page-list"><div class="content-placeholder"><span class="placeholder-symbol" aria-hidden="true">◌</span><h3>Checking your accounts</h3><p>Connected agents and usage will appear here.</p></div></div>
             </section>
 
@@ -193,6 +194,7 @@
               <div id="home-dashboard">
                 <div class="page-heading page-heading-actions"><div><h2 id="home-title">Dashboard</h2><p>How your agents have been doing, at a glance.</p></div><div class="page-actions"><button id="insight-generate" class="secondary-button" type="button">Insights</button><button id="metrics-refresh" class="secondary-button" type="button">Refresh</button></div></div>
                 <section id="plans-overview" class="plans-overview" aria-label="Your plans and usage limits"></section>
+                <section id="limit-history" class="limit-history" aria-label="Limit history" hidden></section>
                 <section class="metrics-section" aria-labelledby="home-title">
                   <p id="metrics-status" class="metrics-status" role="status">Loading local agent history and Noai activity.</p>
                   <div class="metrics-controls">
@@ -372,6 +374,7 @@
                 <fieldset class="scheduled-choice"><legend>Repeat</legend><label><input type="radio" name="scheduled-repeat" value="once" checked /> One time</label><label><input type="radio" name="scheduled-repeat" value="interval" /> Every interval</label></fieldset>
                 <div id="scheduled-interval-wrap" class="scheduled-interval-wrap" hidden><label class="scheduled-field"><span>Every</span><input id="scheduled-interval" class="text-field" type="number" min="1" step="1" value="1" inputmode="numeric" /></label><label class="scheduled-field"><span>Unit</span><select id="scheduled-interval-unit" class="text-field"><option value="3600">Hours</option><option value="60">Minutes</option><option value="86400">Days</option><option value="1">Seconds</option></select></label></div>
                 <label class="scheduled-field"><span>Job permissions</span><select id="scheduled-permissions" class="text-field"></select><small id="scheduled-permissions-description"></small></label>
+                <label id="scheduled-automatic-approval-control" class="permission-control" hidden><input id="scheduled-automatic-approval" type="checkbox" /><span><strong>Allow automatic approval for this job</strong><small>The agent can approve actions without asking while this job runs unattended.</small></span></label>
                 <label class="permission-control"><input id="scheduled-bypass-permissions" type="checkbox" /><span><strong id="scheduled-bypass-label">Dangerously bypass permissions for Codex</strong><small id="scheduled-bypass-description">Skip tool approvals and the Codex sandbox.</small></span></label>
                 <label class="scheduled-auto-resume"><input id="scheduled-auto-resume" type="checkbox" /> Automatically resume if the agent hits a timed limit</label>
                 <label class="scheduled-auto-resume"><input id="scheduled-worktree" type="checkbox" checked /> Work on a separate copy (git worktree) and let me review the changes in Changes</label><label class="scheduled-auto-resume"><input id="scheduled-off-hours" type="checkbox" /> Only run in off hours <small id="scheduled-off-hours-note"></small></label>

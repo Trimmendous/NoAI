@@ -10,7 +10,7 @@ const full = value => Number(value).toLocaleString();
  */
 export function renderContextMeter(node, context, resumeId) {
   const { used, window, compactions } = context?.sessionId && context.sessionId === resumeId ? context : {};
-  const known = used >= 0 && window > 0;
+  const known = Number.isFinite(used) && used >= 0 && Number.isFinite(window) && window > 0;
   // Shown once the chat has an agent session, so it can be compacted or cleared
   // even when the agent doesn't report how full it is.
   node.hidden = !resumeId && !known && !(compactions > 0);
@@ -32,6 +32,9 @@ export function renderContextMeter(node, context, resumeId) {
     known ? `Context: ${full(used)} of ${full(window)} tokens after the latest reply` : 'Context window not reported',
     compactions != null ? `Compactions in this session: ${full(compactions)}` : '',
   ].filter(Boolean);
+  if (known && used >= 0.8 * window) {
+    lines.push(`About ${full(Math.max(0, window - used))} tokens of headroom at the last reading. Compact before sending a long prompt.`);
+  }
   lines.push('Click to compact or clear');
   node.title = lines.join('\n');
   node.setAttribute('aria-label', lines.join('. '));

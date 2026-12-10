@@ -164,6 +164,7 @@ function renderParts(parts, message = {}) {
 
 /** What a running reply is doing right now, from its latest step. */
 export function workingLabel(message) {
+  if (message.status === 'streaming' && message.queueReason) return message.queueReason;
   if (message.status === 'waiting') {
     const wait = [...(message.parts || [])].reverse().find(part => part.kind === 'notice' && part.tone !== 'resumed');
     return wait?.tone === 'connection' ? 'Connection lost · retrying on its own' : 'Waiting for the usage limit to reset · resumes on its own';

@@ -15,7 +15,7 @@ Usage:
       [--harness codex|claude|gemini|copilot|opencode|antigravity|ollama] [--model MODEL] [--project DIR]
       [--at now|ISO-8601] [--every 30m|2h|1d] [--auto-resume true|false]
       [--permissions workspace-network|workspace-write|read-only|provider-default|auto-review]
-      [--dangerously-bypass-permissions true|false] [--worktree true|false]
+      [--allow-automatic-approval true|false] [--dangerously-bypass-permissions true|false] [--worktree true|false]
       [--dry-run true|false] [--format json|text (dry run only)]
   noai jobs cancel ID
   noai jobs pause ID
@@ -23,15 +23,17 @@ Usage:
   noai jobs runs ID
   noai jobs retry ID [--at ISO-8601]
   noai jobs update-auto-resume ID true|false
+  noai queue [--socket PATH]             Active runs and reasons for waiting
   noai limits [--socket PATH]            Go / Wait / Stop light of each agent
   noai limits go|stop AGENT              Release or hold an agent's jobs
   noai service install [--binary /absolute/path/to/noai]
   noai service start|stop|status|uninstall
 
 Jobs require Noai running in the desktop app or user service (systemd on Linux, launchd on macOS). Job output is JSON for scripting.
-The app runs tasks locally through your installed Codex or Claude CLI.
+The daemon runs jobs through your selected agent. Remote providers may receive job prompts and context.
 New Codex jobs default to sandboxed project writes and network access.
-New Claude jobs default to automatic permission review (requires provider support).
+Claude uses configured permissions and refuses actions that would need prompting.
+Auto-review and Kimi print mode require --allow-automatic-approval true.
 Permission bypass is opt-in for each scheduled job. It gives the selected agent
 unattended access to tools and files, so use it only for tasks you trust.
 
@@ -95,6 +97,10 @@ export function parse(argv) {
     if (args.length) fail(`service ${command} takes no arguments`);
     return { service: command };
   }
+  if (group === 'queue') {
+    if (args.length) fail('queue takes no arguments');
+    return { socketPath, request: { command: 'active_runs' } };
+  }
   if (group === 'limits') {
     if (args.length === 0) return { socketPath, request: { command: 'get_rate_gates' } };
     const [light, harness] = args;
@@ -121,7 +127,7 @@ export function parse(argv) {
   }
   if (command !== 'create') fail(`Unknown jobs command: ${command || '(missing)'}`);
   const options = {};
-  const allowed = new Set(['--title', '--prompt', '--prompt-file', '--harness', '--model', '--project', '--at', '--every', '--auto-resume', '--dangerously-bypass-permissions', '--permissions', '--worktree', '--dry-run', '--format']);
+  const allowed = new Set(['--title', '--prompt', '--prompt-file', '--harness', '--model', '--project', '--at', '--every', '--auto-resume', '--dangerously-bypass-permissions', '--allow-automatic-approval', '--permissions', '--worktree', '--dry-run', '--format']);
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i];
     const value = args[i + 1];
@@ -148,13 +154,22 @@ export function parse(argv) {
     opencode: ['provider-default', 'read-only'],
     antigravity: ['workspace-write', 'auto-review', 'read-only', 'provider-default'],
     ollama: ['provider-default'],
+    qwen: ['workspace-write', 'read-only', 'provider-default'],
+    kimi: ['provider-default'],
+    bedrock: ['provider-default'],
   };
   if (!Object.hasOwn(modes, harness)) fail(`--harness must be one of: ${Object.keys(modes).join(', ')}`);
   const supported = modes[harness];
-  const permissions = options['--permissions'] ?? supported[0];
+  const permissions = options['--permissions'] ?? supported.find(mode => mode !== 'auto-review');
   if (!supported.includes(permissions)) fail(`--permissions for ${harness} must be one of: ${supported.join(', ')}`);
+  const allowAutomaticApproval = options['--allow-automatic-approval'] === undefined ? false : parseBoolean(options['--allow-automatic-approval'], '--allow-automatic-approval');
+  const dangerouslyBypassPermissions = options['--dangerously-bypass-permissions'] === undefined ? false : parseBoolean(options['--dangerously-bypass-permissions'], '--dangerously-bypass-permissions');
+  if ((harness === 'kimi' || permissions === 'auto-review') && !allowAutomaticApproval && !dangerouslyBypassPermissions) {
+    fail('This mode approves actions without asking. Pass --allow-automatic-approval true to use it for this job.');
+  }
   const input = {
     permissions,
+    ...(allowAutomaticApproval ? {allowAutomaticApproval} : {}),
     title: options['--title'],
     prompt,
     harness,
@@ -163,7 +178,7 @@ export function parse(argv) {
     startAt: parseAt(options['--at']),
     intervalSeconds: options['--every'] ? parseInterval(options['--every']) : null,
     autoResume: options['--auto-resume'] === undefined ? true : parseBoolean(options['--auto-resume'], '--auto-resume'),
-    dangerouslyBypassPermissions: options['--dangerously-bypass-permissions'] === undefined ? false : parseBoolean(options['--dangerously-bypass-permissions'], '--dangerously-bypass-permissions'),
+    dangerouslyBypassPermissions,
     worktree: options['--worktree'] === undefined ? false : parseBoolean(options['--worktree'], '--worktree'),
   };
   const dryRun = options['--dry-run'] === undefined ? false : parseBoolean(options['--dry-run'], '--dry-run');
@@ -181,7 +196,7 @@ export function formatPreview(input) {
     `Title: ${value(input.title)}`, `Prompt: ${value(input.prompt)}`,
     `Project: ${input.projectPath ? value(input.projectPath) : 'New folder on real creation'}`,
     `Harness: ${input.harness} · Model: ${value(input.model ?? 'Provider default')}`,
-    `Permissions: ${input.permissions} · Bypass: ${input.dangerouslyBypassPermissions}`,
+    `Permissions: ${input.permissions} · Bypass: ${input.dangerouslyBypassPermissions} · Automatic approval allowed: ${!!input.allowAutomaticApproval}`,
     `Start: ${new Date(input.startAt * 1000).toISOString()}`,
     `Repeat: ${input.intervalSeconds ? `Every ${input.intervalSeconds} seconds (fixed interval, not local-calendar days)` : 'One time'}`,
     `Automatic timed resume: ${input.autoResume}`,

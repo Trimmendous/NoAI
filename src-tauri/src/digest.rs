@@ -163,7 +163,7 @@ pub(crate) fn run_summary(run: &TaskRun) -> Value {
     let mut waits = 0;
     let mut last_error = None;
     let mut last_text = None;
-    for event in &run.events {
+    for event in run.events.iter() {
         match event.kind.as_str() {
             "usage" => {
                 if let Some(usage) = &event.usage {

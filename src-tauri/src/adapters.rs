@@ -26,9 +26,20 @@ impl JobPermissions {
     /// The agent's default job mode (the first it lists).
     pub fn for_harness(harness: &str) -> Self {
         crate::harness::get(harness)
-            .and_then(|harness| harness.permissions().first())
+            .and_then(|harness| {
+                harness
+                    .permissions()
+                    .iter()
+                    .find(|mode| mode.id != Self::AutoReview)
+                    .or_else(|| harness.permissions().first())
+            })
             .map(|mode| mode.id)
             .unwrap_or(Self::ProviderDefault)
+    }
+
+    pub fn requires_unattended_approval(self, harness: &str) -> bool {
+        self == Self::AutoReview
+            || crate::harness::get(harness).is_some_and(|agent| agent.unattended_auto_approves())
     }
 
     pub fn validate(self, harness: &str) -> Result<(), String> {
@@ -76,6 +87,7 @@ pub struct HarnessStatus {
     pub installed: bool,
     /// Job permission modes, the default first.
     pub permissions: &'static [crate::harness::Permission],
+    pub unattended_auto_approves: bool,
     pub bypass_description: &'static str,
     /// Whether chats can ask you to approve this agent's actions.
     pub approvals: bool,
@@ -156,6 +168,7 @@ pub fn status() -> RuntimeStatus {
                 label: harness.label(),
                 installed: path.is_some(),
                 permissions: harness.permissions(),
+                unattended_auto_approves: harness.unattended_auto_approves(),
                 bypass_description: harness.bypass_description(),
                 approvals: harness.approvals(),
                 account: harness.account_guide(),

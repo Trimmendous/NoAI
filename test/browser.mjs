@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 const { chromium } = await import(process.env.NOAI_PLAYWRIGHT_MODULE || 'playwright');
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.NOAI_CHROMIUM || undefined });
 const errors = [];
 const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, colorScheme: 'light' });
 const page = await context.newPage();
+page.setDefaultTimeout(8000);
 page.on('pageerror', error => errors.push(error.message));
 const url = process.env.NOAI_TEST_URL || 'http://127.0.0.1:1420';
 await mkdir('/tmp/noai-check', { recursive: true });
@@ -20,7 +21,7 @@ try {
   await page.locator('#open-settings').click();
   await page.locator('input[name="palette"][value="blue"]').check();
   assert.equal(await page.locator('html').getAttribute('data-palette'), 'blue');
-  await page.locator('input[name="theme"][value="dark"]').check();
+  await page.locator('label:has(input[name="theme"][value="dark"]) .theme-preview').click();
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()), '#111112');
   await page.screenshot({ path: '/tmp/noai-check/dark.png', fullPage: true });
   await page.waitForTimeout(350);
@@ -28,18 +29,14 @@ try {
   await page.locator('#runtime-label').filter({ hasText: 'Desktop preview' }).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   assert.equal(await page.locator('html').getAttribute('data-palette'), 'blue');
-  await page.locator('#header-settings').click(); await page.locator('#theme-options input[value="light"]').check();
+  await page.locator('#header-settings').click(); await page.locator('#theme-options label:has(input[value="light"]) .theme-preview').click();
   await page.locator('#open-settings').click();
   await page.locator('input[name="palette"][value="sage"]').check();
   await page.screenshot({ path: '/tmp/noai-check/light.png', fullPage: true });
   await page.locator('button[data-view="accounts"]').click();
-  assert.equal(await page.locator('.account-card').count(), 6);
-  assert.match(await page.locator('#account-list').innerText(), /unavailable|Unavailable/);
+  assert.equal(await page.locator('.account-card').count(), 2);
+  assert.match(await page.locator('#account-list').innerText(), /Open the desktop app to check this account/);
   await page.locator('button[data-view="chat"]').click();
-  await page.locator('#model-select').selectOption('__custom__');
-  await page.locator('#custom-model-input').fill('my-supported-model');
-  await page.locator('#model-save').click();
-  assert.equal(await page.locator('#model-select').inputValue(), 'my-supported-model');
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.locator('[data-action="toggle-sidebar"]').click();
@@ -96,6 +93,7 @@ try {
         ]};
         if (command === 'get_harness_models') return [{ id: 'fixture-model', label: 'Fixture model' }];
         if (command === 'get_provider_usage') return [{ id: 'codex', label: 'Codex', accountLabel: 'Fixture account', plan: 'Fixture plan', source: 'provider', status: 'available', fetchedAt: 1000, windows: [{ label: 'Session', usedPercent: 42, resetsAt: 2100000000 }] }];
+        if (command === 'get_rate_gates') return {};
         if (command === 'get_resume_jobs') return structuredClone(window.testJobs);
         if (command === 'cancel_resume_job') {
           const job = window.testJobs.find(job => job.id === args.jobId);
@@ -114,6 +112,7 @@ try {
     };
   });
   const chat = await native.newPage();
+  chat.setDefaultTimeout(8000);
   chat.on('pageerror', error => errors.push(error.message));
   await chat.goto(url);
   await chat.locator('button[data-view="chat"]').click();
@@ -125,6 +124,11 @@ try {
   await chat.waitForFunction(() => window.testRequests.length === 1);
   assert.match(await chat.evaluate(() => window.testRequests[0].projectPath), /^\/home\/fixture\/.noai\/[0-9a-f-]{36}$/);
   assert.equal(await chat.evaluate(() => window.testRequests[0].dangerouslyBypassPermissions), true);
+  const queueLabel = chat.locator('.message-working-label');
+  await chat.evaluate(() => window.testEmit({ ...window.testRequests[0], type: 'queued', text: 'Waiting for fixture capacity.' }));
+  await queueLabel.filter({ hasText: 'Waiting for fixture capacity.' }).waitFor();
+  await chat.evaluate(() => window.testEmit({ ...window.testRequests[0], type: 'admitted' }));
+  await queueLabel.filter({ hasText: 'Starting' }).waitFor();
   assert.equal(await chat.locator('#chat-bypass-permissions').isDisabled(), true);
   await chat.evaluate(() => {
     const req = window.testRequests[0];
@@ -196,7 +200,7 @@ try {
   await chat.locator('button[data-view="accounts"]').click();
   await chat.locator('.account-card').filter({ hasText: 'Fixture plan' }).waitFor();
   assert.equal(await chat.locator('.account-card .account-bar-track').getAttribute('aria-label'), 'Session: 42% used');
-  await chat.locator('.account-card').filter({ hasText: 'Cursor' }).locator('.plan-button').click();
+  await chat.locator('.account-card').filter({ hasText: 'Cursor' }).getByRole('button', { name: 'Change name', exact: true }).click();
   await chat.locator('#edit-input').fill('My plan');
   await chat.locator('#edit-confirm').click();
   await chat.locator('.account-card').filter({ hasText: 'My plan · user set' }).waitFor();
@@ -257,8 +261,15 @@ try {
   await chat.locator('#scheduled-title-input').fill('Recurring review edited');
   await chat.locator('#scheduled-prompt').fill('Updated prompt');
   await chat.locator('#scheduled-harness').selectOption('claude');
+  assert.equal(await chat.locator('#scheduled-permissions').inputValue(), 'provider-default');
+  await chat.locator('#scheduled-permissions').selectOption('auto-review');
+  const consent = chat.locator('#scheduled-automatic-approval');
+  assert.equal(await consent.isChecked(), false);
+  assert.equal(await consent.evaluate(input => input.validity.valueMissing), true);
+  await consent.check();
   await chat.locator('#scheduled-model').selectOption('__custom__');
   await chat.locator('#scheduled-custom-model').fill('edited-model');
+  await chat.locator('input[name="scheduled-start"][value="later"]').check();
   await chat.locator('#scheduled-time').fill(localTime);
   await chat.locator('#scheduled-interval-unit').selectOption('1');
   await chat.locator('#scheduled-interval').fill('90');
@@ -269,6 +280,7 @@ try {
   const edited = await chat.evaluate(() => window.testTasks.find(task => task.title === 'Recurring review edited'));
   assert.equal(edited.prompt, 'Updated prompt'); assert.equal(edited.harness, 'claude'); assert.equal(edited.model, 'edited-model');
   assert.equal(edited.permissions, 'auto-review');
+  assert.equal(edited.allowAutomaticApproval, true);
   assert.equal(edited.intervalSeconds, 90); assert.equal(edited.projectPath, '/tmp/edited-project'); assert.equal(edited.autoResume, false);
   await chat.locator('#job-content').getByRole('button', {name:'Edit', exact:true}).click();
   assert.equal(await chat.locator('#scheduled-custom-model').inputValue(), 'edited-model');
@@ -279,7 +291,7 @@ try {
   assert.equal(await chat.locator('#scheduled-permissions').inputValue(), 'workspace-write');
   await chat.locator('#scheduled-prompt').fill('Edited one-off prompt');
   await chat.locator('#scheduled-submit').click();
-  await chat.locator('#scheduled-form-status').filter({hasText:'Changes saved.'}).waitFor();
+  await chat.locator('#scheduled-dialog').waitFor({state:'hidden'});
   assert.equal(await chat.evaluate(() => window.testTasks.find(task => task.title === 'Tomorrow one time').prompt), 'Edited one-off prompt');
   await chat.locator('#job-content').getByRole('button', {name:'Edit', exact:true}).click();
   assert.equal(await chat.locator('#scheduled-permissions').inputValue(), 'workspace-write');
@@ -326,17 +338,17 @@ try {
   await chat.locator('.job-filter.is-scheduled').click();
   const list = chat.locator('#scheduled-list');
   await list.locator('.scheduled-status').filter({hasText:'Waiting for reset'}).waitFor();
-  assert.equal(await list.locator('.job-table-row').count(), 3);
+  assert.equal(await list.locator('.job-table-row').count(), 2);
   assert.match(await list.innerText(), /Needs attention/);
   await chat.locator('.job-filter.is-attention').click();
   assert.equal(await chat.locator('#scheduled-list .job-table-row').count(), 2);
   await chat.locator('.job-filter.is-completed').click();
-  // 30 finished jobs: 20 on the first page, 10 on the second.
+  // 30 completed jobs and one failed job.
   assert.equal(await list.locator('.job-table-row').count(), 20);
   assert.match(await list.innerText(), /Succeeded/);
-  assert.match(await chat.locator('.job-pager').innerText(), /1–20 of 30/);
+  assert.match(await chat.locator('.job-pager').innerText(), /1–20 of 31/);
   await chat.locator('.job-pager').getByRole('button', {name:'Next ›'}).click();
-  assert.equal(await list.locator('.job-table-row').count(), 10);
+  assert.equal(await list.locator('.job-table-row').count(), 11);
   await chat.locator('#job-search').fill('Finished 7');
   assert.equal(await list.locator('.job-table-row').count(), 1);
   assert.equal(await chat.locator('.job-pager').count(), 0);
@@ -362,7 +374,7 @@ try {
   assert.equal(await sessionStats.locator('.session-stats-grid > div').filter({has:chat.getByText('Cached input', {exact:true})}).locator('dd').innerText(), '30');
   await chat.screenshot({path:'/tmp/noai-check/job-detail.png', fullPage:true});
   await chat.getByRole('button', {name:'Open conversation', exact:true}).click();
-  await chat.locator('.job-message details summary').filter({hasText:'Tool activity'}).click();
+  await chat.locator('.job-message details summary').filter({hasText:'Read'}).click();
   await chat.screenshot({path:'/tmp/noai-check/job-conversation.png', fullPage:true});
   await chat.locator('#job-conversation-back').click();
   await chat.locator('#job-back').click();
@@ -371,7 +383,7 @@ try {
     window.testJobs.push({runId:'Recurring waiting-run', status:'running'});
   });
   await chat.locator('#scheduled-refresh').click();
-  await recurringSection.locator('.scheduled-status').filter({hasText:'Running'}).waitFor();
+  await jobRow('Recurring waiting').locator('.scheduled-status').filter({hasText:'Running'}).waitFor();
   await chat.evaluate(() => {
     window.testJobs.find(job => job.runId === 'Recurring waiting-run').status = 'waiting';
     window.testTasks = window.testTasks.filter(task => !task.title.startsWith('Finished'));
@@ -380,7 +392,7 @@ try {
   await chat.locator('.job-filter.is-attention').click();
   await jobRow('Failed check').click();
   await chat.locator('#job-content').getByRole('button', {name:'Retry',exact:true}).click();
-  await chat.locator('#job-content').getByText('Retry scheduled',{exact:true}).waitFor();
+  await chat.locator('#job-content').getByText(/Retry scheduled/).first().waitFor();
   assert.equal(await chat.locator('#job-content').getByRole('button',{name:'Retry',exact:true}).count(),0);
   const retried = await chat.evaluate(() => window.testTasks.find(task=>task.id==='Failed check'));
   assert.ok(retried.nextRunAt >= Date.now()/1000+55);
@@ -409,7 +421,7 @@ try {
   await chat.screenshot({path:'/tmp/noai-check/activity-metrics.png',fullPage:true});
   await chat.locator('button[data-view="jobs"]').click();
   await chat.locator('#open-settings').click();
-  await chat.locator('input[name="theme"][value="dark"]').check();
+  await chat.locator('label:has(input[name="theme"][value="dark"]) .theme-preview').click();
   await chat.locator('input[name="palette"][value="graphite"]').check();
   await chat.locator('button.nav-item[data-view="jobs"]').click();
   await chat.locator('.main-content').evaluate(node => { node.scrollTop = 0; });

@@ -1,3 +1,4 @@
+import { hostedLine, makersLine } from '../core/model-vendor.js';
 import { element } from './dom.js';
 import { agentColor, agentLogo, agentTile } from './ui.js';
 
@@ -288,7 +289,7 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
       }
       const facts = [agent.version ? `Version ${agent.version}` : '', agent.path].filter(Boolean).join(' · ');
       return [
-        head(agent.label, `${models.length} model${models.length === 1 ? '' : 's'} · ${used} used lately`),
+        head(agent.label, `${models.length} model${models.length === 1 ? '' : 's'} · ${used} used lately${makersLine(agent, models) ? ` · ${makersLine(agent, models)}` : ''}`),
         stat(total ? compact(total) : '0', 'tokens in the last 30 days'),
         list,
         ...(facts ? [element('p', 'flock-facts', facts)] : []),
@@ -318,6 +319,7 @@ export function renderFlocks(flocks, { reducedMotion = false, onChat = null } = 
     }
     const pills = element('div', 'flock-pills');
     pills.append(element('span', `flock-pill${model.used ? ' is-active' : ''}`, model.used ? 'Used lately' : 'Not used lately'), element('span', 'flock-pill', from));
+    if (hostedLine(agent, model)) pills.append(element('span', 'flock-pill', hostedLine(agent, model)));
     return [
       head(model.label || model.id, agent.label),
       pills,

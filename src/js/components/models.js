@@ -4,6 +4,7 @@ import { normalizeMetrics } from '../core/metrics.js';
 import { agentColor, agentLogo, filterTiles, group, pill, row } from './ui.js';
 import { renderFlocks } from './model-flocks.js';
 import { renderSolar } from './model-solar.js';
+import { byVendor, hostVendor } from '../core/model-vendor.js';
 
 const LAST_LISTED = 'noai.lastListedModels';
 
@@ -227,7 +228,7 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
     if (models.length) card.append(caption);
     fragment.append(card);
 
-    const rows = [...models].sort((a, b) => (usageFor.get(b.id) || 0) - (usageFor.get(a.id) || 0)).map(model => {
+    const toRow = model => {
       const used = usageFor.get(model.id) || 0;
       const from = { agent: `Listed by ${label}`, saved: `Last listed by ${label}${model.savedAt ? ` on ${new Date(model.savedAt * 1000).toLocaleDateString()}` : ''} (it couldn’t list models just now)`, settings: `From your ${label} settings`, history: 'Seen in your history', noai: 'Added by you in Noai' }[model.source] || '';
       return row({
@@ -235,8 +236,13 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
         subtitle: [model.label && model.label !== model.id ? model.id : '', from].filter(Boolean).join(' · '),
         trailing: [used ? `${compact(used)} tokens · 30 days` : pill('Not used lately')],
       });
-    });
-    if (rows.length) fragment.append(group(`${label} models`, rows));
+    };
+    // A host serving several makers' models shows them nested: "Antigravity › Anthropic".
+    const sorted = [...models].sort((a, b) => (usageFor.get(b.id) || 0) - (usageFor.get(a.id) || 0));
+    const makers = byVendor(sorted);
+    if (makers.length > 1 || (makers[0] && makers[0].vendor.id && makers[0].vendor.id !== hostVendor(agent.id))) {
+      for (const { vendor, models: own } of makers) fragment.append(group(`${label} › ${vendor.label}`, own.map(toRow)));
+    } else if (sorted.length) fragment.append(group(`${label} models`, sorted.map(toRow)));
     const details = [agent.version ? `Version ${agent.version}` : '', agent.path || ''].filter(Boolean).join(' · ');
     if (details) fragment.append(element('p', 'ui-footnote', details));
     view.replaceChildren(fragment);

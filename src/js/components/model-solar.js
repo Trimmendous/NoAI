@@ -1,3 +1,4 @@
+import { hostedLine, makersLine } from '../core/model-vendor.js';
 import { element } from './dom.js';
 import { agentColor, agentLogo, agentTile } from './ui.js';
 
@@ -200,7 +201,8 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
     head.append(agentTile(agent.id, agent.label, 'solar-tile'));
     const copy = element('div', 'solar-title');
     const usedCount = layout.filter(item => item.used).length;
-    copy.append(element('strong', '', agent.label), element('span', '', `${models.length} model${models.length === 1 ? '' : 's'} · ${usedCount} used lately`));
+    const makers = makersLine(agent, models);
+    copy.append(element('strong', '', agent.label), element('span', '', `${models.length} model${models.length === 1 ? '' : 's'} · ${usedCount} used lately${makers ? ` · ${makers}` : ''}`));
     head.append(copy);
     const details = element('div', 'solar-details');
     details.hidden = true;
@@ -236,7 +238,7 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
     // A strip under the sky (it never covers the planets): name and usage,
     // the model ID to copy, Chat, and close.
     const title = element('div', 'solar-details-title');
-    title.append(element('strong', '', model.label || model.id), element('span', '', [item.used ? `${compact(model.used)} tokens in 30 days · ${Math.round(total ? model.used / total * 100 : 0)}% of ${agent.label}` : 'Not used lately', from].filter(Boolean).join(' · ')));
+    title.append(element('strong', '', model.label || model.id), element('span', '', [item.used ? `${compact(model.used)} tokens in 30 days · ${Math.round(total ? model.used / total * 100 : 0)}% of ${agent.label}` : 'Not used lately', from, hostedLine(agent, model)].filter(Boolean).join(' · ')));
     const id = element('div', 'solar-details-id');
     const code = element('code', '', model.id);
     const copy = element('button', 'text-button', 'Copy');

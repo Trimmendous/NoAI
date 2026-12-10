@@ -3,13 +3,15 @@ import { listLocalSessions, getLocalSession, findLocalSession, editScheduledTask
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
 import { waitKind, WAIT_TEXT, clockTime } from './core/waits.js';
 import { chatStats, chatStatsLabel } from './core/chat-stats.js';
+import { initLimitHistory } from './components/limit-history.js';
+import { limitHistory } from './core/limit-history.js';
 import { extendChain, foldRecords } from './core/session-chain.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { initInsights } from './components/insights.js';
 import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval, printPage } from './services/bridge.js';
 import { initChatList } from './components/chat-list.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
-import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT, PART_TEXT_LIMIT } from './core/state.js';
+import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT } from './core/state.js';
 import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel, setHarnesses } from './core/catalog.js';
 import { initTheme } from './core/theme.js';
 import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate } from './services/bridge.js';
@@ -48,7 +50,7 @@ import { CHANGELOG, VERSION } from './core/changelog.js';
 import { applyAccessibility, readAccessibility, ACCESSIBILITY_DEFAULTS } from './core/accessibility.js';
 import { setLinkHandler, renderMarkdown } from './components/markdown.js';
 setLinkHandler(url => openWebLink(url).catch(error => toast(String(error.message || error), 'error')));
-import { recoverJobMessage } from './core/recovery.js';
+import { addPart, recoverJobMessage } from './core/recovery.js';
 
 const $ = (selector) => document.querySelector(selector);
 const native = isNative();
@@ -457,11 +459,21 @@ async function refreshUsage() {
   $('#refresh-accounts').disabled = true;
   try {
     [usage, gates] = await Promise.all([providerUsage(), getRateGates().catch(() => gates)]);
-    lastUsageCheck = Date.now(); plans?.render(usage);
+    lastUsageCheck = Date.now(); plans?.render(usage); void drawLimitHistory();
   }
   catch (error) { toast(`Could not refresh usage: ${String(error)}`, 'error'); }
   finally { checkingUsage = false; $('#refresh-accounts').disabled = false; render(); }
 }
+
+// Dashboard → Limit history: each limit's windows, with tokens from local history.
+const limitHistoryPanel = initLimitHistory($('#limit-history'));
+async function drawLimitHistory() {
+  const history = limitHistory();
+  let rows = [];
+  try { rows = normalizeMetrics((await chatMetrics()).records || []); } catch { /* bars still show the share used */ }
+  limitHistoryPanel.render(history, rows);
+}
+void drawLimitHistory();
 
 // Go / Stop for one agent's jobs. Go also starts the jobs its light was holding.
 async function changeGate(harness, light) {
@@ -552,14 +564,6 @@ function toolLabel(text) {
   return detail ? `${name}: ${detail.length > 120 ? `${detail.slice(0, 119)}…` : detail}` : name;
 }
 
-/** Adds one step to a reply's parts; text joins the text right before it. */
-function addPart(parts = [], kind, text, joiner = '', isError = false) {
-  const clipped = kind !== 'text' && text.length > PART_TEXT_LIMIT ? `${text.slice(0, PART_TEXT_LIMIT - 1)}…` : text;
-  const last = parts.at(-1);
-  if (kind === 'text' && last?.kind === 'text') return [...parts.slice(0, -1), { ...last, text: `${last.text}${joiner}${clipped}` }];
-  return [...parts, { kind, text: clipped, ...(isError ? { isError: true } : {}) }].slice(-PART_LIMIT);
-}
-
 function onRunEvent(event) {
   if (view === 'home' && !metricsTimer) metricsTimer = setTimeout(() => { metricsTimer = null; void metricsPanel.refresh(); }, 500);
   let run = runs.get(event.runId);
@@ -572,7 +576,12 @@ function onRunEvent(event) {
   }
   if (!run || run.conversationId !== event.conversationId) { void refreshJobs(); return; }
   if (event.eventId) updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, lastEventId: event.eventId } : message) }));
-  if (event.type === 'waiting') {
+  if (event.type === 'queued' || event.type === 'admitted') {
+    const queueReason = event.type === 'queued' ? event.text : null;
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(
+      message => message.id === run.messageId ? { ...message, queueReason } : message,
+    ) }));
+  } else if (event.type === 'waiting') {
     run.waiting = true;
     run.scheduled = true;
     run.retryAt = event.retryAt;
@@ -994,10 +1003,15 @@ function setSidebarCollapsed(collapsed) {
   button.setAttribute('aria-expanded', String(!collapsed));
   button.setAttribute('aria-label', collapsed ? 'Show sidebar' : 'Hide sidebar');
   button.title = `${collapsed ? 'Show' : 'Hide'} sidebar (⌘\\)`;
+  const edge = $('#sidebar-edge');
+  edge.setAttribute('aria-expanded', String(!collapsed));
+  edge.setAttribute('aria-label', collapsed ? 'Show sidebar' : 'Hide sidebar');
+  edge.title = button.title;
   try { localStorage.setItem('noai.sidebarCollapsed', collapsed ? '1' : ''); } catch { /* not kept */ }
 }
 try { setSidebarCollapsed(localStorage.getItem('noai.sidebarCollapsed') === '1'); } catch { setSidebarCollapsed(false); }
 $('#sidebar-collapse').addEventListener('click', () => setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed')));
+$('#sidebar-edge').addEventListener('click', () => setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed')));
 // Icon-only items still say what they are on hover.
 document.querySelectorAll('#sidebar .nav-item').forEach(item => { if (!item.title) item.title = item.textContent.trim(); });
 
@@ -1051,7 +1065,7 @@ async function showBuilds() {
       button.addEventListener('click', async () => {
         if (!release.asset) { void openWebLink(release.url).catch(error => toast(String(error), 'error')); return; }
         button.disabled = true; button.textContent = 'Downloading…';
-        try { const path = await installUpdate(release.asset.url, release.asset.name); button.textContent = 'Opened'; toast(`Saved to ${path} and opened. Follow the installer, then restart Noai.`); }
+        try { const path = await installUpdate(release.asset.id); button.textContent = 'Opened'; toast(`Saved to ${path} and opened. Follow the installer, then restart Noai.`); }
         catch (error) { button.disabled = false; button.textContent = newer ? `Update to ${release.latest}` : 'Install'; toast(`Update failed: ${String(error)}`, 'error'); }
       });
       item.append(button);
@@ -1113,7 +1127,7 @@ $('#update-install').addEventListener('click', async () => {
   $('#update-install').disabled = true;
   $('#update-status').textContent = `Downloading ${update.asset.name}…`;
   try {
-    const path = await installUpdate(update.asset.url, update.asset.name);
+    const path = await installUpdate(update.asset.id);
     $('#update-status').textContent = `Saved to ${path} and opened. Follow the installer, then restart Noai.`;
     $('#update-install').textContent = 'Opened';
   } catch (error) {
@@ -1339,7 +1353,8 @@ function drawAccount() {
   if (!provider) return;
   const snapshot = usage.find(item => item.id === provider.id);
   $('#account-title').textContent = `${provider.label} account`;
-  $('#account-identity').textContent = [snapshot?.accountLabel ? `Signed in as ${snapshot.accountLabel}` : 'Account not reported', snapshot?.plan].filter(Boolean).join(' · ');
+  // The plan only: never an email or account name.
+  $('#account-identity').textContent = snapshot?.plan ? `Plan: ${snapshot.plan}` : '';
   const origin = snapshot ? [snapshot.detail, snapshot.source === 'provider' ? 'From the provider' : snapshot.source, snapshot.fetchedAt ? `checked ${new Date(snapshot.fetchedAt * 1000).toLocaleString()}` : ''].filter(Boolean).join(' · ') : '';
   const sections = [...(snapshot?.setup ? [{ title: snapshot.setup.title, summary: snapshot.setup.summary, steps: snapshot.setup.steps }] : []), ...provider.account, ...(origin ? [{ title: 'Where these numbers come from', summary: origin, steps: [] }] : [])];
   if (provider.harness && !provider.installed) sections.unshift({ title: 'Not installed', summary: `Noai can\u2019t find the ${provider.label} command on this computer. Install it, then press Check again.`, steps: [] });
@@ -1617,7 +1632,7 @@ function dock(id) {
   void closeChatWindow(id).catch(() => {});
 }
 if (native) {
-  await listenChatWindows(async ({ id, action, prompt, runId, requestId, option }) => {
+  await listenChatWindows(async ({ id, action, prompt, runId, requestId, option, title }) => {
     if (!detachedChats.has(id)) return;
     const conversation = store.getState().conversations.find(item => item.id === id);
     if (action === 'ready') { detachedChats.set(id, ''); syncChatWindows(); }
@@ -1630,6 +1645,7 @@ if (native) {
     else if (action === 'approve' && typeof runId === 'string' && option && typeof option.id === 'string') await answerApproval(runId, requestId, option).catch(() => {});
     else if (action === 'clear' && !running(id)) freshSession(id, 'Context cleared. The agent starts fresh from the next message.'); // confirmed in that window
     else if (action === 'dock') { dock(id); workspace?.splitFocused('right', id); }
+    else if (action === 'rename' && conversation && typeof title === 'string' && title.trim()) updateConversation(id, item => ({ ...item, title: title.replace(/\s+/g, ' ').trim().slice(0, 120) }));
   }, id => { if (detachedChats.delete(id)) render(); });
 }
 
@@ -1692,7 +1708,7 @@ try {
     const message = conversation?.messages.find(message => message.runId === item.runId && message.role === 'assistant');
     if (message && !runs.has(item.runId)) {
       runs.set(item.runId, { ...item, messageId:message.id, harness:conversation.harness });
-      updateConversation(conversation.id, chat => ({...chat, messages:chat.messages.map(saved => saved.id === message.id ? {...saved,status:'streaming'} : saved)}));
+      updateConversation(conversation.id, chat => ({...chat, messages:chat.messages.map(saved => saved.id === message.id ? {...saved,status:'streaming',queueReason:item.queueReason || null} : saved)}));
     }
   }
   await connectEvents();

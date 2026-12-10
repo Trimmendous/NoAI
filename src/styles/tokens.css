@@ -175,6 +175,9 @@
   --agent-qwen: #615ced;
   --agent-kimi: #1783ff;
   --agent-bedrock: #ff9900;
+  --agent-grok: #5b5b66;
+  --agent-pi: #c2410c;
+  --agent-omp: #db2777;
   /* Models › Solar: deep space in both themes, a warm sun, and planet colours
      (decoration only; brightness carries used / not used). */
   --space-deep: #05060f;
