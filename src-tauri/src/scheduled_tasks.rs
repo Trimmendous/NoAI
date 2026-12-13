@@ -950,18 +950,20 @@ impl ScheduledTasks {
 
     /// Takes back a claimed run that hasn't started (the usage budget held it):
     /// the job goes back on the schedule at `until` and says why.
-    pub fn defer(&self, run_id: &str, until: u64, reason: &str) -> Result<Option<Task>, String> {
+    pub fn defer(&self, request: &RunRequest, until: u64, reason: &str) -> Result<Option<Task>, String> {
+        let run_id = request.run_id.as_str();
         self.update(|journal| {
             let Some(index) = journal.runs.iter().position(|run| run.run_id == run_id) else {
                 return Ok(None);
             };
-            let run = journal.runs.remove(index);
-            let Some(task) = journal.tasks.iter_mut().find(|task| task.id == run.task_id) else {
+            let Some(task) = journal.tasks.iter_mut().find(|task| task.id == journal.runs[index].task_id) else {
                 return Ok(None);
             };
             if task.status != "running" || task.last_run_id.as_deref() != Some(run_id) {
                 return Ok(None);
             }
+            journal.runs.remove(index);
+            task.pending_resume_id.clone_from(&request.resume_id);
             task.status = "scheduled".into();
             task.next_run_at = Some(until.max(now()));
             task.last_run_id = journal
@@ -1834,6 +1836,14 @@ mod tests {
             .unwrap()
             .remove(0)
             .1;
+        let recheck = queued.next_run_at.unwrap() + 1800;
+        assert!(store.defer(&request, recheck, "Stale hold").unwrap().is_none());
+        assert_eq!(store.runs(&task.id).unwrap().len(), 2);
+        store.defer(&resumed, recheck, "Waiting for capacity").unwrap().unwrap();
+        drop(store);
+        let store = ScheduledTasks::open_in_dir(&dir).unwrap();
+        assert!(store.claim_due(recheck - 1).unwrap().is_empty());
+        let resumed = store.claim_due(recheck).unwrap().remove(0).1;
         assert_eq!(
             resumed.resume_id.as_deref(),
             Some("original-provider-session")

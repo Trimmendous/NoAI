@@ -1,5 +1,6 @@
 import { element } from './dom.js';
 import { createMessageRenderer } from './messages.js';
+import { attachScrollJump } from './scroll-jump.js';
 
 // Chat workspace: open chats as tabs, shown in panes that can be split
 // side by side or top and bottom, again and again. The focused pane is the
@@ -223,6 +224,7 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
     const messages = element('div', 'messages pane-messages');
     messages.setAttribute('role', 'log');
     renderers.set(node.id, { el, head, title, body, messages, render: createMessageRenderer(messages) });
+    attachScrollJump(messages, { host: el }).update();
     return el;
   }
 

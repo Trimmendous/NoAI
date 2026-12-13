@@ -19,7 +19,7 @@ struct Pool {
     #[serde(skip)]
     active: usize,
     #[serde(skip)]
-    eligible_at: Option<Instant>,
+    eligible_at: Option<(Instant, SystemTime)>,
 }
 
 struct Ticket {
@@ -75,7 +75,7 @@ impl Admission {
                 let elapsed = wall.duration_since(*last).unwrap_or_default();
                 let remaining =
                     Duration::from_secs(pool.spacing_seconds.into()).saturating_sub(elapsed);
-                pool.eligible_at = Some(now + remaining);
+                pool.eligible_at = Some((now + remaining, wall + remaining));
             }
         }
         Ok(Self {
@@ -114,15 +114,15 @@ impl Admission {
                     pool.name
                 ));
             }
-            if let Some(deadline) = pool.eligible_at {
-                if deadline > now && latest.is_none_or(|(previous, _)| deadline > previous) {
-                    latest = Some((deadline, &pool.name));
+            if let Some((deadline, wall)) = pool.eligible_at {
+                if deadline > now && latest.is_none_or(|(previous, _, _)| deadline > previous) {
+                    latest = Some((deadline, wall, &pool.name));
                 }
             }
         }
-        latest.map(|(deadline, name)| {
-            let seconds = (deadline - now).as_secs_f64().ceil();
-            format!("Waiting for {name} launch spacing. Eligible in {seconds:.0}s.")
+        latest.map(|(_, wall, name)| {
+            let at: chrono::DateTime<chrono::Local> = wall.into();
+            format!("Waiting for {name} launch spacing. Eligible at {}.", at.format("%Y-%m-%d %H:%M:%S %Z"))
         })
     }
 
@@ -171,10 +171,14 @@ impl Admission {
         } else {
             0
         };
+        let wall = SystemTime::now();
         for index in &ticket.pools {
             let pool = &mut self.pools[*index];
             pool.active += 1;
-            pool.eligible_at = Some(now + Duration::from_secs(pool.spacing_seconds.into()));
+            pool.eligible_at = {
+                let spacing = Duration::from_secs(pool.spacing_seconds.into());
+                Some((now + spacing, wall + spacing))
+            };
         }
         Ok(ticket.pools)
     }
@@ -224,7 +228,9 @@ mod tests {
         queue.enqueue("next", "a", None, true);
         assert!(queue.claim("next", now).unwrap_err().contains("Start time unknown"));
         queue.release(lease);
-        assert!(queue.claim("next", now).unwrap_err().contains("Eligible in 10s"));
+        let reason = queue.claim("next", now).unwrap_err();
+        assert!(reason.contains("long launch spacing. Eligible at"));
+        assert_eq!(reason, queue.claim("next", now + Duration::from_secs(4)).unwrap_err());
     }
 
     #[test]
@@ -254,7 +260,7 @@ mod tests {
         assert!(q.claim("two", now).unwrap_err().contains("capacity"));
         assert!(q.claim("three", now).is_ok());
         q.release(first);
-        assert!(q.claim("two", now).unwrap_err().contains("5s"));
+        assert!(q.claim("two", now).unwrap_err().contains("model launch spacing"));
         assert!(q.claim("two", now + Duration::from_secs(5)).is_ok());
     }
 }

@@ -18,7 +18,7 @@ else if (process.argv.includes('app-server')) {
     const req = JSON.parse(line); if (!req.id) continue;
     let result = {};
     if(req.method==='account/read') result={account:{type:'chatgpt',email:'fixture@example.test',planType:'plus'}};
-    if(req.method==='account/rateLimits/read') result={accountId:'smoke-account',rateLimits:{primary:{usedPercent:0,resetsAt:0}}};
+    if(req.method==='account/rateLimits/read') result={accountId:'smoke-account',rateLimits:{primary:{usedPercent:85,resetsAt:Math.floor(Date.now()/1000)+3600}}};
     if(req.method==='model/list') result={data:[{id:'fixture',model:'fixture',displayName:'Local fixture'}]};
     console.log(JSON.stringify({id:req.id,result}));
   }
@@ -49,6 +49,11 @@ else {
 }
 `, {mode:0o755});
 const dataDir = path.join(root,'data','dev.noai.desktop');
+await mkdir(dataDir, {recursive:true});
+const poolsFile = path.join(dataDir, 'admission-pools.json');
+await writeFile(poolsFile, JSON.stringify([
+  {name:'Recovery fixture', harnesses:['codex'], model:'recovery', spacingSeconds:3600},
+]));
 const env = {...process.env, NOAI_DATA_DIR:dataDir, PATH:`${fixtures}:${process.env.PATH}`, NOAI_FIXTURE_ARGS:path.join(root,'argv.jsonl')};
 delete env.OPENROUTER_API_KEY;
 delete env.DISPLAY;
@@ -175,7 +180,7 @@ try {
   await writeFile(path.join(repo,'connection-fixture'),'fixture\n');
   await git('add','connection-fixture');
   await git('commit','-m','Fixture baseline');
-  const offline = await command('jobs','create','--title','Connection recovery fixture','--prompt','WAIT_FOR_CONNECTION','--project',repo,'--at','now','--worktree','true');
+  const offline = await command('jobs','create','--title','Connection recovery fixture','--prompt','WAIT_FOR_CONNECTION','--model','recovery','--project',repo,'--at','now','--worktree','true');
   const disconnected = await until(async () => {
     const attempt = (await command('jobs','runs',offline.id))[0];
     const waiting = attempt?.events.find(event => event.type === 'waiting');
@@ -191,10 +196,33 @@ try {
     return response.ok && response.data.find(job => job.status === 'waiting' && job.runId === disconnected.runId);
   });
   assert.equal(pending.retryAt, disconnected.retryAt);
+  async function setReserve(reservePercent) {
+    const result = await sendRequest(socket, {command:'set_automation', input:{reservePercent}});
+    assert.ok(result.ok, result.error);
+  }
+  await setReserve(20);
   assert.equal((await sendRequest(socket, {command:'retry_resume_job',job_id:pending.id})).ok,true);
+  const held = await until(async () => {
+    const response = await sendRequest(socket, {command:'resume_jobs'});
+    return response.data?.find(job => job.id === pending.id && job.status === 'waiting' && job.reason.includes('usage budget'));
+  });
+  assert.equal(held.attempts, pending.attempts);
+  assert.ok(held.retryAt > disconnected.retryAt);
+  await setReserve(null);
+  assert.equal((await sendRequest(socket, {command:'retry_resume_job',job_id:pending.id})).ok,true);
+  await until(async () => (await command('jobs','runs',offline.id))[0]?.events.some(
+    event => event.type === 'queued' && event.text.includes('Recovery fixture')
+  ));
+  const launchesBefore = (await readFile(env.NOAI_FIXTURE_ARGS, 'utf8')).trim().split('\n').length;
+  await stopDaemon(app);
+  await writeFile(poolsFile, '[]');
+  app = startDaemon();
   await until(async () => (await command('jobs','list')).find(item => item.id === offline.id && item.status === 'completed'));
   const offlineRuns = await command('jobs','runs',offline.id);
   assert.equal(offlineRuns.length,1);
+  const newLaunches = (await readFile(env.NOAI_FIXTURE_ARGS, 'utf8')).trim().split('\n').slice(launchesBefore);
+  assert.equal(newLaunches.length, 1);
+  assert.ok(JSON.parse(newLaunches[0]).args.includes('fixture-session'));
   assert.ok(offlineRuns[0].events.some(event => event.type === 'resumed'));
   assert.ok(offlineRuns[0].events.some(event => event.type === 'text' && event.text === 'Native fixture completed safely.'));
   const changes = await until(async () => {

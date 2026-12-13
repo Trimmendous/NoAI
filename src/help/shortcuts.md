@@ -2,6 +2,7 @@
 
 | Keys | What it does |
 |---|---|
+| ⌘F | Find text on the current page or in the current chat window |
 | ⌘K | Command palette: jump to a page, open a chat, run a plugin command |
 | ⌘N | New chat |
 | ⌘D | Split the chat to the right |

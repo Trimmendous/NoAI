@@ -27,7 +27,7 @@ pub struct Kimi;
 const PERMISSIONS: &[Permission] = &[Permission {
     id: JobPermissions::ProviderDefault,
     label: "Kimi print mode (approves its own actions)",
-    description: "Kimi CLI's non-interactive mode can't stop to ask, so it can edit files and run shell commands in the project without approval. Use a git worktree job if you want to review its changes.",
+    description: "Kimi CLI's non-interactive mode can't stop to ask, so it can edit files and run shell commands in the project without approval.",
 }];
 
 impl Harness for Kimi {

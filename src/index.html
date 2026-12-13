@@ -46,11 +46,10 @@
             <button class="nav-item" type="button" data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3v-14a2 2 0 0 1 2-2z" /><path d="M8 10h8M8 14h5" /></svg><span>Chat</span></button>
             <div id="sidebar-chats" class="sidebar-chats"><button id="sidebar-chats-toggle" class="sidebar-chats-toggle" type="button" aria-expanded="false" aria-controls="sidebar-chats-list"><span>Recents</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></button><div id="sidebar-chats-list" class="sidebar-chats-list" hidden></div></div>
             <button class="nav-item" type="button" data-view="jobs"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="2" /><path d="M8 3v4m8-4v4M4 10h16m-12 5h3m2 0h3" /></svg><span>Jobs</span></button>
-            <button class="nav-item" type="button" data-view="changes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="12" r="2.5" /><path d="M6 8.5v7M8.3 6.8Q15 7 17 10" /></svg><span>Changes</span><b id="changes-badge" class="nav-badge" hidden></b></button>
             <button class="nav-item" type="button" data-view="digest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a2 2 0 0 1 2 2v13a1 1 0 0 0 2 0V8" /><path d="M5 4v14a2 2 0 0 0 2 2h12" /><path d="M8 8h6M8 12h6M8 16h4" /></svg><span>Digest</span></button>
             <button class="nav-item" type="button" data-view="sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11" /></svg><span>Sessions</span></button>
             <p class="nav-group-label">Setup</p>
-            <button class="nav-item" type="button" data-view="accounts"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg><span>Accounts</span></button>
+            <button class="nav-item" type="button" data-view="accounts"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg><span>Accounts</span><span class="accounts-update-dot" hidden></span></button>
             <button class="nav-item" type="button" data-view="models"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5" /><circle cx="5" cy="5" r="2" /><circle cx="19" cy="5" r="2" /><circle cx="5" cy="19" r="2" /><circle cx="19" cy="19" r="2" /><path d="M6.5 6.5l3.7 3.7M17.5 6.5l-3.7 3.7M6.5 17.5l3.7-3.7M17.5 17.5l-3.7-3.7" /></svg><span>Models</span></button>
           </nav>
         </div>
@@ -96,7 +95,6 @@
                 </div>
               </div>
               <div class="composer-dock">
-                <div class="chat-jump" role="group" aria-label="Scroll the chat"><button id="chat-top" class="chat-jump-button" type="button" title="Scroll to the top" aria-label="Scroll to the top" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg></button><button id="chat-bottom" class="chat-jump-button" type="button" title="Scroll to the newest message" aria-label="Scroll to the newest message" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m6-6-6 6-6-6" /></svg></button></div>
                 <div id="composer-queue" class="composer-queue" aria-live="polite" hidden></div>
                 <form id="composer-form" class="composer" autocomplete="off">
                   <label for="prompt-input" class="sr-only">Message Noai</label>
@@ -174,11 +172,6 @@
                   </section>
                 </div>
               </div>
-            </section>
-
-            <section id="view-changes" class="page-view changes-view" aria-labelledby="changes-title" hidden>
-              <div class="page-heading page-heading-actions"><div><h2 id="changes-title">Changes</h2><p>What jobs changed on their own git branches, waiting for you to merge, open a pull request for, or discard.</p></div><div class="page-actions"><button id="changes-refresh" class="secondary-button" type="button">Refresh</button></div></div>
-              <div id="changes-content"></div>
             </section>
 
             <section id="view-plugin" class="page-view plugin-view" aria-label="Plugin page" hidden></section>
@@ -379,7 +372,7 @@
                 <label id="scheduled-automatic-approval-control" class="permission-control" hidden><input id="scheduled-automatic-approval" type="checkbox" /><span><strong>Allow automatic approval for this job</strong><small>The agent can approve actions without asking while this job runs unattended.</small></span></label>
                 <label class="permission-control"><input id="scheduled-bypass-permissions" type="checkbox" /><span><strong id="scheduled-bypass-label">Dangerously bypass permissions for Codex</strong><small id="scheduled-bypass-description">Skip tool approvals and the Codex sandbox.</small></span></label>
                 <label class="scheduled-auto-resume"><input id="scheduled-auto-resume" type="checkbox" /> Automatically resume if the agent hits a timed limit</label>
-                <label class="scheduled-auto-resume"><input id="scheduled-worktree" type="checkbox" checked /> Work on a separate copy (git worktree) and let me review the changes in Changes</label><label class="scheduled-auto-resume"><input id="scheduled-off-hours" type="checkbox" /> Only run in off hours <small id="scheduled-off-hours-note"></small></label>
+                <label class="scheduled-auto-resume"><input id="scheduled-off-hours" type="checkbox" /> Only run in off hours <small id="scheduled-off-hours-note"></small></label>
                 </div>
                 <div class="scheduled-form-actions"><span id="scheduled-form-status" role="status"></span><button id="scheduled-edit-cancel" class="secondary-button" type="button">Cancel</button><button id="scheduled-submit" class="primary-button" type="submit">Create job</button></div>
               </form>
@@ -431,7 +424,12 @@
       </div>
       <div class="dialog-actions"><button id="account-done" class="secondary-button" type="button">Close</button><button id="account-check" class="primary-button" type="button">Check again</button></div>
     </dialog>
-    <dialog id="confirm-dialog" class="edit-dialog" aria-labelledby="confirm-title">
+    <dialog id="cli-release-dialog" class="model-dialog" aria-labelledby="cli-release-title">
+      <div class="dialog-heading"><h2 id="cli-release-title">Release notes</h2></div>
+      <div id="cli-release-notes" class="dialog-body"></div>
+      <div class="dialog-actions"><button id="cli-release-source" class="secondary-button" type="button">Open on GitHub</button><button id="cli-release-close" class="primary-button" type="button">Close</button></div>
+    </dialog>
+    <dialog id="confirm-dialog" class="edit-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-description">
       <form id="confirm-form" method="dialog">
         <div class="dialog-heading"><div><h2 id="confirm-title">Are you sure?</h2></div></div>
         <div class="dialog-body"><p id="confirm-description" class="dialog-description"></p></div>

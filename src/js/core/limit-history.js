@@ -35,7 +35,7 @@ function seedCycles(samples, windowSeconds, now) {
 }
 
 function close(entry, current) {
-  entry.cycles.push({ start: current.start, end: current.resetsAt, peak: current.peak, limit: entry.limit ?? null });
+  entry.cycles.push({ start: current.start, end: current.resetsAt, peak: current.peak, limit: current.limit ?? entry.limit ?? null });
   entry.cycles = entry.cycles.slice(-MAX_CYCLES);
 }
 
@@ -52,20 +52,24 @@ export function recordCycles(snapshots, now = Date.now() / 1000, storage = globa
         if (window.windowSeconds) entry.cycles = seedCycles(samplesFor(snapshot.id, window, storage), window.windowSeconds, now);
       }
       entry.providerLabel = snapshot.label;
+      if (window.unit) entry.unit = window.unit;
       if (window.windowSeconds) entry.windowSeconds = window.windowSeconds;
-      if (Number.isFinite(window.limit)) entry.limit = window.limit;
       // A token bucket has no windows: keep its level over time instead.
-      if (!window.windowSeconds) {
+      if (!entry.windowSeconds) {
+        if (entry.unit !== 'tokens' || !/bucket/i.test(entry.label)) continue;
         entry.bucket = true;
-        entry.levels = [...(entry.levels || []), { at: Math.floor(now), remaining: window.remaining ?? null, used: window.usedPercent }].filter(level => level.at >= now - KEEP).slice(-MAX_LEVELS);
+        if (Number.isFinite(window.limit)) entry.limit = window.limit;
+        entry.levels = [...(entry.levels || []), { at: Math.floor(now), remaining: window.remaining ?? null, used: window.usedPercent, limit: window.limit ?? null }].filter(level => level.at >= now - KEEP).slice(-MAX_LEVELS);
         continue;
       }
       if (window.expired || !window.resetsAt) continue;
       let current = entry.current;
       // The window it was in has ended: close it.
       if (current && current.resetsAt !== window.resetsAt && current.resetsAt <= now + 60) { close(entry, current); current = null; }
+      if (Number.isFinite(window.limit)) entry.limit = window.limit;
       if (!current) current = { resetsAt: window.resetsAt, start: window.resetsAt - entry.windowSeconds, peak: 0 };
       current.resetsAt = window.resetsAt;
+      if (Number.isFinite(window.limit)) current.limit = window.limit;
       current.peak = Math.max(current.peak, window.usedPercent);
       current.at = Math.floor(now);
       entry.current = current;
@@ -101,7 +105,7 @@ export function tokensBetween(rows, provider, start, end) {
  */
 export function cyclesWithTokens(entry, rows, now = Date.now() / 1000) {
   const cycles = [...(entry.cycles || [])];
-  if (entry.current) cycles.push({ start: entry.current.start, end: entry.current.resetsAt, peak: entry.current.peak, limit: entry.limit ?? null, current: true });
+  if (entry.current) cycles.push({ start: entry.current.start, end: entry.current.resetsAt, peak: entry.current.peak, limit: entry.current.limit ?? entry.limit ?? null, current: true });
   return cycles.map(cycle => {
     const start = cycle.start ?? (entry.windowSeconds ? cycle.end - entry.windowSeconds : cycle.end);
     const used = tokensBetween(rows, entry.provider, start, Math.min(cycle.end, now));
@@ -126,4 +130,46 @@ export function utilization(cycles) {
     left: known.length ? known.reduce((sum, cycle) => sum + cycle.left, 0) : null,
     estimated: known.some(cycle => cycle.estimated),
   };
+}
+
+/** Plot each quota window independently. Time is measured in epoch seconds.
+ * Usage accumulates from the start of that window, including before the chart's
+ * visible range. A missing quota reading or missing usage leaves a gap.
+ */
+export function limitTimeline(entry, rows, from, now) {
+  const samples = rows.filter(row => row.harness === entry.provider && row.reported)
+    .sort((a, b) => a.at - b.at);
+  if (entry.bucket) {
+    return [{
+      points: (entry.levels || []).filter(level => level.at >= from && level.at <= now).map(level => {
+        const capacity = level.limit ?? entry.limit ?? null;
+        // Bucket depletion is net of refills, so it has its own legend.
+        const used = capacity != null && level.remaining != null ? Math.max(0, capacity - level.remaining) : null;
+        return { at: level.at, capacity, used };
+      }),
+    }];
+  }
+  return cyclesWithTokens(entry, samples, now)
+    .filter(cycle => cycle.end > from && cycle.start <= now)
+    .map(cycle => {
+      const start = Math.max(cycle.start, from);
+      const end = Math.min(cycle.end, now);
+      const events = samples.filter(row => row.at >= cycle.start && row.at < cycle.end && row.at <= end);
+      const capacity = entry.unit === 'tokens' && Number.isFinite(cycle.limit)
+        ? cycle.limit : cycle.estimated ? cycle.used + cycle.left : null;
+      const points = [];
+      let used = 0;
+      let index = 0;
+      const step = Math.max(1, (end - start) / 100, (now - from) / 180);
+      const count = Math.max(1, Math.ceil((end - start) / step));
+      for (let part = 0; part <= count; part += 1) {
+        const at = start + (end - start) * part / count;
+        while (index < events.length && events[index].at <= at) {
+          const row = events[index++];
+          used += (row.inputTokens || 0) + (row.outputTokens || 0);
+        }
+        points.push({ at, capacity, used: events.length ? used : null });
+      }
+      return { points, capacityEstimated: cycle.estimated, cycle };
+    });
 }

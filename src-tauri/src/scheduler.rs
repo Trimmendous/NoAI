@@ -90,6 +90,8 @@ struct StoredJob {
     request: RunRequest,
     account_fingerprint: String,
     activity_seen: bool,
+    #[serde(default)]
+    awaiting_launch: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -97,7 +99,30 @@ struct Journal {
     jobs: Vec<StoredJob>,
 }
 
+const RETRY_SPACING_SECONDS: u64 = 10;
+
 impl Journal {
+    // A wake or daemon restart can put several previously spaced deadlines
+    // in the past. Preserve their order and each provider's earliest time.
+    fn space_waiting_retries(&mut self, now: u64) {
+        let mut waiting: Vec<_> = self.jobs.iter_mut()
+            .filter(|job| job.public.status == "waiting" && job.public.retry_at.is_some())
+            .collect();
+        waiting.sort_by_key(|job| job.public.retry_at);
+        let mut next_slot = std::collections::HashMap::new();
+        for job in waiting {
+            let earliest = next_slot.entry((&job.public.harness, &job.account_fingerprint))
+                .or_insert(now);
+            let scheduled = job.public.retry_at.unwrap();
+            let slot = scheduled.max(*earliest);
+            if slot > now && slot != scheduled {
+                job.public.retry_at = Some(slot);
+                job.public.updated_at = now;
+            }
+            *earliest = slot.saturating_add(RETRY_SPACING_SECONDS);
+        }
+    }
+
     // Leave one scheduler tick between automatic retries for the same agent account.
     fn retry_slot(&self, id: &str, harness: &str, account: &str, earliest: u64) -> u64 {
         let mut occupied: Vec<_> = self
@@ -114,10 +139,10 @@ impl Journal {
         occupied.sort_unstable();
         let mut slot = earliest;
         for time in occupied {
-            if slot.saturating_add(10) <= time {
+            if slot.saturating_add(RETRY_SPACING_SECONDS) <= time {
                 break;
             }
-            slot = slot.max(time.saturating_add(10));
+            slot = slot.max(time.saturating_add(RETRY_SPACING_SECONDS));
         }
         slot
     }
@@ -174,6 +199,15 @@ impl Scheduler {
         let booted = crate::platform::boot_time();
         for job in &mut journal.jobs {
             if job.public.status == "running" {
+                if job.awaiting_launch {
+                    job.awaiting_launch = false;
+                    job.public.status = "waiting".into();
+                    job.public.retry_at = Some(now);
+                    job.public.attempts = job.public.attempts.saturating_sub(1);
+                    job.public.updated_at = now;
+                    recovered = true;
+                    continue;
+                }
                 job.public.status = "needs_attention".into();
                 job.public.reason = format!(
                     "{} Review before retrying.",
@@ -309,6 +343,7 @@ impl Scheduler {
                 request: saved_request,
                 account_fingerprint: fingerprint,
                 activity_seen,
+                awaiting_launch: false,
             });
             prune(journal);
             Ok(public)
@@ -337,6 +372,7 @@ impl Scheduler {
             return Ok(Vec::new());
         }
         self.update(|journal| {
+            journal.space_waiting_retries(now);
             let mut claimed = Vec::new();
             for job in &mut journal.jobs {
                 if job.public.status != "waiting" || job.public.retry_at.is_none_or(|at| at > now) {
@@ -354,6 +390,7 @@ impl Scheduler {
                         "This run had activity but no native session to resume safely".into();
                     job.public.retry_at = None;
                 } else {
+                    job.awaiting_launch = true;
                     job.public.status = "running".into();
                     job.public.retry_at = None;
                     job.public.attempts += 1;
@@ -375,6 +412,20 @@ impl Scheduler {
                 job.public.updated_at = now;
             }
             Ok(claimed)
+        })
+    }
+
+    /// Commit the launch boundary before spawning. A crash after this write
+    /// requires review because the child may have executed.
+    pub fn begin_launch(&self, id: &str) -> Result<(), String> {
+        self.update(|journal| {
+            let job = journal.jobs.iter_mut().find(|job| job.public.id == id)
+                .ok_or("Resume job not found")?;
+            if job.public.status != "running" || !job.awaiting_launch {
+                return Err("Retry is no longer awaiting launch".into());
+            }
+            job.awaiting_launch = false;
+            Ok(())
         })
     }
 
@@ -585,6 +636,38 @@ mod tests {
     }
 
     #[test]
+    fn overdue_retries_remain_spaced_after_wake_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let scheduler = Scheduler::open_in_dir(dir.path()).unwrap();
+        let base = now_epoch() + 300;
+        for (id, account, at) in [
+            ("second", "one", base + 15), ("first", "one", base),
+            ("other", "two", base), ("later", "one", base + 65),
+        ] {
+            let mut request = request();
+            request.run_id = id.into();
+            scheduler.waiting(WaitingInput {
+                request: &request, resume_id: None, activity_seen: false,
+                fingerprint: account.into(), reason: "Provider reset".into(),
+                retry_at: at, initial_events: &[],
+            }).unwrap();
+        }
+        let wake = base + 60;
+        let claims = scheduler.claim_due(wake).unwrap();
+        assert_eq!(claims.len(), 2);
+        for claim in claims {
+            assert!(matches!(claim.job.id.as_str(), "first" | "other"));
+            scheduler.begin_launch(&claim.job.id).unwrap();
+        }
+        drop(scheduler);
+        let scheduler = Scheduler::open_in_dir(dir.path()).unwrap();
+        assert!(scheduler.claim_due(wake + 9).unwrap().is_empty());
+        assert_eq!(scheduler.claim_due(wake + 10).unwrap()[0].job.id, "second");
+        assert!(scheduler.claim_due(wake + 19).unwrap().is_empty());
+        assert_eq!(scheduler.claim_due(wake + 20).unwrap()[0].job.id, "later");
+    }
+
+    #[test]
     fn waiting_job_survives_restart_with_events_and_running_is_not_replayed() {
         let dir = test_dir();
         let scheduler = Scheduler::open_in_dir(&dir).unwrap();
@@ -625,6 +708,15 @@ mod tests {
             .prompt
             .contains("do not repeat completed work"));
         assert_eq!(claims[0].job.attempts, 2);
+        drop(scheduler);
+
+        let scheduler = Scheduler::open_in_dir(&dir).unwrap();
+        let recovered = scheduler.claim_due(retry_at).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].job.attempts, 2);
+        assert_eq!(recovered[0].request.resume_id.as_deref(), Some("session"));
+        scheduler.begin_launch(&job.id).unwrap();
+        assert!(scheduler.begin_launch(&job.id).is_err());
         drop(scheduler);
 
         let scheduler = Scheduler::open_in_dir(&dir).unwrap();

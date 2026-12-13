@@ -269,7 +269,6 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     $('#scheduled-custom-model-label').hidden = true;
     customModelNode.required = false;
     $('#scheduled-auto-resume').checked = !!getAutoResume();
-    $('#scheduled-worktree').checked = true;
     $('#scheduled-off-hours').checked = false;
     $('#scheduled-form-title').textContent = 'New job';
     $('#scheduled-form-title').nextElementSibling.textContent = 'Each run starts a fresh conversation and saves the result.';
@@ -292,7 +291,6 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     $('#scheduled-project').value = task.projectPath || '';
     harnessNode.value = task.harness;
     $('#scheduled-auto-resume').checked = task.autoResume;
-    $('#scheduled-worktree').checked = !!task.worktree;
     $('#scheduled-off-hours').checked = !!task.offHoursOnly;
     $('#scheduled-bypass-permissions').checked = !!task.dangerouslyBypassPermissions;
     $('#scheduled-automatic-approval').checked = !!task.allowAutomaticApproval;
@@ -1038,7 +1036,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       const enteredPath = $('#scheduled-project').value.trim();
       const projectPath = enteredPath || await ensureProject();
       if (!projectPath) throw new Error('Could not create a job folder.');
-      const input = { permissions: $('#scheduled-permissions').value, allowAutomaticApproval: !$('#scheduled-automatic-approval').disabled && $('#scheduled-automatic-approval').checked, title, prompt, harness: harnessNode.value, model: (modelNode.value === '__custom__' ? customModelNode.value.trim() : modelNode.value) || null, projectPath, startAt, intervalSeconds, autoResume: $('#scheduled-auto-resume').checked, worktree: $('#scheduled-worktree').checked, offHoursOnly: $('#scheduled-off-hours').checked, dangerouslyBypassPermissions: $('#scheduled-bypass-permissions').checked };
+      const input = { permissions: $('#scheduled-permissions').value, allowAutomaticApproval: !$('#scheduled-automatic-approval').disabled && $('#scheduled-automatic-approval').checked, title, prompt, harness: harnessNode.value, model: (modelNode.value === '__custom__' ? customModelNode.value.trim() : modelNode.value) || null, projectPath, startAt, intervalSeconds, autoResume: $('#scheduled-auto-resume').checked, worktree: !!editTarget && tasks.some(task => task.id === editTarget.id && task.worktree), offHoursOnly: $('#scheduled-off-hours').checked, dangerouslyBypassPermissions: $('#scheduled-bypass-permissions').checked };
       if (editTarget) await edit(editTarget.id, input, editTarget.lastRunId);
       else await create(input);
       // Run again on a stopped recurring job replaces it, so it doesn't run twice.

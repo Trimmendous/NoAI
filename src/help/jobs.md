@@ -6,7 +6,6 @@ A job is work you hand to an agent: **now**, **at a set time**, or **repeating**
 
 Open **Jobs → New job** and give it a title, what to do, an agent, and a folder.
 
-- **Work on a separate copy (git worktree)**: the job starts in its own checkout and git branch. Its changes wait in **Changes**. Recommended for anything that edits code.
 - **Automatically resume** waits through a temporary usage limit or connection failure, then resumes the saved session when possible.
 - **Job permissions** shows what the selected agent may do while unattended. Automatic review and Kimi print mode require explicit approval for each job. Review older jobs that use these modes before retrying them.
 

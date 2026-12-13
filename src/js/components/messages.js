@@ -1,7 +1,8 @@
 import { element, timeLabel } from './dom.js';
+import { dayKey, dayLabel, fullDateTime } from '../core/day-label.js';
 import { getHarness } from '../core/catalog.js';
 import { renderMarkdown } from './markdown.js';
-import { WAIT_TEXT, clockTime, waitedText } from '../core/waits.js';
+import { RETRY_NOTICE, WAIT_TEXT, clockTime, waitedText } from '../core/waits.js';
 
 // Agent replies render as Markdown; the user's own turns stay plain text.
 export function renderContent(text, role = 'assistant') {
@@ -95,7 +96,7 @@ function noticeNode(part, message, back = null) {
   icon.setAttribute('aria-hidden', 'true');
   const copy = element('div', 'message-notice-copy');
   if (tone === 'resumed') {
-    copy.append(element('strong', '', `Resumed${at ? ` at ${clockTime(at)}` : ''}`), element('span', '', part.text || 'The agent picked up where it left off.'));
+    copy.append(element('strong', '', `Retry requested${at ? ` at ${clockTime(at)}` : ''}`), element('span', '', part.text || RETRY_NOTICE));
   } else {
     const text = WAIT_TEXT[tone];
     copy.append(element('strong', '', `${text.title}${at ? ` at ${clockTime(at)}` : ''}`));
@@ -175,9 +176,21 @@ function toolDetail(input) {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** "Reconnecting... 3/5 (stream disconnected…: Connection refused (os error 61))" → "Reconnecting · 3/5 · Connection refused". */
+export function reconnectLabel(text) {
+  const raw = String(text || '').trim();
+  const attempt = raw.match(/(\d+\s*\/\s*\d+)/)?.[1]?.replace(/\s+/g, '');
+  const waiting = /waiting for network/i.test(raw);
+  const reason = raw.match(/\(([^()]*(?:\([^()]*\))?[^()]*)\)\s*$/)?.[1] || '';
+  const cause = reason.split(/:\s*/).pop().replace(/\s*\(os error \d+\)/i, '').trim();
+  return ['Reconnecting', attempt || (waiting ? 'waiting for the network' : ''), cause && cause.length < 70 ? cause : ''].filter(Boolean).join(' · ');
+}
+
 /** What a running reply is doing right now, from its latest step. */
 export function workingLabel(message) {
   if (message.status === 'streaming' && message.queueReason) return message.queueReason;
+  // The agent retrying its connection: "Reconnecting · 3/5 · Connection refused".
+  if (message.status === 'streaming' && message.reconnecting) return reconnectLabel(message.reconnecting);
   if (message.status === 'waiting') {
     const wait = [...(message.parts || [])].reverse().find(part => part.kind === 'notice' && part.tone !== 'resumed');
     return wait?.tone === 'connection' ? 'Connection lost · retrying on its own' : 'Waiting for the usage limit to reset · resumes on its own';
@@ -232,6 +245,11 @@ function workingNode(message) {
 export function createMessageRenderer(container) {
   const nodes = new Map();
   let conversationId;
+  // A newly opened chat starts at its newest message. If the view isn't laid
+  // out yet (hidden, zero height), that waits until it is.
+  let pinPending = false;
+  const pin = () => { if (pinPending && container.clientHeight > 0) { container.scrollTop = container.scrollHeight; pinPending = false; } };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(pin).observe(container);
   return (conversation) => {
     const changedConversation = conversationId !== conversation?.id;
     const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 90;
@@ -243,7 +261,7 @@ export function createMessageRenderer(container) {
     const messages = conversation?.messages ?? [];
     const ids = new Set(messages.map(message => message.id));
     for (const [id, entry] of nodes) {
-      if (!ids.has(id)) { entry.node.remove(); nodes.delete(id); }
+      if (!ids.has(id)) { entry.node.remove(); entry.divider?.remove(); nodes.delete(id); }
     }
     for (const message of messages) {
       let entry = nodes.get(message.id);
@@ -254,6 +272,7 @@ export function createMessageRenderer(container) {
         header.append(element('span', 'message-avatar', name.slice(0, 1)), element('strong', '', name));
         const time = element('time', '', timeLabel(message.createdAt));
         time.dateTime = message.createdAt;
+        time.title = fullDateTime(message.createdAt);
         header.append(time);
         const content = element('div', 'message-content');
         const status = element('span', 'message-status');
@@ -290,6 +309,27 @@ export function createMessageRenderer(container) {
       if (!live) entry.status.textContent = message.status === 'interrupted' ? 'Interrupted — send a follow-up to continue.' : message.status === 'error' ? 'Run ended with an error. Check Activity for recovery details.' : '';
       entry.node.classList.toggle('is-streaming', message.status === 'streaming');
     }
-    if (nearBottom || changedConversation) container.scrollTop = container.scrollHeight;
+    // A small day label above the first message of each day, only when the
+    // chat spans more than one day (a same-day chat doesn't need it).
+    const days = messages.map(message => dayKey(message.createdAt));
+    const spansDays = new Set(days.filter(Boolean)).size > 1 || (days[0] && days[0] !== dayKey(Date.now()));
+    messages.forEach((message, index) => {
+      const entry = nodes.get(message.id);
+      const starts = spansDays && days[index] && days[index] !== days[index - 1];
+      if (!starts) { entry.divider?.remove(); entry.divider = null; return; }
+      if (!entry.divider) {
+        entry.divider = element('div', 'message-day');
+        entry.divider.setAttribute('role', 'separator');
+        entry.divider.append(element('span', 'message-day-label'));
+      }
+      const label = dayLabel(message.createdAt);
+      const text = entry.divider.firstChild;
+      if (text.textContent !== label) text.textContent = label;
+      entry.divider.title = fullDateTime(message.createdAt).replace(/ at .*$/, '');
+      if (entry.divider.nextSibling !== entry.node) entry.node.before(entry.divider);
+    });
+    if (changedConversation) pinPending = true;
+    if (nearBottom && !pinPending) container.scrollTop = container.scrollHeight;
+    pin();
   };
 }

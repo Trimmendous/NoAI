@@ -1,3 +1,4 @@
+import { initPageFind } from './components/page-find.js';
 // A SUMMARY.md / README.md opened from a run or session ("Read more"). The main
 // window passes the folders it looked in; this window reads the file the same
 // way (`read_summary`), so it can only ever show that summary.
@@ -9,6 +10,7 @@ import { initMatrixRain } from './components/matrix-rain.js';
 import { openWebLink, readSummary } from './services/bridge.js';
 
 const $ = selector => document.querySelector(selector);
+initPageFind($('.chat-window'));
 
 applyTheme();
 applyAccessibility();

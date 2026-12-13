@@ -167,7 +167,7 @@ function accountButton(provider, snapshot, openAccount) {
   return button;
 }
 
-export function renderAccounts(container, runtime, native, snapshots = [], manualPlans = {}, editPlan = () => {}, gates = {}, changeGate = () => {}, openSetup = () => {}, openAccount = () => {}) {
+export function renderAccounts(container, runtime, native, snapshots = [], manualPlans = {}, editPlan = () => {}, gates = {}, changeGate = () => {}, openSetup = () => {}, openAccount = () => {}, releases = new Map(), openRelease = () => {}, updateCli = () => {}, updatingClis = new Set()) {
   const fragment = document.createDocumentFragment();
   const panels = element('div', 'account-panels');
   const others = [];
@@ -207,6 +207,26 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
     ];
     header.append(agentTile(provider.id, provider.label, 'is-large'), name, snapshot?.setup ? statusBadge(status, snapshot, provider.label, openSetup) : statusDot(status, native && ready ? light : null, gates[provider.harness]), moreMenu(provider.label, menu));
     card.append(header);
+    const release = ready && releases.get(provider.harness);
+    if (release) {
+      const update = element('div', 'account-cli-update');
+      const notes = element('button', 'text-button', 'Release notes');
+      notes.type = 'button';
+      notes.addEventListener('click', () => openRelease(provider, release));
+      const actions = element('div', 'account-cli-update-actions');
+      actions.append(notes);
+      if (release.updateMethod) {
+        const busy = updatingClis.has(provider.harness);
+        const install = element('button', 'primary-button is-compact', busy ? 'Updating…' : 'Update CLI');
+        install.type = 'button';
+        install.disabled = busy;
+        install.title = `Update ${provider.label} with ${release.updateMethod}`;
+        install.addEventListener('click', () => void updateCli(provider, release));
+        actions.append(install);
+      }
+      update.append(element('span', '', `CLI update available · v${release.version}`), actions);
+      card.append(update);
+    }
     const note = gateNote(gates[provider.harness]);
     if (note) card.append(note);
     if (snapshot) {

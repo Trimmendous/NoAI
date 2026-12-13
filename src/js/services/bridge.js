@@ -158,11 +158,8 @@ export async function setAutomation(input) { return invoke('set_automation', { i
 /** Go / Wait / Stop per agent: { [harness]: { light, until?, reason, manual, since } }. */
 export async function getRateGates() { return isNative() ? invoke('get_rate_gates') : {}; }
 export async function setRateGate(harness, light) { return invoke('set_rate_gate', { harness, light }); }
-export async function listChanges() { return isNative() ? invoke('list_changes') : []; }
-export async function changeDiff(runId) { return invoke('change_diff', { runId }); }
 export async function openSummaryWindow(dirs, title) { return invoke('open_summary_window', { dirs, title }); }
 export async function readSummary(dirs) { return isNative() ? invoke('read_summary', { dirs }) : null; }
-export async function reviewChange(runId, action) { return invoke('review_change', { runId, action }); }
 export async function runDigestNow() { return invoke('run_digest_now'); }
 
 /** The newest GitHub release and whether it's newer than this build (`level`: major, minor, patch or null). */
@@ -178,3 +175,9 @@ export async function openWorkingDirectory(path) { return invoke('open_working_d
 export async function respondApproval(runId, requestId, optionId) { return invoke('respond_approval', {runId, requestId, optionId}); }
 /** The system print dialog for this window, where the page can be saved as a PDF. */
 export async function printPage() { if (isNative()) return invoke('print_page'); window.print(); }
+
+export async function checkCliReleases(installed) {
+  return isNative() ? invoke('check_cli_releases', { installed }) : [];
+}
+
+export async function updateInstalledCli(id) { return invoke('update_installed_cli', { id }); }

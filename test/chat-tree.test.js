@@ -9,6 +9,9 @@ test('chats group by project, newest first, and search narrows them', () => {
   assert.deepEqual(groups.map(group => [group.name, group.chats.map(item => item.id)]), [['atlas', ['c', 'a']], ['notes', ['b']], ['No project', ['d']]]);
   assert.deepEqual(groupChats([chat('a', '/x/atlas', '1'), chat('b', '/x/notes', '2')], { query: 'notes' }).map(group => group.name), ['notes']);
   assert.equal(projectName('/Users/me/code/atlas-api/'), 'atlas-api');
+  // Folders Noai made for chats without a project are one group.
+  const automatic = groupChats([chat('x', '/Users/me/.noai/6de6ccc4-f503-412e-9b42-b8842720ab95', '1'), chat('y', '/Users/me/.noai/ee767224-fafe-4e5b-884f-a544adeb88ed', '2'), chat('z', '/Users/me/code/atlas', '3')]);
+  assert.deepEqual(automatic.map(group => [group.name, group.chats.length]), [['atlas', 1], ['Automatic workspaces', 2]]);
 });
 
 test('a running reply lists the sub-agents it started', () => {
@@ -43,4 +46,34 @@ test('links are kept once per chat, kind and direction', () => {
   assert.equal(item.links.length, 2);
   assert.equal(item.links[0].direction, 'to');
   assert.equal(item.links[0].title, 'B again');
+});
+
+test('pinned chats come first, then your groups, then projects; each chat once', () => {
+  const groups = [{ id: 'g1', name: 'Release' }, { id: 'g2', name: 'Empty' }];
+  const chats = [
+    chat('a', '/x/atlas', '2026-12-01', { pinned: true, groupId: 'g1' }),
+    chat('b', '/x/atlas', '2026-12-05', { groupId: 'g1' }),
+    chat('c', '/x/atlas', '2026-12-04'),
+    chat('d', '/x/notes', '2026-12-03', { groupId: 'gone' }),
+  ];
+  const sections = groupChats(chats, { groups });
+  assert.deepEqual(sections.map(section => [section.kind, section.name, section.chats.map(item => item.id)]), [
+    ['pinned', 'Pinned', ['a']],
+    ['group', 'Release', ['b']],
+    ['group', 'Empty', []],
+    ['project', 'atlas', ['c']],
+    ['project', 'notes', ['d']],
+  ]);
+  // A search finds chats by group name (a pinned one stays under Pinned) and drops empty groups.
+  assert.deepEqual(groupChats(chats, { groups, query: 'release' }).map(section => [section.name, section.chats.map(item => item.id)]), [['Pinned', ['a']], ['Release', ['b']]]);
+});
+
+test('saved chats and preferences keep pins and groups', async () => {
+  const { normalizeConversation, normalizeWorkspace } = await import('../src/js/core/state.js');
+  assert.equal(normalizeConversation({ id: 'a', title: 't', harness: 'claude', messages: [], groupId: 'g-1' }).groupId, 'g-1');
+  assert.equal(normalizeConversation({ id: 'a', title: 't', harness: 'claude', messages: [], groupId: '../bad' }).groupId, null);
+  if (normalizeWorkspace) {
+    const workspace = normalizeWorkspace({ version: 1, conversations: [], preferences: { chatGroups: [{ id: 'g-1', name: ' Release ' }, { id: 'x', name: '' }] } });
+    assert.deepEqual(workspace.preferences.chatGroups, [{ id: 'g-1', name: 'Release' }]);
+  }
 });

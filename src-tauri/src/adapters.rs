@@ -186,7 +186,7 @@ pub fn status() -> RuntimeStatus {
 
 static VERSION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-fn bounded_version(binary: &Path) -> Option<String> {
+pub(crate) fn bounded_version(binary: &Path) -> Option<String> {
     let sequence = VERSION_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let output_path = env::temp_dir().join(format!(
         "noai-version-{}-{sequence}.txt",
@@ -373,6 +373,12 @@ fn short_reason(message: &str) -> String {
 /// retry knows what to tell the agent.
 pub const CONNECTION_REASON: &str = "Connection problem";
 
+/// Whether an agent message is it retrying its connection ("Reconnecting... 2/5
+/// (…)", "Reconnecting... waiting for network"), not a final error.
+pub fn is_reconnecting(message: &str) -> bool {
+    message.trim_start().to_ascii_lowercase().starts_with("reconnecting")
+}
+
 /// Whether a failed run's message says the agent couldn't reach its service:
 /// no internet, DNS, a dropped or refused connection, a timeout, or the
 /// service being down or overloaded. These are worth trying again later.
@@ -439,6 +445,11 @@ pub fn connection_failure(message: &str) -> bool {
         "error 503",
         "error 504",
         "api_connection_error",
+        "reconnecting",
+        "waiting for network",
+        "stream disconnected",
+        "error sending request",
+        "routing discovery failed",
     ]
     .iter()
     .any(|word| lower.contains(word))
@@ -632,6 +643,15 @@ pub(crate) fn parse_duration_seconds(input: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn codex_reconnect_failures_are_connection_problems() {
+        assert!(is_reconnecting("Reconnecting... 2/5 (workspace routing discovery failed)"));
+        assert!(!is_reconnecting("You've hit your usage limit."));
+        assert!(connection_failure("Codex run failed\nReconnecting... 2/5 (workspace routing discovery failed)"));
+        assert!(connection_failure("Reconnecting... waiting for network (Connection failed: error sending request)"));
+        assert!(!connection_failure("Reconnecting... then: You've hit your usage limit"));
+    }
 
     #[test]
     fn dns_failures_wait_as_connection_problems_not_quota() {

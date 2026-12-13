@@ -16,7 +16,7 @@ test('help opens on the page you came from', () => {
 });
 
 test('search finds the right article for a question', () => {
-  assert.equal(searchHelp(texts, 'merge conflict')[0].id, 'changes');
+  assert.equal(searchHelp(texts, 'repeating jobs')[0].id, 'jobs');
   assert.equal(searchHelp(texts, 'finishes in seconds')[0].id, 'troubleshooting');
   assert.equal(searchHelp(texts, 'split')[0].id, 'chat');
   assert.deepEqual(searchHelp(texts, 'zzqx'), []);

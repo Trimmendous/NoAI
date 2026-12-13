@@ -1,9 +1,11 @@
+import { initPageFind } from './components/page-find.js';
 // A chat torn off into its own window. It owns nothing: the main Noai
 // window sends it the chat (`noai:chat-window-sync`) and does whatever is
 // asked here (`noai:chat-window-action`: ready, send, stop, dock).
 import { createMessageRenderer, setApprovalHandler } from './components/messages.js';
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
+import { attachScrollJump } from './components/scroll-jump.js';
 import { setLinkHandler } from './components/markdown.js';
 import { applyTheme } from './core/theme.js';
 import { applyAccessibility } from './core/accessibility.js';
@@ -11,6 +13,7 @@ import { initMatrixRain } from './components/matrix-rain.js';
 import { openWebLink } from './services/bridge.js';
 
 const $ = selector => document.querySelector(selector);
+initPageFind($('.chat-window'));
 const id = new URLSearchParams(location.search).get('id') || '';
 const tauri = window.__TAURI__;
 const renderMessages = createMessageRenderer($('#chat-window-messages'));
@@ -53,6 +56,7 @@ if (!/^[\w-]{1,64}$/.test(id) || !tauri) {
   send('ready');
 }
 
+attachScrollJump($('#chat-window-messages'), { host: document.querySelector('.composer-dock'), keys: true });
 $('#chat-window-input').addEventListener('input', render);
 autoGrow($('#chat-window-input'));
 $('#chat-window-input').addEventListener('keydown', event => {

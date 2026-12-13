@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { recordCycles, cyclesWithTokens, utilization } from '../src/js/core/limit-history.js';
+import { recordCycles, cyclesWithTokens, utilization, limitTimeline } from '../src/js/core/limit-history.js';
 
 const memory = () => { const data = new Map(); return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) }; };
 const H = 3600;
@@ -49,4 +49,32 @@ test('a token bucket keeps its level over time instead of windows', () => {
   assert.equal(all['ollama|Token bucket'].bucket, true);
   assert.equal(all['ollama|Token bucket'].levels.length, 2);
   assert.equal(all['ollama|Token bucket'].cycles.length, 0);
+});
+
+test('capacity and cumulative usage use the original window even when the view starts mid-window', () => {
+  const storage = memory();
+  recordCycles(snapshot(20, 5 * H, {unit:'tokens', limit:100}), H, storage);
+  const entry = recordCycles(snapshot(25, 10 * H, {unit:'tokens', limit:200}), 6 * H, storage)['claude|5-hour'];
+  const rows = [
+    {harness:'claude', reported:true, at:H, inputTokens:15, outputTokens:5},
+    {harness:'claude', reported:true, at:4 * H, inputTokens:30},
+    {harness:'claude', reported:true, at:5 * H, inputTokens:40},
+    {harness:'codex', reported:true, at:6 * H, inputTokens:800},
+  ];
+  const [finished, current] = limitTimeline(entry, rows, 3 * H, 6 * H);
+  assert.deepEqual(finished.points[0], {at:3 * H, capacity:100, used:20});
+  assert.deepEqual(finished.points.at(-1), {at:5 * H, capacity:100, used:50});
+  assert.deepEqual(current.points[0], {at:5 * H, capacity:200, used:40});
+  assert.equal(current.points.at(-1).at, 6 * H);
+});
+
+test('percentage-only capacity is estimated and missing token history stays unavailable', () => {
+  const entry = {provider:'claude', windowSeconds:5 * H, cycles:[{start:0,end:5 * H,peak:40}]};
+  const rows = [{harness:'claude',reported:true,at:H,inputTokens:35,outputTokens:5}];
+  const [estimated] = limitTimeline(entry, rows, 0, 6 * H);
+  assert.equal(estimated.capacityEstimated, true);
+  assert.equal(estimated.points.at(-1).capacity, 100);
+  const [missing] = limitTimeline(entry, [], 0, 6 * H);
+  assert.equal(missing.points.at(-1).capacity, null);
+  assert.equal(missing.points.at(-1).used, null);
 });

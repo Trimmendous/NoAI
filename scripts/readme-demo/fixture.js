@@ -9,6 +9,7 @@
     { id: 'gemini', label: 'Gemini CLI', models: [['gemini-3-pro', 'Gemini 3 Pro'], ['gemini-3-flash', 'Gemini 3 Flash'], ['gemini-3-flash-lite', 'Gemini 3 Flash-Lite']] },
     { id: 'antigravity', label: 'Antigravity', models: [['gemini-3-pro-high', 'Gemini 3 Pro (High)'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['gpt-oss-120b', 'GPT-OSS 120B']] },
     { id: 'ollama', label: 'Ollama', models: [['qwen3:latest', 'qwen3:latest'], ['llama3.2:3b', 'llama3.2:3b']] },
+    ...(window.__demoAllAgents ? [{ id: 'grok', label: 'Grok Build', models: [['grok-build', 'Grok Build']] }, { id: 'pi', label: 'Pi', models: [['ollama/qwen3:0.6b-32k', 'Qwen3 0.6B (local)']] }, { id: 'omp', label: 'Oh My Pi', models: [['ollama/qwen3:0.6b-32k', 'qwen3:0.6b-32k']] }, { id: 'codebuddy', label: 'CodeBuddy', models: [['sonnet', 'sonnet']] }, { id: 'vibe', label: 'Mistral Vibe', models: [['devstral-2', 'Devstral 2']] }, { id: 'kimi', label: 'Kimi', models: [['kimi-code/k3.1-pro', 'K3.1 Pro']] }] : []),
   ];
   // Seeded random so every run draws the same charts.
   let seed = 7;
@@ -65,6 +66,10 @@
 
   const message = (role, content, extra = {}) => ({ id: crypto.randomUUID(), role, content, status: 'complete', createdAt: new Date((now - 3600) * 1000).toISOString(), ...extra });
   const chats = titles.slice(0, 6).map((title, i) => ({ id: `chat-${i}`, title, harness: agents[i % 3].id, model: agents[i % 3].models[0][0], projectPath: projects[i % projects.length], createdAt: new Date((now - i * 7200) * 1000).toISOString(), updatedAt: new Date((now - i * 7200) * 1000).toISOString(), messages: [message('user', title), message('assistant', 'Done: see the summary above.', { tokens: { input: 32000, output: 2100 }, finishedAt: new Date((now - 3300) * 1000).toISOString() })], resumeId: `s${i}` }));
+  // A chat spread over several days, for day labels.
+  if (window.__demoMultiDay) chats[0].messages = Array.from({ length: 24 }, (_, i) => { const at = new Date((now - (23 - i) * 9 * 3600) * 1000).toISOString(); return { ...message(i % 2 ? 'assistant' : 'user', `${i % 2 ? 'Reply' : 'Question'} ${i}: ${'Words for room. '.repeat(10)}`), createdAt: at, finishedAt: at }; });
+  // A long chat, for scrolling tests.
+  if (window.__demoLongChat) chats[0].messages = Array.from({ length: 80 }, (_, i) => message(i % 2 ? 'assistant' : 'user', `${i % 2 ? 'Reply' : 'Question'} ${i}: ${'Some text to make this message take up room. '.repeat(6)}`, i % 2 ? { finishedAt: new Date((now - 3300) * 1000).toISOString() } : {}));
   const workspace = { version: 1, conversations: chats, activeConversationId: window.__demoActive || null, projectPath: projects[0], preferences: { theme: window.__demoTheme || 'dark', palette: 'blue', paletteVersion: 2, customModels: {}, autoResume: true, backgroundMode: true, manualPlans: {}, onboarded: true } };
 
   const listeners = new Map();

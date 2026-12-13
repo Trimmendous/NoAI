@@ -1,5 +1,5 @@
 import { PART_LIMIT, PART_TEXT_LIMIT } from './state.js';
-import { waitKind } from './waits.js';
+import { RETRY_NOTICE, waitKind } from './waits.js';
 /** Adds one step to a reply's parts; text joins the text right before it. */
 export function addPart(parts = [], kind, text, joiner = '', isError = false) {
   const clipped = kind !== 'text' && text.length > PART_TEXT_LIMIT ? `${text.slice(0, PART_TEXT_LIMIT - 1)}…` : text;
@@ -36,7 +36,7 @@ export function recoverJobMessage(message, job) {
     if (event.type === 'waiting') wait(event);
     if (event.type === 'resumed') appendNotice({
       tone: 'resumed',
-      text: lastNotice()?.tone === 'connection' ? 'Back online: the agent picked up where it left off.' : 'The usage limit reset: the agent picked up where it left off.',
+      text: RETRY_NOTICE,
       at: event.at || job.updatedAt || Math.floor(Date.now() / 1000),
     });
   }

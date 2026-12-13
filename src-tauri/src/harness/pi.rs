@@ -72,25 +72,35 @@ const KEYS: TokenKeys = TokenKeys {
 
 fn pi_args(request: &RunRequest, fork: bool) -> Vec<String> {
     let mut args: Vec<String> = vec!["--mode".into(), "json".into()];
+    if fork {
+        // Oh My Pi runs one prompt and exits only in print mode.
+        args.push("-p".into());
+    }
     let permissions = request
         .permissions
         .unwrap_or_else(|| JobPermissions::for_harness(&request.harness));
     if request.dangerously_bypass_permissions {
         if fork {
-            args.push("--yolo".into());
+            args.push("--auto-approve".into());
         }
     } else if permissions == JobPermissions::ReadOnly {
-        args.extend(["--tools".into(), READ_TOOLS.into()]);
+        if fork {
+            // Everything that would ask is refused headless.
+            args.extend(["--approval-mode".into(), "always-ask".into()]);
+        } else {
+            args.extend(["--tools".into(), READ_TOOLS.into()]);
+        }
     } else if fork && permissions == JobPermissions::WorkspaceWrite {
         args.extend(["--approval-mode".into(), "write".into()]);
     }
     if let Some(resume_id) = &request.resume_id {
-        args.extend(["--session".into(), resume_id.clone()]);
+        args.extend([if fork { "--resume" } else { "--session" }.into(), resume_id.clone()]);
     }
     if let Some(model) = request.model.as_deref().filter(|m| !m.is_empty()) {
         args.extend(["--model".into(), model.to_owned()]);
     }
-    // Last, as a separate argument: the prompt (job instructions included).
+    // Last, after "--": the prompt (job instructions included), even if it starts with "-".
+    args.push("--".into());
     args.push(request.prompt.clone());
     args
 }
@@ -201,14 +211,36 @@ fn models_from_table(text: &str) -> Vec<HarnessModel> {
         .collect()
 }
 
+/// `omp models --json`: `{"models":[{"provider","id","selector","name","kind"}]}` → chat models.
+fn models_from_json(text: &str) -> Vec<HarnessModel> {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    value["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|model| model["kind"].as_str().is_none_or(|kind| kind == "chat"))
+        .filter_map(|model| {
+            let id = model["selector"].as_str().map(str::to_owned).or_else(|| {
+                Some(format!("{}/{}", model["provider"].as_str()?, model["id"].as_str()?))
+            })?;
+            let label = model["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned).unwrap_or_else(|| id.clone());
+            Some(HarnessModel { id, label, source: "agent" })
+        })
+        .collect()
+}
+
 async fn list_models(executable: &'static str) -> Vec<HarnessModel> {
     let Some(binary) = find_binary(executable) else {
         return Vec::new();
     };
+    // Pi prints a table (`--list-models`); Oh My Pi lists JSON (`models --json`).
+    let omp = executable == "omp";
     let output = timeout(
-        Duration::from_secs(20),
+        Duration::from_secs(30),
         Command::new(&binary)
-            .arg("--list-models")
+            .args(if omp { &["models", "--json"][..] } else { &["--list-models"][..] })
             .env("PATH", crate::platform::child_path(&binary))
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -217,6 +249,7 @@ async fn list_models(executable: &'static str) -> Vec<HarnessModel> {
     )
     .await;
     match output {
+        Ok(Ok(output)) if omp => models_from_json(&String::from_utf8_lossy(&output.stdout)),
         Ok(Ok(output)) => models_from_table(&String::from_utf8_lossy(&output.stdout)),
         _ => Vec::new(),
     }
@@ -357,15 +390,17 @@ mod tests {
         assert_eq!(&args[..2], ["--mode", "json"]);
         assert!(args.windows(2).any(|pair| pair == ["--session", "01a25ff2"]));
         assert!(args.windows(2).any(|pair| pair == ["--model", "anthropic/claude-sonnet-5-5"]));
-        assert_eq!(args.last().unwrap(), "--looks-like-a-flag but is the prompt");
+        assert_eq!(&args[args.len() - 2..], ["--", "--looks-like-a-flag but is the prompt"]);
         let mut read = request("pi");
         read.permissions = Some(JobPermissions::ReadOnly);
         assert!(pi_args(&read, false).windows(2).any(|pair| pair == ["--tools", READ_TOOLS]));
         let mut omp = request("omp");
         omp.permissions = Some(JobPermissions::WorkspaceWrite);
         assert!(pi_args(&omp, true).windows(2).any(|pair| pair == ["--approval-mode", "write"]));
+        assert!(pi_args(&omp, true).windows(2).any(|pair| pair == ["--resume", "01a25ff2"]));
+        assert!(pi_args(&omp, true).contains(&"-p".to_owned()));
         omp.dangerously_bypass_permissions = true;
-        assert!(pi_args(&omp, true).contains(&"--yolo".to_owned()));
+        assert!(pi_args(&omp, true).contains(&"--auto-approve".to_owned()));
     }
 
     #[test]
@@ -392,6 +427,27 @@ mod tests {
         // User messages and deltas are ignored.
         assert!(parse_pi(&r, &json!({"type":"message_end","message":{"role":"user","content":"hi"}})).is_empty());
         assert!(parse_pi(&r, &json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"x"}})).is_empty());
+    }
+
+    #[test]
+    fn a_real_local_qwen_turn_reads_cleanly() {
+        // Captured from Pi 1.9.1 running qwen3:0.6b on Ollama on this machine.
+        let line: Value = serde_json::from_str(include_str!("fixtures/pi-ollama-qwen3.json")).unwrap();
+        let events = parse_pi(&request("pi"), &line);
+        let kinds: Vec<_> = events.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, ["reasoning", "text", "usage"]);
+        assert_eq!(events[1].text.as_deref(), Some("hello from qwen /think"));
+        assert_eq!(events[1].model.as_deref(), Some("ollama/qwen3:0.6b"));
+        assert_eq!(events[2].usage.as_ref().unwrap()["inputTokens"], 1241);
+    }
+
+    #[test]
+    fn oh_my_pi_lists_models_as_json() {
+        // The shape `omp models --json` printed (Oh My Pi 19.4.11) with Ollama running.
+        let text = r#"{"models":[{"provider":"apple","kind":"chat","id":"on-device","selector":"apple/on-device","name":"Apple AFM 3 Core Advanced"},{"provider":"ollama","kind":"chat","id":"qwen3:0.6b-32k","selector":"ollama/qwen3:0.6b-32k","name":"qwen3:0.6b-32k"},{"provider":"x","kind":"embedding","id":"e","selector":"x/e"}]}"#;
+        let models = models_from_json(text);
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["apple/on-device", "ollama/qwen3:0.6b-32k"]);
+        assert!(models_from_json("not json").is_empty());
     }
 
     #[test]

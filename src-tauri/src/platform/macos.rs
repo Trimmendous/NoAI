@@ -7,6 +7,46 @@ use std::{
 // Keep in sync with `scripts/service/launchd.mjs`.
 const LAUNCHD_LABEL: &str = "dev.noai.daemon";
 
+pub fn install_find_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::{
+        menu::{MenuItem, MenuItemKind, PredefinedMenuItem},
+        Manager,
+    };
+
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    for item in menu.items()? {
+        let MenuItemKind::Submenu(submenu) = item else {
+            continue;
+        };
+        if submenu.text()? != "Edit" {
+            continue;
+        }
+        let find = MenuItem::with_id(
+            app,
+            "find-on-page",
+            "Find on Page…",
+            true,
+            Some("CmdOrCtrl+F"),
+        )?;
+        submenu.append_items(&[&PredefinedMenuItem::separator(app)?, &find])?;
+        app.on_menu_event(|app, event| {
+            if event.id().as_ref() == "find-on-page" {
+                if let Some(window) = app
+                    .webview_windows()
+                    .into_values()
+                    .find(|window| window.is_focused().unwrap_or(false))
+                {
+                    let _ = window.eval("window.dispatchEvent(new Event('noai:find-page'))");
+                }
+            }
+        });
+        break;
+    }
+    Ok(())
+}
+
 pub fn data_dir(home: &Path) -> PathBuf {
     home.join("Library/Application Support/dev.noai.desktop")
 }

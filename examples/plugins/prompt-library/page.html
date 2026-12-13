@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prompt Library</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="library.css">
+  <script src="../_sdk/noai.js" defer></script>
+  <script src="library.js" defer></script>
+</head>
+<body><main>
+  <h1>Prompt Library</h1>
+  <section aria-labelledby="saved">
+    <h2 id="saved">Saved prompts</h2>
+    <div class="card">
+      <label>Search prompts<input type="search" id="search" disabled></label>
+      <div id="results"></div>
+      <button id="retry" hidden>Retry loading prompts</button>
+    </div>
+  </section>
+  <section id="prepare" hidden>
+    <h2 id="chosen"></h2>
+    <div class="card">
+      <div id="fields"></div>
+      <label>Final text<textarea id="output" rows="5" readonly></textarea></label>
+      <button id="copy">Copy text</button>
+    </div>
+  </section>
+  <h2>Save a prompt</h2>
+  <form class="card" id="create">
+    <label>Title<input id="title" required></label>
+    <label>Template<textarea id="body" rows="4" required aria-describedby="hint"></textarea></label>
+    <p id="hint">Use double braces for fields, like {{topic}}. Repeated names share one value.</p>
+    <button id="save" disabled>Save prompt</button>
+  </form>
+  <p role="status" id="status"></p>
+</main></body>
+</html>

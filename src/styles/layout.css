@@ -89,3 +89,7 @@
 /* Chats grouped by date. */
 .conversation-group:first-child { margin-top: 2px; }
 
+
+.accounts-update-dot { width: 8px; height: 8px; flex: none; margin-inline-start: auto; border-radius: var(--radius-pill); background: var(--accent); animation: accounts-update-pulse 1.8s ease-in-out infinite; }
+@keyframes accounts-update-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .accounts-update-dot { animation: none; } }

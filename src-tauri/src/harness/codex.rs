@@ -596,6 +596,13 @@ fn parse_codex(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
                 _ => Vec::new(),
             }
         }
+        // "Reconnecting... 2/5 (…)" and "Reconnecting... waiting for network" are
+        // Codex retrying, not failing: shown as progress, never as the run's error.
+        "error" if value["message"].as_str().is_some_and(crate::adapters::is_reconnecting) => vec![RunEvent::new(
+            request,
+            "reconnecting",
+            value["message"].as_str().map(str::to_owned),
+        )],
         "turn.failed" | "error" => vec![RunEvent::new(
             request,
             "error",
@@ -969,4 +976,28 @@ mod window_tests {
             ("Primary", None)
         );
     }
+
+    #[test]
+    fn reconnecting_is_progress_not_the_runs_error() {
+        // Lines Codex 0.175 printed with no network (exec --json).
+        let r = RunRequest {
+            run_id: "r".into(), conversation_id: "c".into(), harness: "codex".into(), model: None,
+            project_path: "/p".into(), prompt: String::new(), resume_id: None, auto_resume: true,
+            dangerously_bypass_permissions: false, permissions: None, interactive: false,
+        };
+        for line in [
+            r#"{"type":"error","message":"Reconnecting... 2/5 (workspace routing discovery failed)"}"#,
+            r#"{"type":"error","message":"Reconnecting... 5/5 (stream disconnected before completion: Connection refused (os error 61))"}"#,
+            r#"{"type":"error","message":"Reconnecting... waiting for network (Connection failed: error sending request)"}"#,
+        ] {
+            let events = parse_codex(&r, &serde_json::from_str(line).unwrap());
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].kind, "reconnecting", "{line}");
+        }
+        let failed = parse_codex(&r, &serde_json::json!({"type":"turn.failed","error":{"message":"stream disconnected before completion"}}));
+        assert_eq!(failed[0].kind, "error");
+        let other = parse_codex(&r, &serde_json::json!({"type":"error","message":"You've hit your usage limit."}));
+        assert_eq!(other[0].kind, "error");
+    }
+
 }

@@ -92,6 +92,10 @@ try {
           {id:4,at:Date.now()/1000-1500,runId:'metrics-b',type:'activity',harness:'claude',model:'claude-fixture',tool:'Read'}
         ]};
         if (command === 'get_harness_models') return [{ id: 'fixture-model', label: 'Fixture model' }];
+        if (command === 'check_cli_releases') {
+          const version = localStorage.getItem('test.latestCli') || '1.2.3';
+          return [{ id:'codex', installedVersion:'fixture', version, available:true, url:'https://github.com/openai/codex/releases/latest' }];
+        }
         if (command === 'get_provider_usage') return [{ id: 'codex', label: 'Codex', accountLabel: 'Fixture account', plan: 'Fixture plan', source: 'provider', status: 'available', fetchedAt: 1000, windows: [{ label: 'Session', usedPercent: 42, resetsAt: 2100000000 }] }];
         if (command === 'get_rate_gates') return {};
         if (command === 'get_resume_jobs') return structuredClone(window.testJobs);
@@ -155,20 +159,34 @@ try {
   await chat.locator('#edit-confirm').click();
   assert.equal(await chat.locator('#main-title').innerText(), 'My saved conversation');
   await chat.locator('#harness-select').selectOption('claude');
-  assert.equal(await chat.locator('#main-title').innerText(), 'New chat');
+  await chat.locator('#confirm-dialog[open]').getByRole('heading', { name: 'Hand off this chat to Claude Code?' }).waitFor();
+  assert.equal(await chat.locator('#harness-select').inputValue(), 'codex');
+  await chat.locator('#confirm-cancel').click();
+  assert.equal(await chat.locator('#harness-select').inputValue(), 'codex');
+  assert.equal(await chat.locator('#chat-bypass-permissions').isChecked(), true);
+  assert.equal(await chat.locator('#prompt-input').inputValue(), 'An unsent draft');
+  assert.equal(await chat.evaluate(() => window.testRequests.length), 0);
+
+  await chat.locator('#harness-select').selectOption('claude');
+  await chat.locator('#confirm-ok').click();
+  assert.equal(await chat.locator('#main-title').innerText(), 'My saved conversation');
   assert.equal(await chat.locator('#harness-select').inputValue(), 'claude');
   assert.equal(await chat.locator('#chat-bypass-permissions').isChecked(), false);
   assert.match(await chat.locator('#chat-bypass-description').innerText(), /Claude/);
-  assert.equal(await chat.locator('#prompt-input').inputValue(), '');
-  await chat.locator('.chat-tab-open').first().click();
   assert.equal(await chat.locator('#prompt-input').inputValue(), 'An unsent draft');
+  assert.equal(await chat.evaluate(() => window.testRequests.length), 0);
   await chat.locator('#prompt-input').fill('Wait through a timed limit');
   await chat.locator('#send-button').click();
   await chat.waitForFunction(() => window.testRequests.length === 1);
+  const handoff = await chat.evaluate(() => window.testRequests[0]);
+  assert.equal(handoff.harness, 'claude');
+  assert.equal(handoff.resumeId, null);
+  assert.match(handoff.prompt, /A useful answer/);
+  assert.match(handoff.prompt, /Wait through a timed limit/);
   await chat.evaluate(() => {
     const req = window.testRequests[0];
     const events = [
-      { eventId: 1, type: 'session', resumeId: 'native-session-1' },
+      { eventId: 1, type: 'session', resumeId: 'claude-session-1' },
       { eventId: 2, type: 'text', text: 'Before the limit.' },
       { eventId: 3, type: 'waiting', retryAt: 2100000000, text: 'Timed quota reached.' },
     ];
@@ -197,7 +215,23 @@ try {
   assert.equal(replayed.match(/Before the limit\./g)?.length, 1);
   assert.equal(replayed.match(/After the reset\./g)?.length, 1);
   assert.equal(await chat.locator('#stop-button').isVisible(), false);
-  await chat.locator('button[data-view="accounts"]').click();
+  const accountsTab = chat.locator('.nav-item[data-view="accounts"]');
+  const updateDot = accountsTab.locator('.accounts-update-dot');
+  await updateDot.waitFor();
+  await accountsTab.click();
+  await updateDot.waitFor({ state:'hidden' });
+  await chat.locator('.account-cli-update').getByText('CLI update available · v1.2.3', { exact:true }).waitFor();
+  await chat.evaluate(() => localStorage.setItem('test.latestCli', '1.2.4'));
+  await chat.reload();
+  await updateDot.waitFor();
+  await accountsTab.click();
+  await updateDot.waitFor({ state:'hidden' });
+  const installedUpdate = chat.locator('.account-card').filter({ hasText: 'Fixture plan' });
+  await installedUpdate.getByText('CLI update available · v1.2.4', { exact:true }).waitFor();
+  assert.equal(await chat.locator('.account-cli-update').count(), 1);
+  await chat.locator('#refresh-accounts').click();
+  await installedUpdate.getByText('CLI update available · v1.2.4', { exact:true }).waitFor();
+  assert.equal(await updateDot.isVisible(), false);
   await chat.locator('.account-card').filter({ hasText: 'Fixture plan' }).waitFor();
   assert.equal(await chat.locator('.account-card .account-bar-track').getAttribute('aria-label'), 'Session: 42% used');
   await chat.locator('.account-card').filter({ hasText: 'Cursor' }).getByRole('button', { name: 'Change name', exact: true }).click();
@@ -211,7 +245,9 @@ try {
   assert.equal(await chat.locator('.chat-tab').count(), 0);
   await chat.locator('button[data-view="jobs"]').click();
   await chat.locator('.scheduled-empty-state').filter({hasText:'No jobs yet'}).waitFor();
+  assert.equal(await chat.locator('[data-view="changes"]').count(), 0);
   await chat.locator('#scheduled-new-job').click();
+  assert.equal(await chat.locator('#scheduled-worktree').count(), 0);
   await chat.locator('#scheduled-dialog[open]').waitFor();
   assert.equal(await chat.locator('#scheduled-permissions').inputValue(), 'workspace-network');
   await chat.locator('#scheduled-title-input').fill('Recurring review');
@@ -227,6 +263,7 @@ try {
   assert.equal(await chat.locator('#scheduled-dialog').evaluate(node => node.open), false);
   let task = await chat.evaluate(() => window.testTasks[0]);
   assert.equal(task.intervalSeconds, 7200);
+  assert.equal(task.worktree, false);
   assert.equal(task.dangerouslyBypassPermissions, true);
   assert.equal(task.permissions, 'workspace-network');
   assert.equal(await chat.locator('#scheduled-bypass-permissions').isChecked(), false);

@@ -24,6 +24,7 @@ mod opencode;
 mod pi;
 mod plugin_agent;
 mod qwen;
+pub(crate) mod releases;
 mod vibe;
 
 use crate::adapters::{JobPermissions, RunEvent, RunRequest};

@@ -46,6 +46,14 @@ pub use os::{
     managed_by_service, open_installer, set_wake, start_user_service, wake_enabled, KeepAwake,
 };
 
+pub fn install_find_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    macos::install_find_menu(app)?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+    Ok(())
+}
+
 /// Whether this computer can be woken for jobs, and how it's set up. Shown in
 /// Settings › Automation.
 #[derive(Clone, Debug, serde::Serialize)]

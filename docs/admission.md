@@ -12,7 +12,7 @@ The daemon checks chats, scheduled jobs and retries before starting their agent 
 
 Use the shared subscription example only if those agents draw from the same account. Pool membership is configured explicitly. Omit the model to match every model, including the provider default. A named model matches the exact model selected for the run. Each matching pool must have capacity and satisfy its launch interval. Spacing is measured between admissions. It does not measure requests made inside a running agent.
 
-Among eligible runs, chats go first. After three consecutive chat admissions, the oldest eligible job or retry gets the next turn. Use `noai queue` to inspect active runs and their current wait reasons. A spacing countdown reports the earliest eligibility for that pool. A busy pool has no known completion time.
+Among eligible runs, chats go first. After three consecutive chat admissions, the oldest eligible job or retry gets the next turn. Use `noai queue` to inspect active runs, their selected agents and models, and their current wait reasons. A null model means the run requested the agent’s default. Spacing waits show the local date and time the launch interval ends. This time also appears in the chat or job event and stays meaningful when read later. A busy pool has no known completion time.
 
 The daemon saves launch times for pools with spacing enabled in `admission-launches.json` before granting admission. Use a unique, stable name for each pool so its spacing survives a restart. The daemon calculates remaining spacing from elapsed wall time at startup and uses a monotonic clock while running. Queue tickets and active concurrency leases still belong to the running process.
 
@@ -28,6 +28,12 @@ The server uses `OLLAMA_NUM_PARALLEL` for concurrent requests per model, `OLLAMA
 
 If Noai verified an account for automatic resume before a run entered the queue, it checks the identity again after the wait and before starting the agent. An account change or failed verification ends the attempt with a review message. A budget hold shows the reset time when the provider supplies a future reset. Otherwise, the job shows when Noai will check usage again.
 
+Automatic retries of scheduled jobs also check the current usage reserve before they re-enter the launch queue. A reserve hold preserves the retry attempt. Noai reads the selected agent’s usage and reuses that reading for up to two minutes.
+
+Scheduled jobs and their retries recheck the configured reserve while waiting for admission. A held job yields its queue position and can rejoin when the hold expires or the reserve changes.
+
+A job retried in an existing provider session keeps its session ID when off hours, a usage reserve or the agent’s Go/Wait/Stop setting delays the launch. The job journal preserves that ID across daemon restarts during the hold.
+
 ## Automatic retry timing
 
-When several automatic retries for the same agent and verified account would become due together, Noai leaves ten seconds between their scheduled times. It applies this spacing after the reset grace period or connection backoff and saves the resulting time in the resume journal. The queue still checks capacity at launch. A sleeping computer can wake after several scheduled times have passed.
+When several automatic retries for the same agent and verified account would become due together, Noai leaves ten seconds between their scheduled times. It applies this spacing after the reset grace period or connection backoff and saves the resulting time in the resume journal. If the daemon restarts while an automatic retry is waiting for admission, the retry re-enters the queue with its saved session and attempt count. The daemon records the launch decision before spawning the child. A restart after that decision requires review. The queue still checks capacity at launch. After sleep or downtime, the oldest due retry for each agent and verified account can rejoin the launch queue immediately. It saves revised times for the remaining retries, keeping them at least ten seconds apart.

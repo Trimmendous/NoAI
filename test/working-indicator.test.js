@@ -20,3 +20,11 @@ test('elapsed time reads like a clock', () => {
   assert.equal(elapsed(725), '12:05');
   assert.equal(elapsed(3729), '1:02:09');
 });
+
+test('a reply retrying its connection says so, briefly', async () => {
+  const { workingLabel, reconnectLabel } = await import('../src/js/components/messages.js');
+  assert.equal(reconnectLabel('Reconnecting... 2/5 (workspace routing discovery failed)'), 'Reconnecting · 2/5 · workspace routing discovery failed');
+  assert.equal(reconnectLabel('Reconnecting... 5/5 (stream disconnected before completion: Connection refused (os error 61))'), 'Reconnecting · 5/5 · Connection refused');
+  assert.equal(workingLabel({ status: 'streaming', reconnecting: 'Reconnecting... 3/5 (dns error)', parts: [] }), 'Reconnecting · 3/5 · dns error');
+  assert.equal(workingLabel({ status: 'streaming', reconnecting: '', parts: [] }), 'Starting…');
+});

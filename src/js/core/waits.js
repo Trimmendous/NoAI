@@ -5,6 +5,8 @@ export function waitKind(reason = '') {
   return /^connection problem\b/i.test(String(reason).trim()) ? 'connection' : 'limit';
 }
 
+export const RETRY_NOTICE = 'Noai is checking whether this run can start again.';
+
 export const WAIT_TEXT = {
   connection: { title: 'Connection lost', status: 'Connection lost', retry: 'Retrying' },
   limit: { title: 'Usage limit reached', status: 'Waiting for the usage limit to reset', retry: 'Resuming' },

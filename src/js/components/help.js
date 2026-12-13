@@ -8,7 +8,6 @@ export const HELP_SECTIONS = [
   { id: 'getting-started', title: 'Getting started', subtitle: 'What Noai is and where things are', tile: 'var(--tile-home)', icon: 'M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z' },
   { id: 'chat', title: 'Chat', subtitle: 'Folders, tabs, split panes, windows', tile: 'var(--tile-chat)', icon: 'M5 5.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3v-14a2 2 0 0 1 2-2z' },
   { id: 'jobs', title: 'Jobs', subtitle: 'Scheduling, editing, retrying', tile: 'var(--tile-jobs)', icon: 'M4 5h16v16H4zM8 3v4M16 3v4M4 10h16' },
-  { id: 'changes', title: 'Changes', subtitle: 'Reviewing what jobs changed', tile: '#34aadc', icon: 'M6 4v16M18 8a3 3 0 1 0 0-.1M6 14q8 0 12-4' },
   { id: 'plans', title: 'Plans and notifications', subtitle: 'Limits, budget, sleep', tile: 'var(--tile-accounts)', icon: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2' },
   { id: 'plugins', title: 'Plugins', subtitle: 'Using and writing plugins', tile: 'var(--tile-models)', icon: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4' },
   { id: 'shortcuts', title: 'Keyboard shortcuts', subtitle: 'Faster ways to get around', tile: 'var(--tile-settings)', icon: 'M3 7h18v11H3zM7 11h1M11 11h1M15 11h1M7 15h10' },
@@ -17,7 +16,7 @@ export const HELP_SECTIONS = [
 
 /** The article that matches a page of the app. */
 export function sectionForView(view) {
-  return { chat: 'chat', jobs: 'jobs', job: 'jobs', 'job-conversation': 'jobs', changes: 'changes', home: 'plans', accounts: 'plans', settings: 'plugins', plugin: 'plugins' }[view] || 'getting-started';
+  return { chat: 'chat', jobs: 'jobs', job: 'jobs', 'job-conversation': 'jobs', home: 'plans', accounts: 'plans', settings: 'plugins', plugin: 'plugins' }[view] || 'getting-started';
 }
 
 /** Matches `query` against articles; returns [{ id, title, snippet }] with the best first. */

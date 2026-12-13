@@ -1,0 +1,8 @@
+{
+  "id": "prompt-library",
+  "name": "Prompt Library",
+  "version": "1.0.0",
+  "description": "Save prompt templates and fill them in for any chat.",
+  "permissions": [],
+  "pages": [{"id": "library", "title": "Prompt Library", "icon": "P", "entry": "page.html"}]
+}

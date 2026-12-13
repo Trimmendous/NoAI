@@ -130,6 +130,8 @@ export function normalizeConversation(raw, now = new Date().toISOString()) {
     model: text(input.model).trim(),
     projectPath: nullableText(input.projectPath),
     resumeId: nullableText(input.resumeId),
+    // The chat group it's filed in (preferences.chatGroups), if any.
+    groupId: typeof input.groupId === 'string' && /^[\w-]{1,64}$/.test(input.groupId) ? input.groupId : null,
     // Hand-offs and take-overs with other chats (the chat tree and Hand-offs panel).
     links: Array.isArray(input.links) ? input.links.filter(link => link && typeof link.chatId === 'string' && ['handoff', 'takeover'].includes(link.kind) && ['to', 'from'].includes(link.direction)).slice(-50).map(link => ({ kind: link.kind, direction: link.direction, chatId: link.chatId.slice(0, 200), title: String(link.title || '').slice(0, 120), agent: String(link.agent || '').slice(0, 40), at: String(link.at || '') })) : [],
     // Earlier agent sessions of this chat (before Clear or Compact), oldest first.
@@ -181,6 +183,8 @@ export function normalizeWorkspace(raw) {
       manualPlans: Object.fromEntries(Object.entries(object(preferences.manualPlans)).filter(([key, value]) => /^[a-z]+$/.test(key) && typeof value === 'string').map(([key, value]) => [key, value.slice(0, 80)])),
       customModels: customModels(preferences.customModels),
       chatNotifications: preferences.chatNotifications !== false,
+      // Your own chat groups in the chat tree, in order: [{ id, name }].
+      chatGroups: Array.isArray(preferences.chatGroups) ? preferences.chatGroups.filter(group => group && typeof group.id === 'string' && /^[\w-]{1,64}$/.test(group.id) && typeof group.name === 'string' && group.name.trim()).slice(0, 100).map(group => ({ id: group.id, name: group.name.trim().slice(0, 60) })) : [],
       askApprovals: preferences.askApprovals !== false,
       updates: normalizeUpdates(preferences.updates),
     },

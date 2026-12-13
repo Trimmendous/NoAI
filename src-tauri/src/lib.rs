@@ -37,6 +37,7 @@ pub fn run() {
             crate::plugins::respond(request.uri().path())
         })
         .setup(|app| {
+            crate::platform::install_find_menu(app.handle())?;
             ipc::ensure_started(app.handle()).map_err(std::io::Error::other)?;
             let show = MenuItem::with_id(app, "show", "Show Noai", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Noai", true, None::<&str>)?;
@@ -64,6 +65,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             runtime::runtime_status,
+            harness::releases::check_cli_releases,
+            harness::releases::update_installed_cli,
             runtime::load_workspace,
             runtime::save_workspace,
             runtime::choose_project,

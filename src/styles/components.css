@@ -447,11 +447,6 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 
 /* Chat: Top and Bottom as small round buttons floating above the composer. */
 .composer-dock { position: relative; }
-.chat-jump { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); z-index: 2; display: flex; gap: 6px; pointer-events: none; }
-.chat-jump-button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 50%; color: var(--ink); background: var(--surface-hover); box-shadow: var(--card-shadow); cursor: pointer; pointer-events: auto; }
-.chat-jump-button[hidden] { display: none; }
-.chat-jump-button:hover { background: var(--fill-hover); }
-.chat-jump-button svg { width: 15px; height: 15px; stroke-width: 2; }
 
 /* Settings › Off hours: two time fields side by side. */
 .off-hours-times .ui-row-trailing { display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font-size: 12.5px; }
@@ -459,3 +454,30 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 .off-hours-times .text-field { width: auto; padding: 5px 8px; }
 /* Accounts: the installed CLI's version beside its name. */
 .account-version { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: var(--radius-pill); color: var(--ink-muted); background: var(--fill); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; vertical-align: 2px; }
+
+.page-find { position: fixed; z-index: 70; inset-block-start: 64px; inset-inline-end: 16px; display: flex; align-items: center; gap: 5px; max-width: calc(100vw - 32px); padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--raised-shadow); }
+.page-find .text-field { min-width: 0; width: 175px; }
+.page-find-status { min-width: 5ch; color: var(--ink-muted); font-size: 12px; white-space: nowrap; text-align: center; font-variant-numeric: tabular-nums; }
+.page-find .page-find-button { flex: none; min-width: 28px; padding-inline: 5px; }
+::highlight(noai-find) { background-color: var(--accent-soft); color: var(--ink); }
+::highlight(noai-find-current) { background-color: var(--accent); color: var(--accent-ink); }
+
+/* Chat: "↑ Top" / "↓ Bottom" at the right edge of the messages (scroll-jump.js). */
+.has-scroll-jump { position: relative; }
+.scroll-jump { position: absolute; z-index: 4; right: 16px; bottom: 14px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.scroll-jump[hidden] { display: none; }
+/* Above the composer when it sits in the composer dock. */
+.composer-dock > .scroll-jump { bottom: calc(100% + 10px); }
+.scroll-jump-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 86px; height: 30px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--ink); background: var(--surface); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; pointer-events: auto; transition: border-color .15s, background .15s; }
+.scroll-jump-button[hidden] { display: none; }
+.scroll-jump-button:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.scroll-jump-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.scroll-jump-arrow { color: var(--accent); font-size: 14px; line-height: 1; }
+.scroll-jump-button.has-new { border-color: var(--accent); color: #fff; background: var(--accent); }
+.scroll-jump-button.has-new .scroll-jump-arrow { color: #fff; }
+/* The pane that holds the composer already has its own (above the composer). */
+.chat-pane:has(.composer-dock) > .scroll-jump { display: none; }
+/* Chat: a small day label above each day's first message; it stays at the top while you read that day
+   (labels for earlier days stay stuck underneath, covered by the newer one). */
+.message-day { position: sticky; top: 4px; z-index: 3; display: flex; justify-content: center; margin: 14px 0 8px; pointer-events: none; }
+.message-day-label { padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--radius-pill); color: var(--ink-muted); background: var(--surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .1); font-size: 11px; font-weight: 600; letter-spacing: .01em; pointer-events: auto; }

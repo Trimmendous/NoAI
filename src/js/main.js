@@ -1,11 +1,15 @@
+import { createCliUpdateAlerts } from './core/cli-update-alerts.js';
+import { checkCliReleases, updateInstalledCli } from './services/bridge.js';
+import { initPageFind } from './components/page-find.js';
 import { initSessions } from './components/sessions.js';
 import { listLocalSessions, getLocalSession, findLocalSession, editScheduledTask, retryScheduledTask } from './services/bridge.js';
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
-import { waitKind, WAIT_TEXT, clockTime } from './core/waits.js';
+import { RETRY_NOTICE, waitKind, WAIT_TEXT, clockTime } from './core/waits.js';
 import { chatStats, chatStatsLabel } from './core/chat-stats.js';
 import { initChatTree } from './components/chat-tree.js';
+import { attachScrollJump } from './components/scroll-jump.js';
 import { initHandoffs } from './components/handoffs.js';
-import { handoffPrompt, chatDigest, addLink } from './core/chat-tree.js';
+import { handoffPrompt, chatDigest, addLink, newGroupId } from './core/chat-tree.js';
 import { initLimitHistory } from './components/limit-history.js';
 import { limitHistory } from './core/limit-history.js';
 import { extendChain, foldRecords } from './core/session-chain.js';
@@ -34,13 +38,20 @@ import { initPluginHost } from './plugins/host.js';
 import { initPalette } from './components/palette.js';
 import { initPlans } from './components/plans.js';
 import { relativeTime } from './components/ui.js';
-import { initChanges } from './components/changes.js';
 import { createSplash } from './components/splash.js';
 import { setSummaryReader } from './components/summary.js';
 import { initHelp, sectionForView, HELP_SECTIONS } from './components/help.js';
-import { getAutomation, setAutomation, listChanges, changeDiff, reviewChange, readSummary, openSummaryWindow } from './services/bridge.js';
+import { getAutomation, setAutomation, readSummary, openSummaryWindow } from './services/bridge.js';
 /** Activity metrics with each chat's cleared or compacted parts counted as one session. */
+// One fetch serves everything that asks within a few seconds (the Dashboard
+// charts and the limit history both want it): it's every record, megabytes of JSON.
+let metricsCache = null;
 async function chatMetrics() {
+  if (!metricsCache || Date.now() - metricsCache.at > 20000) metricsCache = { at: Date.now(), promise: loadChatMetrics() };
+  const { promise } = metricsCache;
+  try { return await promise; } catch (error) { if (metricsCache?.promise === promise) metricsCache = null; throw error; }
+}
+async function loadChatMetrics() {
   const data = await activityMetrics();
   return { ...data, records: foldRecords(data?.records || [], store.getState().conversations) };
 }
@@ -56,12 +67,12 @@ setLinkHandler(url => openWebLink(url).catch(error => toast(String(error.message
 import { addPart, recoverJobMessage } from './core/recovery.js';
 
 const $ = (selector) => document.querySelector(selector);
+initPageFind($('.main-content'));
 const native = isNative();
 const renderMessages = createMessageRenderer($('#messages'));
 let workspace = null; // chat tabs and split panes; set up once the app has loaded
 let chatList = null; // Recents in the sidebar and the All chats page
 let plans = null; // Dashboard › Your plans (live limit countdowns)
-let changesPanel = null; // Changes: jobs' worktree branches waiting for review
 let pluginHost = null; // plugins (pages, commands, themes, agents); set up once the app has loaded
 // Chats torn off into their own windows, and what each was last sent.
 const detachedChats = new Map();
@@ -69,6 +80,12 @@ const runs = new Map();
 const activity = [];
 let runtime = { harnesses: [], platform: native ? 'desktop' : 'browser' };
 let view = 'home';
+const cliReleases = new Map();
+const updatingClis = new Set();
+const cliUpdateAlerts = createCliUpdateAlerts();
+const CLI_CHECK_INTERVAL = 30 * 60 * 1000;
+let lastCliCheck = 0;
+let checkingCliReleases = false;
 const viewScroll = new Map();
 let draft = '';
 let defaultHarness = '';
@@ -150,7 +167,11 @@ let metricsTimer;
 // Insights: a metrics report for a time frame, a session or a job.
 const insights = initInsights({
   fetchMetrics: chatMetrics, fetchSessions: listLocalSessions, fetchJobRuns: loadJobRuns, toast, print: printPage,
-  openSession: id => { history.pushState({ sessionId: id }, '', `#session=${encodeURIComponent(id)}`); void sessionsPanel.route(); },
+  openSession: id => { history.pushState({ sessionId: id }, '', `#session=${encodeURIComponent(id)}`); setInterval(() => {
+  if (!document.hidden) void refreshRuntime();
+}, CLI_CHECK_INTERVAL);
+
+void sessionsPanel.route(); },
   openJob: id => void scheduledTasks.openJob(id),
 });
 function openInsights(scope) { setView('insight'); void insights.open(scope); }
@@ -207,18 +228,18 @@ function setView(next) {
   if (!['session', 'session-conversation'].includes(next) && location.hash.startsWith('#session=')) history.replaceState({}, '', next === 'sessions' ? '#sessions' : `#${next}`);
   viewScroll.set(view, $('.main-content').scrollTop);
   view = next;
+  if (view === 'accounts') cliUpdateAlerts.acknowledge(cliReleases);
   setSidebar(false);
   render();
   $('.main-content').scrollTop = viewScroll.get(next) || 0;
   if (next === 'accounts' && Date.now() - lastUsageCheck > 60000) void refreshUsage();
   if (next === 'activity') void refreshJobs();
-  if (next === 'home') { void metricsPanel.refresh(); if (Date.now() - lastUsageCheck > 60000) void refreshUsage(); }
+  if (next === 'home') { void drawLimitHistory(); void metricsPanel.refresh(); if (Date.now() - lastUsageCheck > 60000) void refreshUsage(); }
   if (next === 'sessions') void sessionsPanel.refresh();
   if (next === 'jobs') void scheduledTasks.onShow();
   if (next === 'digest') void digestPanel.refresh();
   if (next === 'models') void modelsPanel.refresh();
   if (next === 'settings') { void loadJobInstructions(); void loadWakeStatus(); void loadAutomation(); renderPluginSettings(); }
-  if (next === 'changes') void changesPanel?.show();
 }
 // ---- Chat tree and hand-offs (Chat → projects, chats, sub-agents; pass work on) ----
 const agentLabelOf = id => getHarness(id)?.label || id;
@@ -385,14 +406,14 @@ async function loadModels(harness) {
 function render() {
   const state = store.getState();
   const conversation = active();
-  for (const name of ['insight', 'home', 'chat', 'chats', 'help', 'changes', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
+  for (const name of ['insight', 'home', 'chat', 'chats', 'help', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
   document.querySelectorAll('.nav-item[data-view]').forEach(button => {
     const selected = button.dataset.view === view || ['session', 'session-conversation'].includes(view) && button.dataset.view === 'sessions' || ['job', 'job-conversation'].includes(view) && button.dataset.view === 'jobs';
     button.classList.toggle('is-active', selected);
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
-  $('#main-title').textContent = view === 'insight' ? 'Insights' : view === 'help' ? 'Help' : view === 'changes' ? 'Changes' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'chats' ? 'Chats' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
+  $('#main-title').textContent = view === 'insight' ? 'Insights' : view === 'help' ? 'Help' : view === 'plugin' ? pluginHost?.title() || 'Plugin' : view === 'home' ? 'Dashboard' : view === 'models' ? 'Models' : view === 'settings' ? 'Settings' : view === 'chat' ? conversation?.title || 'New chat' : view === 'chats' ? 'Chats' : view === 'accounts' ? 'Accounts' : ['jobs', 'job', 'job-conversation'].includes(view) ? 'Jobs' : view === 'digest' ? 'Daily digest' : view === 'sessions' ? 'Sessions' : ['session', 'session-conversation'].includes(view) ? 'Session' : 'Activity';
   // The chat box shows the folder this chat works in (or new chats will).
   const chatFolder = conversation ? conversation.projectPath : state.projectPath;
   $('#project-label').textContent = folderName(chatFolder);
@@ -419,11 +440,17 @@ function render() {
   pluginHost?.renderNav();
   $('#chat-welcome').hidden = !!conversation?.messages.length;
   renderMessages(conversation);
-  updateChatJump();
+  chatJump?.update();
   chatList?.render();
   renderModelOptions();
   updateComposer();
-  if (view === 'accounts') renderAccounts($('#account-list'), runtime, native, usage, state.preferences.manualPlans, openPlanLabel, gates, changeGate, openSetup, openAccount);
+  const accountsButton = $('.nav-item[data-view="accounts"]');
+  const unreadUpdates = cliUpdateAlerts.count(cliReleases);
+  accountsButton.querySelector('.accounts-update-dot').hidden = !unreadUpdates;
+  if (unreadUpdates) accountsButton.setAttribute('aria-label', `Accounts, ${unreadUpdates} CLI update${unreadUpdates === 1 ? '' : 's'} available`);
+  else accountsButton.removeAttribute('aria-label');
+  if (view === 'accounts') renderAccounts($('#account-list'), runtime, native, usage, state.preferences.manualPlans, openPlanLabel, gates, changeGate, openSetup, openAccount, cliReleases,
+    openCliNotes, updateCli, updatingClis);
   if (view === 'activity') {
     renderActivity($('#activity-list'), state, activity);
     renderJobs($('#resume-list'), jobs, stopJob);
@@ -451,19 +478,11 @@ chatList = initChatList({
   newChat,
   viewAll: () => { setView('chats'); chatList.focusSearch(); },
   stateOf: chatState,
+  rename: (id, title) => updateConversation(id, item => ({ ...item, title: title.slice(0, 120) })),
 });
 
-// Top and Bottom for the chat: small round buttons above the composer, each
-// shown only when there's somewhere to go.
-function updateChatJump() {
-  const log = $('#messages');
-  const room = log.scrollHeight - log.clientHeight;
-  $('#chat-top').hidden = room < 80 || log.scrollTop < 80;
-  $('#chat-bottom').hidden = room < 80 || room - log.scrollTop < 80;
-}
-$('#messages').addEventListener('scroll', updateChatJump, { passive: true });
-$('#chat-top').addEventListener('click', () => $('#messages').scrollTo({ top: 0, behavior: 'smooth' }));
-$('#chat-bottom').addEventListener('click', () => { const log = $('#messages'); log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' }); });
+// Top / Bottom for the main chat (it moves between panes with the composer), with ⌘↑ / ⌘↓.
+var chatJump = attachScrollJump($('#messages'), { host: document.querySelector('#view-chat .composer-dock'), keys: true });
 
 store.subscribe(state => {
   render();
@@ -481,11 +500,64 @@ function renderHarnessOptions() {
 }
 renderHarnessOptions();
 
-async function refreshRuntime() {
+function openCliNotes(provider, release) {
+  const dialog = $('#cli-release-dialog');
+  $('#cli-release-title').textContent = `${provider.label} v${release.version} release notes`;
+  const notes = release.notes?.trim();
+  $('#cli-release-notes').replaceChildren(notes
+    ? renderMarkdown(notes, 'message-markdown')
+    : element('p', 'field-help', 'No release notes were included with this release.'));
+  $('#cli-release-source').onclick = () => openWebLink(release.url).catch(error => toast(String(error), 'error'));
+  dialog.showModal();
+}
+
+$('#cli-release-close').addEventListener('click', () => $('#cli-release-dialog').close());
+
+async function updateCli(provider, release) {
+  const id = provider.harness;
+  if (!release.updateMethod || updatingClis.has(id)) return;
+  updatingClis.add(id);
+  render();
+  try {
+    const installed = await updateInstalledCli(id);
+    toast(`${provider.label} reports v${installed} installed.`);
+    await refreshRuntime({ forceCliCheck: true });
+  } catch (error) {
+    toast(`Could not update ${provider.label}: ${String(error)}`, 'error');
+  } finally {
+    updatingClis.delete(id);
+    render();
+  }
+}
+
+async function refreshCliUpdates(force = false) {
+  if (!native || checkingCliReleases || (!force && Date.now() - lastCliCheck < CLI_CHECK_INTERVAL)) return;
+  const installed = runtime.harnesses.filter(item => item.installed && item.version)
+    .map(({ id, version }) => ({ id, version }));
+  if (!installed.length) return;
+  checkingCliReleases = true;
+  lastCliCheck = Date.now();
+  try {
+    for (const release of await checkCliReleases(installed)) {
+      const current = runtime.harnesses.find(item => item.id === release.id);
+      if (!current?.installed || current.version !== release.installedVersion) continue;
+      if (release.available) cliReleases.set(release.id, release);
+      else cliReleases.delete(release.id);
+    }
+    if (view === 'accounts') cliUpdateAlerts.acknowledge(cliReleases);
+  } catch { /* public release metadata is optional */ }
+  finally { checkingCliReleases = false; render(); }
+}
+
+async function refreshRuntime({ forceCliCheck = false } = {}) {
   $('#refresh-accounts').disabled = true;
   try {
     runtime = await runtimeStatus();
     setHarnesses(runtime.harnesses);
+    for (const [id, release] of cliReleases) {
+      if (!runtime.harnesses.some(item => item.installed && item.id === id && item.version === release.installedVersion)) cliReleases.delete(id);
+    }
+    void refreshCliUpdates(forceCliCheck);
     const installed = runtime.harnesses.filter(item => item.installed && getHarness(item.id)?.available);
     $('#runtime-label').textContent = native ? `${installed.length} local agent${installed.length === 1 ? '' : 's'} available` : 'Desktop preview';
     $('.runtime-row').classList.toggle('is-ready', native && installed.length > 0);
@@ -519,11 +591,17 @@ async function refreshUsage() {
 
 // Dashboard → Limit history: each limit's windows, with tokens from local history.
 const limitHistoryPanel = initLimitHistory($('#limit-history'));
+// Drawn only while the Dashboard shows, and only when something changed.
+var limitHistoryKey = ''; // var: setView may draw before this line runs
 async function drawLimitHistory() {
+  if (view !== 'home' || document.hidden) return;
   const history = limitHistory();
-  let rows = [];
-  try { rows = normalizeMetrics((await chatMetrics()).records || []); } catch { /* bars still show the share used */ }
-  limitHistoryPanel.render(history, rows);
+  let records = [];
+  try { records = (await chatMetrics()).records || []; } catch { /* reported capacity is still available */ }
+  const key = `${JSON.stringify(history)}|${records.length}|${records.at(-1)?.id ?? ''}|${Math.floor(Date.now() / 60000)}`;
+  if (key === limitHistoryKey) return;
+  limitHistoryKey = key;
+  limitHistoryPanel.render(history, normalizeMetrics(records));
 }
 void drawLimitHistory();
 
@@ -628,6 +706,10 @@ function onRunEvent(event) {
   }
   if (!run || run.conversationId !== event.conversationId) { void refreshJobs(); return; }
   if (event.eventId) updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, lastEventId: event.eventId } : message) }));
+  // The agent carrying on after a "Reconnecting…": the working strip goes back to what it's doing.
+  if (['text', 'activity', 'reasoning', 'thinking', 'tool_output', 'tool_error'].includes(event.type) && message?.reconnecting) {
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(reply => reply.id === run.messageId ? { ...reply, reconnecting: '' } : reply) }));
+  }
   if (event.type === 'queued' || event.type === 'admitted') {
     const queueReason = event.type === 'queued' ? event.text : null;
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(
@@ -643,13 +725,15 @@ function onRunEvent(event) {
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, status: 'waiting', parts: [...(message.parts || []), notice].slice(-PART_LIMIT) } : message) }));
     void refreshJobs();
   } else if (event.type === 'resumed') {
-    const kind = run.waitKind || 'limit';
     run.waiting = false;
-    const notice = { kind: 'notice', tone: 'resumed', text: kind === 'connection' ? 'Back online: the agent picked up where it left off.' : 'The usage limit reset: the agent picked up where it left off.', at: Math.floor(Date.now() / 1000) };
+    const notice = { kind: 'notice', tone: 'resumed', text: RETRY_NOTICE, at: Math.floor(Date.now() / 1000) };
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, status: 'streaming', parts: [...(message.parts || []), notice].slice(-PART_LIMIT) } : message) }));
     void refreshJobs();
   } else if (event.type === 'session' && event.resumeId) {
     updateConversation(run.conversationId, item => ({ ...item, resumeId: event.resumeId }));
+  } else if (event.type === 'reconnecting') {
+    // The agent retrying its connection: shown in the working strip, replaced by the next try.
+    updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, reconnecting: String(event.text || 'Reconnecting…').slice(0, 300) } : message) }));
   } else if (event.type === 'text' && event.text) {
     // Plugin agents print plain text line by line; built-in agents send whole paragraphs.
     const joiner = run.harness?.startsWith('plugin-') ? '\n' : '\n\n';
@@ -960,17 +1044,27 @@ $('#chat-bypass-permissions').addEventListener('change', event => {
   if (conversation) updateConversation(conversation.id, item => ({ ...item, dangerouslyBypassPermissions: enabled }));
   else { defaultBypassPermissions = enabled; updateComposer(); }
 });
-$('#harness-select').addEventListener('change', event => {
-  defaultBypassPermissions = false;
-  const harness = event.target.value;
+$('#harness-select').addEventListener('change', async event => {
+  const selector = event.currentTarget;
+  const harness = selector.value;
   const conversation = active();
+  if (harness === (conversation?.harness || defaultHarness)) return;
   if (conversation?.messages.length) {
-    defaultHarness = harness;
-    defaultModel = '';
-    draft = '';
-    store.setState(state => ({ ...state, projectPath: conversation.projectPath, activeConversationId: null }));
-    toast('Started a fresh chat for this agent. Your previous conversation is saved.');
-  } else if (conversation) updateConversation(conversation.id, item => ({ ...item, harness, model: '', resumeId: null, dangerouslyBypassPermissions: false }));
+    selector.value = conversation.harness;
+    const agent = agentLabelOf(harness);
+    const confirmed = await confirmAction({
+      title: `Hand off this chat to ${agent}?`,
+      description: `${agent} will receive a summary of this conversation when you send your next message. You can keep working in this chat.`,
+      confirm: 'Hand off',
+    });
+    const current = active();
+    if (confirmed && current?.id === conversation.id && current.harness === conversation.harness && !preparingRun) {
+      takeOverChat(current, harness);
+    }
+    return;
+  }
+  defaultBypassPermissions = false;
+  if (conversation) updateConversation(conversation.id, item => ({ ...item, harness, model: '', resumeId: null, dangerouslyBypassPermissions: false }));
   else { defaultHarness = harness; defaultModel = ''; render(); }
 });
 function setModel(model) {
@@ -1335,7 +1429,7 @@ $('#background-mode-setting').addEventListener('change', async event => {
 });
 $('[data-action="toggle-sidebar"]').addEventListener('click', () => setSidebar(!document.body.classList.contains('sidebar-open')));
 $('#sidebar-toggle').addEventListener('click', () => setSidebar(false));
-$('#refresh-accounts').addEventListener('click', async () => { await refreshRuntime(); await refreshUsage(); void loadModels(active()?.harness || defaultHarness); });
+$('#refresh-accounts').addEventListener('click', async () => { await refreshRuntime({ forceCliCheck: true }); await refreshUsage(); void loadModels(active()?.harness || defaultHarness); });
 
 /** A yes/no window. Resolves true only when the user confirms. */
 function confirmAction({ title, description, confirm = 'Confirm' }) {
@@ -1345,7 +1439,8 @@ function confirmAction({ title, description, confirm = 'Confirm' }) {
   $('#confirm-ok').textContent = confirm;
   return new Promise(resolve => {
     const finish = (answer) => { dialog.removeEventListener('close', onClose); if (dialog.open) dialog.close(); resolve(answer); };
-    const onClose = () => finish(false);
+    // A close event from the previous confirmation can arrive after reopening.
+    const onClose = () => { if (!dialog.open) finish(false); };
     dialog.addEventListener('close', onClose);
     $('#confirm-ok').onclick = (event) => { event.preventDefault(); finish(true); };
     $('#confirm-cancel').onclick = () => finish(false);
@@ -1723,6 +1818,23 @@ chatTree = initChatTree($('#chat-tree'), {
   stateOf: chatState, runningMessage, agentLabel: agentLabelOf,
   open: selectConversation, newChat,
   onToggle: hidden => $('#view-chat').classList.toggle('tree-hidden', hidden),
+  // Pinned chats and your own groups.
+  groups: () => store.getState().preferences.chatGroups || [],
+  onPin: (id, pinned) => updateConversation(id, item => ({ ...item, pinned })),
+  onMove: (id, groupId) => updateConversation(id, item => ({ ...item, groupId: groupId || null })),
+  onCreateGroup: name => {
+    const id = newGroupId();
+    store.setState(state => ({ ...state, preferences: { ...state.preferences, chatGroups: [...(state.preferences.chatGroups || []), { id, name: name.slice(0, 60) }] } }));
+    return id;
+  },
+  onRenameChat: (id, title) => updateConversation(id, item => ({ ...item, title: title.slice(0, 120) })),
+  onRenameGroup: (id, name) => store.setState(state => ({ ...state, preferences: { ...state.preferences, chatGroups: (state.preferences.chatGroups || []).map(group => group.id === id ? { ...group, name: name.slice(0, 60) } : group) } })),
+  // Deleting a group keeps its chats: they go back to their project.
+  onDeleteGroup: id => store.setState(state => ({
+    ...state,
+    preferences: { ...state.preferences, chatGroups: (state.preferences.chatGroups || []).filter(group => group.id !== id) },
+    conversations: state.conversations.map(item => item.groupId === id ? { ...item, groupId: null } : item),
+  })),
 });
 $('#view-chat').classList.toggle('tree-hidden', chatTree.isHidden());
 handoffsPanel = initHandoffs($('#handoffs'), {
@@ -1747,14 +1859,6 @@ try { await setBackgroundMode(store.getState().preferences.backgroundMode); }
 catch (error) { toast(`Background mode is unavailable: ${String(error)}`, 'error'); }
 await Promise.race([refreshJobs(), splash.skipped]);
 void splash.done();
-// Changes: the page, and the count next to it in the sidebar.
-changesPanel = initChanges({
-  native, list: listChanges, diff: changeDiff, review: reviewChange, openLink: openWebLink, toast,
-  onCount: count => { $('#changes-badge').hidden = !count; $('#changes-badge').textContent = String(count); },
-});
-$('#changes-refresh').addEventListener('click', () => void changesPanel.refresh());
-void changesPanel.refresh();
-
 // Plugins hear when a job's run finishes ("job.finished").
 const jobRunsSeen = new Map();
 async function noteJobForPlugins(task) {
@@ -1769,14 +1873,14 @@ async function noteJobForPlugins(task) {
 try { (await listScheduledTasks()).forEach(task => { if (task.lastRunId) jobRunsSeen.set(task.id, task.lastRunId); }); } catch { /* jobs unavailable */ }
 try { await listenScheduledTasks(task => {
   void noteJobForPlugins(task);
-  void changesPanel?.refresh(); if (['jobs', 'job', 'job-conversation'].includes(view)) void scheduledTasks.refresh(); if (view === 'digest') void digestPanel.refresh(); }); }
+  if (['jobs', 'job', 'job-conversation'].includes(view)) void scheduledTasks.refresh(); if (view === 'digest') void digestPanel.refresh(); }); }
 catch (error) { toast(`Job updates are unavailable: ${String(error)}`, 'error'); }
 try {
   for (const item of await activeRuns()) {
     const conversation = store.getState().conversations.find(chat => chat.id === item.conversationId);
     const message = conversation?.messages.find(message => message.runId === item.runId && message.role === 'assistant');
     if (message && !runs.has(item.runId)) {
-      runs.set(item.runId, { ...item, messageId:message.id, harness:conversation.harness });
+      runs.set(item.runId, { ...item, messageId:message.id, harness:item.harness || conversation.harness });
       updateConversation(conversation.id, chat => ({...chat, messages:chat.messages.map(saved => saved.id === message.id ? {...saved,status:'streaming',queueReason:item.queueReason || null} : saved)}));
     }
   }
