@@ -33,8 +33,8 @@
   .composer-toolbar { gap: 6px; padding-left: 9px; }
   .page-heading-with-action { align-items: flex-start; }
   .page-heading-with-action .secondary-button { margin-top: 3px; }
-  .account-header, .resume-card-header { flex-wrap: wrap; }
-  .account-card, .resume-card { padding: 15px; }
+  .account-header { flex-wrap: wrap; }
+  .account-card { padding: 15px; }
   .usage-window-header { flex-wrap: wrap; gap: 2px 8px; }
 }
 

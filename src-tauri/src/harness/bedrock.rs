@@ -364,11 +364,7 @@ fn reply_events(request: &RunRequest, turn: &Turn, reply: &Value) -> Vec<RunEven
         events.push(event);
     }
     match reply["stopReason"].as_str().unwrap_or("") {
-        "max_tokens" => events.push(RunEvent::new(
-            request,
-            "notice",
-            Some("The reply stopped at the model's length limit, so it may be cut short.".into()),
-        )),
+        "max_tokens" => events.push(RunEvent::output_limit(request)),
         "guardrail_intervened" | "content_filtered" => events.push(RunEvent::new(
             request,
             "safeguard",

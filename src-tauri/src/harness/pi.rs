@@ -17,7 +17,7 @@
 //! Verified against Pi 1.9.0's documentation and an unauthenticated run (the
 //! session header); a signed-in turn hasn't been checked on this machine.
 
-use super::{tool_call_text, token_event, BoxFuture, Harness, Permission, TokenKeys};
+use super::{token_event, tool_call_text, BoxFuture, Harness, Permission, TokenKeys};
 use crate::adapters::{find_binary, JobPermissions, RunEvent, RunRequest};
 use crate::providers::{AccountSection, HarnessModel, ProviderUsageSnapshot, SetupStep};
 use serde_json::Value;
@@ -94,7 +94,10 @@ fn pi_args(request: &RunRequest, fork: bool) -> Vec<String> {
         args.extend(["--approval-mode".into(), "write".into()]);
     }
     if let Some(resume_id) = &request.resume_id {
-        args.extend([if fork { "--resume" } else { "--session" }.into(), resume_id.clone()]);
+        args.extend([
+            if fork { "--resume" } else { "--session" }.into(),
+            resume_id.clone(),
+        ]);
     }
     if let Some(model) = request.model.as_deref().filter(|m| !m.is_empty()) {
         args.extend(["--model".into(), model.to_owned()]);
@@ -118,21 +121,24 @@ fn parse_pi(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
         }
         "message_end" if value["message"]["role"] == "assistant" => {
             let message = &value["message"];
-            let model = message["model"].as_str().map(|model| {
-                match message["provider"].as_str() {
+            let model = message["model"]
+                .as_str()
+                .map(|model| match message["provider"].as_str() {
                     Some(provider) if !model.contains('/') => format!("{provider}/{model}"),
                     _ => model.to_owned(),
-                }
-            });
+                });
             for block in message["content"].as_array().into_iter().flatten() {
                 match block["type"].as_str().unwrap_or("") {
                     "text" => {
-                        if let Some(text) = block["text"].as_str().filter(|t| !t.trim().is_empty()) {
+                        if let Some(text) = block["text"].as_str().filter(|t| !t.trim().is_empty())
+                        {
                             events.push(RunEvent::new(request, "text", Some(text.to_owned())));
                         }
                     }
                     "thinking" => {
-                        if let Some(text) = block["thinking"].as_str().filter(|t| !t.trim().is_empty()) {
+                        if let Some(text) =
+                            block["thinking"].as_str().filter(|t| !t.trim().is_empty())
+                        {
                             events.push(RunEvent::new(request, "reasoning", Some(text.to_owned())));
                         }
                     }
@@ -165,15 +171,26 @@ fn parse_pi(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
         }
         "tool_execution_end" => {
             let text = result_text(&value["result"]);
-            let kind = if value["isError"] == true { "tool_error" } else { "tool_output" };
+            let kind = if value["isError"] == true {
+                "tool_error"
+            } else {
+                "tool_output"
+            };
             events.push(RunEvent::new(
                 request,
                 kind,
-                Some(if text.trim().is_empty() { "(no output)".into() } else { text }),
+                Some(if text.trim().is_empty() {
+                    "(no output)".into()
+                } else {
+                    text
+                }),
             ));
         }
         "auto_retry_end" if value["success"] == false => {
-            let text = value["finalError"].as_str().unwrap_or("The model kept failing").to_owned();
+            let text = value["finalError"]
+                .as_str()
+                .unwrap_or("The model kept failing")
+                .to_owned();
             events.push(RunEvent::new(request, "error", Some(text)));
         }
         _ => {}
@@ -206,7 +223,11 @@ fn models_from_table(text: &str) -> Vec<HarnessModel> {
             let provider = columns.next()?;
             let model = columns.next()?;
             let id = format!("{provider}/{model}");
-            Some(HarnessModel { label: id.clone(), id, source: "agent" })
+            Some(HarnessModel {
+                label: id.clone(),
+                id,
+                source: "agent",
+            })
         })
         .collect()
 }
@@ -223,10 +244,22 @@ fn models_from_json(text: &str) -> Vec<HarnessModel> {
         .filter(|model| model["kind"].as_str().is_none_or(|kind| kind == "chat"))
         .filter_map(|model| {
             let id = model["selector"].as_str().map(str::to_owned).or_else(|| {
-                Some(format!("{}/{}", model["provider"].as_str()?, model["id"].as_str()?))
+                Some(format!(
+                    "{}/{}",
+                    model["provider"].as_str()?,
+                    model["id"].as_str()?
+                ))
             })?;
-            let label = model["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned).unwrap_or_else(|| id.clone());
-            Some(HarnessModel { id, label, source: "agent" })
+            let label = model["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| id.clone());
+            Some(HarnessModel {
+                id,
+                label,
+                source: "agent",
+            })
         })
         .collect()
 }
@@ -240,7 +273,11 @@ async fn list_models(executable: &'static str) -> Vec<HarnessModel> {
     let output = timeout(
         Duration::from_secs(30),
         Command::new(&binary)
-            .args(if omp { &["models", "--json"][..] } else { &["--list-models"][..] })
+            .args(if omp {
+                &["models", "--json"][..]
+            } else {
+                &["--list-models"][..]
+            })
             .env("PATH", crate::platform::child_path(&binary))
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -388,16 +425,29 @@ mod tests {
     fn args_put_the_prompt_last_and_resume_by_session_id() {
         let args = pi_args(&request("pi"), false);
         assert_eq!(&args[..2], ["--mode", "json"]);
-        assert!(args.windows(2).any(|pair| pair == ["--session", "01a25ff2"]));
-        assert!(args.windows(2).any(|pair| pair == ["--model", "anthropic/claude-sonnet-5-5"]));
-        assert_eq!(&args[args.len() - 2..], ["--", "--looks-like-a-flag but is the prompt"]);
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--session", "01a25ff2"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--model", "anthropic/claude-sonnet-5-5"]));
+        assert_eq!(
+            &args[args.len() - 2..],
+            ["--", "--looks-like-a-flag but is the prompt"]
+        );
         let mut read = request("pi");
         read.permissions = Some(JobPermissions::ReadOnly);
-        assert!(pi_args(&read, false).windows(2).any(|pair| pair == ["--tools", READ_TOOLS]));
+        assert!(pi_args(&read, false)
+            .windows(2)
+            .any(|pair| pair == ["--tools", READ_TOOLS]));
         let mut omp = request("omp");
         omp.permissions = Some(JobPermissions::WorkspaceWrite);
-        assert!(pi_args(&omp, true).windows(2).any(|pair| pair == ["--approval-mode", "write"]));
-        assert!(pi_args(&omp, true).windows(2).any(|pair| pair == ["--resume", "01a25ff2"]));
+        assert!(pi_args(&omp, true)
+            .windows(2)
+            .any(|pair| pair == ["--approval-mode", "write"]));
+        assert!(pi_args(&omp, true)
+            .windows(2)
+            .any(|pair| pair == ["--resume", "01a25ff2"]));
         assert!(pi_args(&omp, true).contains(&"-p".to_owned()));
         omp.dangerously_bypass_permissions = true;
         assert!(pi_args(&omp, true).contains(&"--auto-approve".to_owned()));
@@ -406,7 +456,10 @@ mod tests {
     #[test]
     fn the_stream_becomes_run_events() {
         let r = request("pi");
-        let session = parse_pi(&r, &json!({"type":"session","version":3,"id":"abc","cwd":"/p"}));
+        let session = parse_pi(
+            &r,
+            &json!({"type":"session","version":3,"id":"abc","cwd":"/p"}),
+        );
         assert_eq!(session[0].kind, "session");
         assert_eq!(session[0].resume_id.as_deref(), Some("abc"));
         let message = json!({"type":"message_end","message":{"role":"assistant","provider":"anthropic","model":"claude-sonnet-5-5",
@@ -415,24 +468,44 @@ mod tests {
         let events = parse_pi(&r, &message);
         let kinds: Vec<_> = events.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, ["reasoning", "text", "activity", "usage"]);
-        assert_eq!(events[0].model.as_deref(), Some("anthropic/claude-sonnet-5-5"));
+        assert_eq!(
+            events[0].model.as_deref(),
+            Some("anthropic/claude-sonnet-5-5")
+        );
         let usage = events[3].usage.as_ref().unwrap();
         assert_eq!(usage["inputTokens"], 500);
         assert_eq!(usage["outputTokens"], 20);
         assert_eq!(usage["scope"], "turn");
-        let tool = parse_pi(&r, &json!({"type":"tool_execution_end","toolCallId":"t","toolName":"bash","result":{"content":[{"type":"text","text":"a.txt"}]},"isError":false}));
-        assert_eq!((tool[0].kind, tool[0].text.as_deref()), ("tool_output", Some("a.txt")));
-        let failed = parse_pi(&r, &json!({"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":0,"output":0},"stopReason":"error","errorMessage":"401 invalid key"}}));
-        assert_eq!(failed.last().unwrap().text.as_deref(), Some("401 invalid key"));
+        let tool = parse_pi(
+            &r,
+            &json!({"type":"tool_execution_end","toolCallId":"t","toolName":"bash","result":{"content":[{"type":"text","text":"a.txt"}]},"isError":false}),
+        );
+        assert_eq!(
+            (tool[0].kind, tool[0].text.as_deref()),
+            ("tool_output", Some("a.txt"))
+        );
+        let failed = parse_pi(
+            &r,
+            &json!({"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":0,"output":0},"stopReason":"error","errorMessage":"401 invalid key"}}),
+        );
+        assert_eq!(
+            failed.last().unwrap().text.as_deref(),
+            Some("401 invalid key")
+        );
         // User messages and deltas are ignored.
-        assert!(parse_pi(&r, &json!({"type":"message_end","message":{"role":"user","content":"hi"}})).is_empty());
+        assert!(parse_pi(
+            &r,
+            &json!({"type":"message_end","message":{"role":"user","content":"hi"}})
+        )
+        .is_empty());
         assert!(parse_pi(&r, &json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"x"}})).is_empty());
     }
 
     #[test]
     fn a_real_local_qwen_turn_reads_cleanly() {
         // Captured from Pi 1.9.1 running qwen3:0.6b on Ollama on this machine.
-        let line: Value = serde_json::from_str(include_str!("fixtures/pi-ollama-qwen3.json")).unwrap();
+        let line: Value =
+            serde_json::from_str(include_str!("fixtures/pi-ollama-qwen3.json")).unwrap();
         let events = parse_pi(&request("pi"), &line);
         let kinds: Vec<_> = events.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, ["reasoning", "text", "usage"]);
@@ -446,7 +519,10 @@ mod tests {
         // The shape `omp models --json` printed (Oh My Pi 19.4.11) with Ollama running.
         let text = r#"{"models":[{"provider":"apple","kind":"chat","id":"on-device","selector":"apple/on-device","name":"Apple AFM 3 Core Advanced"},{"provider":"ollama","kind":"chat","id":"qwen3:0.6b-32k","selector":"ollama/qwen3:0.6b-32k","name":"qwen3:0.6b-32k"},{"provider":"x","kind":"embedding","id":"e","selector":"x/e"}]}"#;
         let models = models_from_json(text);
-        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["apple/on-device", "ollama/qwen3:0.6b-32k"]);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["apple/on-device", "ollama/qwen3:0.6b-32k"]
+        );
         assert!(models_from_json("not json").is_empty());
     }
 
@@ -454,7 +530,10 @@ mod tests {
     fn listed_models_are_provider_slash_model() {
         let table = "provider   model              context  max-out  thinking  images\nanthropic  claude-sonnet-5-5  1M       64K      yes       yes\nopenai     gpt-5.5            400K     128K     yes       yes\n";
         let models = models_from_table(table);
-        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["anthropic/claude-sonnet-5-5", "openai/gpt-5.5"]);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["anthropic/claude-sonnet-5-5", "openai/gpt-5.5"]
+        );
         assert!(models_from_table("No models available. Use /login").is_empty());
     }
 }

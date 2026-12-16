@@ -581,6 +581,7 @@ mod unix {
                     retry_at: None,
                     event_id: None,
                     usage: None,
+                    output_truncated: false,
                     harness: None,
                     model: None,
                     approval: None,

@@ -4,16 +4,38 @@ import { renderOutcomesChart } from './outcomes-chart.js';
 import { element } from './dom.js';
 import { streakCard } from './streak.js';
 import { renderSubagents } from './subagents.js';
-import { normalizeMetrics, summarizeMetrics, summarizeJobRuns } from '../core/metrics.js';
+import { normalizeMetrics, summarizeMetrics, summarizeJobRuns, quotaSummary, periodStart } from '../core/metrics.js';
 import { getHarness } from '../core/catalog.js';
+import { timeFrame } from './insights.js';
 const $ = selector=>document.querySelector(selector);
 const number = value=>value.toLocaleString();
-export function initActivityMetrics({fetchMetrics, fetchJobRuns, native}) {
-  let rows=[],jobRuns=[],jobError='',loading=false,hasData=!native;
-  const harness=$('#metrics-harness'),model=$('#metrics-model'),range=$('#metrics-range'),metric=$('#metrics-value'),style=$('#metrics-style');
-  // The period (top of the page, shared by every chart) and the chart type are remembered on this device.
-  const saved=['metrics-range','metrics-style','metrics-outcomes-style'];
+export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsage = () => [], onFilters = () => {}}) {
+  let rows=[],jobRuns=[],jobError='',loading=false,hasData=!native,updated='',sourceNote='';
+  const harness=$('#metrics-harness'),model=$('#metrics-model'),metric=$('#metrics-value'),style=$('#metrics-style');
+  // The one period for the whole Dashboard: a segmented control at the top.
+  const periodInputs=[...document.querySelectorAll('input[name="metrics-range"]')];
+  const range={get value(){return periodInputs.find(input=>input.checked)?.value || '7d';}};
+  try{const value=localStorage.getItem('noai.metrics-range');const input=periodInputs.find(item=>item.value===value);if(input)input.checked=true;}catch{/* storage unavailable */}
+  // Custom: two dates, remembered too. Defaults to the last 7 days.
+  const fromInput=$('#metrics-from'),toInput=$('#metrics-to');
+  const isoDay=seconds=>{const d=new Date(seconds*1000);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
+  try{const saved=JSON.parse(localStorage.getItem('noai.metrics-custom')||'null');if(saved?.from&&saved?.to){fromInput.value=saved.from;toInput.value=saved.to;}}catch{/* storage unavailable */}
+  if(!fromInput.value||!toInput.value){toInput.value=isoDay(Date.now()/1000);fromInput.value=isoDay(Date.now()/1000-6*86400);}
+  /** The chosen time frame: filters for the summaries and its exact `since`…`until`. */
+  function frame() {
+    const now=Date.now()/1000, choice=range.value;
+    $('#metrics-custom').hidden=choice!=='custom';
+    if(choice==='custom'){
+      const span=timeFrame('custom',now,{from:fromInput.value,to:toInput.value});
+      if(span) return {choice,since:span[0],until:span[1],filters:{range:'all',from:span[0],until:span[1]},label:`${new Date(span[0]*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})} – ${new Date(span[1]*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}`};
+    }
+    const preset=choice==='custom'?'7d':choice;
+    return {choice:preset,since:periodStart(preset,now),until:null,filters:{range:preset},label:{'24h':'Last 24 hours','7d':'Last 7 days','30d':'Last 30 days','90d':'Last 90 days',all:'All time'}[preset]};
+  }
+  // The chart types are remembered on this device too.
+  const saved=['metrics-style','metrics-outcomes-style'];
   for(const id of saved){try{const value=localStorage.getItem(`noai.${id}`);const node=$(`#${id}`);if(value&&[...node.options].some(option=>option.value===value))node.value=value;}catch{/* storage unavailable */}}
+  function status(){ $('#metrics-status').textContent=[updated,quotaSummary(getUsage())].filter(Boolean).join(' · ')+(sourceNote?` · ${sourceNote}`:''); }
   function options() {
     const selectedHarness=harness.value,selectedModel=model.value;
     const harnesses=[...new Set(rows.map(row=>row.harness))].sort();
@@ -25,11 +47,18 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native}) {
   }
   function render() {
     for(const node of document.querySelectorAll('#view-home .metrics-totals, #view-home .metrics-insights, #view-home .metrics-job-summary, #view-home .metrics-figure, #view-home .metrics-tools-section, #view-home .metrics-subagents, #view-home .metrics-daily-section, #view-home .metrics-table-wrap'))node.hidden=!hasData;
-    const filters={harness:harness.value,model:model.value,range:range.value};
-    const report=summarizeMetrics(rows,filters);
+    const span=frame();
+    const filters={harness:harness.value,model:model.value,...span.filters};
+    onFilters({harness:harness.value,since:span.since,until:span.until});
+    const report=summarizeMetrics(rows,filters,span.until ?? Date.now()/1000);
     const jobs=summarizeJobRuns(jobRuns,filters);
     $('#metrics-job-summary').textContent=jobError || `${jobs.total} Noai occurrences across ${jobs.jobs} jobs · ${jobs.completed} succeeded · ${jobs.failed} failed · ${jobs.waiting} waiting · ${jobs.running} running · ${jobs.other} other. Selected by start time; each occurrence counted once, including its resumes.`;
-    const cards=$('#metrics-totals');cards.replaceChildren();
+    // The time frame's tiles, then the streak on its own: it counts days up to today whatever the time frame.
+    const totals=$('#metrics-totals');
+    const periodGroup=element('section','metrics-totals-group'),streakGroup=element('section','metrics-totals-group is-streak');
+    const cards=element('div','metrics-totals-grid');
+    periodGroup.append(element('h3','metrics-totals-caption',span.label),cards);
+    periodGroup.setAttribute('aria-label',`Totals for ${span.label.toLowerCase()}`);
     const compactNumber=value=>Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1}).format(value);
     for(const [label,value,note,kind,color,title] of [
       ['Tokens',report.usageReports?compactNumber(report.tokens):'—',report.usageReports?`${compactNumber(report.input)} in · ${compactNumber(report.output)} out`:'Waiting for CLI usage data','bolt','var(--tile-home)',report.usageReports?`${number(report.tokens)} reported tokens`:''],
@@ -37,8 +66,9 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native}) {
       ['Cost',report.cost===null?'—':`$${report.cost.toLocaleString(undefined,{maximumFractionDigits:2})}`,report.cost===null?'Not reported by your agents':`${report.costReports} / ${report.usageReports} reports priced · USD`,'coin','var(--tile-accounts)',''],
       ['Sessions',number(report.runs),'Agent sessions and Noai runs','chat','var(--tile-jobs)','']
     ]) {const card=element('div','ui-filter ui-stat metrics-stat');card.style.setProperty('--filter',color);const top=element('span','ui-filter-top'),mark=element('span','ui-filter-icon');mark.append(icon(kind));const strong=element('strong','metrics-stat-value',value);if(title)strong.title=title;top.append(mark,strong);card.append(top,element('span','ui-filter-label metric-label',label),element('small','',note));cards.append(card);}
-    // The streak ignores the period: it is about consecutive days up to today.
-    cards.append(streakCard(rows.filter(row=>(!harness.value||row.harness===harness.value)&&(!model.value||(row.model||'__default__')===model.value)).map(row=>row.at)));
+    streakGroup.setAttribute('aria-label','Streak, not affected by the time frame');
+    streakGroup.append(element('h3','metrics-totals-caption','Ongoing · any time frame'),streakCard(rows.filter(row=>(!harness.value||row.harness===harness.value)&&(!model.value||(row.model||'__default__')===model.value)).map(row=>row.at)));
+    totals.replaceChildren(periodGroup,streakGroup);
     const usageReport=report;
     renderUsageChart($('#metrics-chart'),usageReport,{metric:metric.value,style:style.value});
     renderOutcomesChart($('#metrics-outcomes'),report,{style:$('#metrics-outcomes-style').value});
@@ -71,24 +101,32 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native}) {
     }
     $('#metrics-breakdown-empty').hidden=report.groups.length>0;
   }
-  async function refresh() {
+  // `quiet` (the 30-second background refresh) keeps the button and status line still.
+  async function refresh({quiet=false}={}) {
     if(loading)return;
     if(!native){$('#metrics-status').textContent='Desktop required · Metrics use local agent history and Noai activity.';render();return;}
-    loading=true;$('#metrics-refresh').disabled=true;$('#metrics-status').textContent='Loading local history…';
+    loading=true;
+    if(!quiet){$('#metrics-refresh').disabled=true;$('#metrics-status').textContent='Loading local history…';}
     try {
       const [data,jobData]=await Promise.all([fetchMetrics(),fetchJobRuns ? fetchJobRuns().then(runs=>({runs})).catch(error=>({error:String(error)})) : Promise.resolve({runs:[]})]);
-      jobRuns=jobData.runs || [];jobError=jobData.error ? `Job statistics unavailable: ${jobData.error}` : '';rows=normalizeMetrics(data.records||[]);hasData=rows.length>0 || !data.importStatus?.scanning;options();render();
+      jobRuns=jobData.runs || [];jobError=jobData.error ? `Job statistics unavailable: ${jobData.error}` : '';
+      const nextRows=normalizeMetrics(data.records||[]);
+      const changed=!quiet || nextRows.length!==rows.length || nextRows.at(-1)?.id!==rows.at(-1)?.id;
+      rows=nextRows;hasData=rows.length>0 || !data.importStatus?.scanning;
+      if(changed){options();render();}
       const importStatus=data.importStatus;
-      const source=importStatus?.scanning?'Scanning local agent history and Noai activity':`Local agent history${importStatus?.files!=null?` (${number(importStatus.files)} files scanned)`:''} and Noai activity`;
-      const errors=importStatus?.errors?` · ${number(importStatus.errors)} history files could not be read`:'';
-      $('#metrics-status').textContent=`Updated ${new Date().toLocaleTimeString()} · ${source}. Counts use reported usage, not remaining subscription quota.${errors}${importStatus?.parseErrors ? ` · ${number(importStatus.parseErrors)} candidate metric records could not be parsed` : ''}`;
+      updated=importStatus?.scanning?'Scanning local agent history':`Updated ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}`;
+      sourceNote=[importStatus?.errors?`${number(importStatus.errors)} history files could not be read`:'',importStatus?.parseErrors?`${number(importStatus.parseErrors)} metric records could not be parsed`:''].filter(Boolean).join(' · ');
+      status();
     }
-    catch(error){$('#metrics-status').textContent=`Cannot refresh metrics; any visible values are from the last successful load: ${String(error)}`;}
-    finally {loading=false;$('#metrics-refresh').disabled=false;}
+    catch(error){if(!quiet)$('#metrics-status').textContent=`Cannot refresh metrics; any visible values are from the last successful load: ${String(error)}`;}
+    finally {loading=false;if(!quiet)$('#metrics-refresh').disabled=false;}
   }
   harness.addEventListener('change',()=>{model.value='';options();render();});
-  for(const node of [model,range,metric,style,$('#metrics-outcomes-style')])node.addEventListener('change',render);
+  for(const node of [model,metric,style,$('#metrics-outcomes-style')])node.addEventListener('change',render);
+  for(const input of periodInputs)input.addEventListener('change',()=>{try{localStorage.setItem('noai.metrics-range',range.value);}catch{/* storage unavailable */}render();if(range.value==='custom')fromInput.focus();});
+  for(const input of [fromInput,toInput])input.addEventListener('change',()=>{try{localStorage.setItem('noai.metrics-custom',JSON.stringify({from:fromInput.value,to:toInput.value}));}catch{/* storage unavailable */}render();});
   for(const id of saved)$(`#${id}`).addEventListener('change',event=>{try{localStorage.setItem(`noai.${id}`,event.target.value);}catch{/* storage unavailable */}});
   $('#metrics-refresh').addEventListener('click',()=>void refresh());render();
-  return {refresh};
+  return {refresh,status,filters:()=>{const span=frame();return {harness:harness.value,model:model.value,since:span.since,until:span.until};}};
 }

@@ -220,7 +220,9 @@ impl Harness for Ollama {
                 .unwrap_or(0);
             let mut detail = format!(
                 "Local server. Ollama {} at {url} · {installed} model{} installed",
-                version["version"].as_str().unwrap_or("(version not reported)"),
+                version["version"]
+                    .as_str()
+                    .unwrap_or("(version not reported)"),
                 if installed == 1 { "" } else { "s" },
             );
             if !loaded.is_empty() {
@@ -378,6 +380,11 @@ impl Harness for Ollama {
 fn parse_chat(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
     let mut events = Vec::new();
     let mut turns = turns();
+    if let Some(error) = value["error"].as_str() {
+        turns.remove(&request.run_id);
+        events.push(RunEvent::new(request, "error", Some(explain_error(error))));
+        return events;
+    }
     let turn = turns.entry(request.run_id.clone()).or_insert_with(|| Turn {
         session: session_id(request).unwrap_or_default(),
         ..Turn::default()
@@ -389,11 +396,6 @@ fn parse_chat(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
             event.resume_id = Some(turn.session.clone());
             events.push(event);
         }
-    }
-    if let Some(error) = value["error"].as_str() {
-        turns.remove(&request.run_id);
-        events.push(RunEvent::new(request, "error", Some(explain_error(error))));
-        return events;
     }
     let message = &value["message"];
     if let Some(text) = message["thinking"].as_str() {
@@ -427,11 +429,7 @@ fn parse_chat(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
         events.push(event);
     }
     if value["done_reason"] == "length" {
-        events.push(RunEvent::new(
-            request,
-            "notice",
-            Some("The reply stopped at the model's length limit, so it may be cut short.".into()),
-        ));
+        events.push(RunEvent::output_limit(request));
     }
     if let Some(path) = transcript_path(&turn.session) {
         save_turn(&path, request, &turn, model.as_deref().unwrap_or(""), value);
@@ -564,7 +562,10 @@ fn title(prompt: &str) -> String {
 
 fn explain_error(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
-    if lower.contains("model is required") || lower.contains("model ''") {
+    if lower.contains("maximum pending requests exceeded") {
+        "The Ollama server’s request queue is full. Try again when a running request finishes."
+            .into()
+    } else if lower.contains("model is required") || lower.contains("model ''") {
         "No Ollama model is installed, so there is nothing to run. Pull one first, for example `ollama pull qwen3:0.6b`.".into()
     } else if lower.contains("not found") && lower.contains("model") {
         format!("{error}. Pull it with `ollama pull <model>`, or pick an installed model.")

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agenda Clock</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="page.css">
+  <script defer src="../_sdk/noai.js"></script>
+  <script defer src="page.js"></script>
+</head>
+<body><main>
+  <h1>Agenda Clock</h1>
+  <label for="start">Meeting start</label>
+  <input type="time" id="start" value="09:00">
+  <label for="items">Agenda items</label>
+  <p id="hint">Enter one item per line, with its length in minutes first. For example, enter “15 Project updates”.</p>
+  <textarea id="items" rows="6" aria-describedby="hint"></textarea>
+  <label for="agenda">Timed agenda</label>
+  <textarea id="agenda" rows="7" readonly></textarea>
+  <button type="button" id="select" disabled>Select agenda for copying</button>
+  <p role="status" id="status"></p>
+</main></body></html>

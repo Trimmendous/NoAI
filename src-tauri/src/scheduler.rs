@@ -92,10 +92,14 @@ struct StoredJob {
     activity_seen: bool,
     #[serde(default)]
     awaiting_launch: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    interrupted_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Journal {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    queued_chats: Vec<crate::scheduled_tasks::QueuedLaunch>,
     jobs: Vec<StoredJob>,
 }
 
@@ -105,13 +109,16 @@ impl Journal {
     // A wake or daemon restart can put several previously spaced deadlines
     // in the past. Preserve their order and each provider's earliest time.
     fn space_waiting_retries(&mut self, now: u64) {
-        let mut waiting: Vec<_> = self.jobs.iter_mut()
+        let mut waiting: Vec<_> = self
+            .jobs
+            .iter_mut()
             .filter(|job| job.public.status == "waiting" && job.public.retry_at.is_some())
             .collect();
         waiting.sort_by_key(|job| job.public.retry_at);
         let mut next_slot = std::collections::HashMap::new();
         for job in waiting {
-            let earliest = next_slot.entry((&job.public.harness, &job.account_fingerprint))
+            let earliest = next_slot
+                .entry((&job.public.harness, &job.account_fingerprint))
                 .or_insert(now);
             let scheduled = job.public.retry_at.unwrap();
             let slot = scheduled.max(*earliest);
@@ -229,6 +236,43 @@ impl Scheduler {
         })
     }
 
+    pub fn queued_chats(&self) -> Vec<crate::scheduled_tasks::QueuedLaunch> {
+        self.journal.lock().unwrap().queued_chats.clone()
+    }
+
+    pub fn queue_chat(
+        &self,
+        request: &RunRequest,
+        fingerprint: Option<String>,
+    ) -> Result<(), String> {
+        self.update(|journal| {
+            journal
+                .queued_chats
+                .push(crate::scheduled_tasks::QueuedLaunch {
+                    request: request.clone(),
+                    fingerprint,
+                });
+            Ok(())
+        })
+    }
+
+    pub fn remove_queued_chat(&self, id: &str) -> Result<(), String> {
+        if !self
+            .journal
+            .lock()
+            .unwrap()
+            .queued_chats
+            .iter()
+            .any(|q| q.request.run_id == id)
+        {
+            return Ok(());
+        }
+        self.update(|journal| {
+            journal.queued_chats.retain(|q| q.request.run_id != id);
+            Ok(())
+        })
+    }
+
     fn update<T>(
         &self,
         operation: impl FnOnce(&mut Journal) -> Result<T, String>,
@@ -292,6 +336,7 @@ impl Scheduler {
                     return Err("Account changed before retry".into());
                 }
                 job.public.status = "waiting".into();
+                job.interrupted_by = None;
                 job.public.reason = reason;
                 job.public.retry_at = Some(retry_at);
                 job.public.updated_at = now;
@@ -344,6 +389,7 @@ impl Scheduler {
                 account_fingerprint: fingerprint,
                 activity_seen,
                 awaiting_launch: false,
+                interrupted_by: None,
             });
             prune(journal);
             Ok(public)
@@ -396,7 +442,8 @@ impl Scheduler {
                     job.public.attempts += 1;
                     let mut request = job.request.clone();
                     if request.resume_id.is_some() {
-                        let cause = if job.public.reason.starts_with(crate::adapters::CONNECTION_REASON) {
+                        let reason = job.interrupted_by.as_ref().unwrap_or(&job.public.reason);
+                        let cause = if reason.starts_with(crate::adapters::CONNECTION_REASON) {
                             "a lost connection"
                         } else {
                             "a usage limit"
@@ -419,7 +466,10 @@ impl Scheduler {
     /// requires review because the child may have executed.
     pub fn begin_launch(&self, id: &str) -> Result<(), String> {
         self.update(|journal| {
-            let job = journal.jobs.iter_mut().find(|job| job.public.id == id)
+            let job = journal
+                .jobs
+                .iter_mut()
+                .find(|job| job.public.id == id)
                 .ok_or("Resume job not found")?;
             if job.public.status != "running" || !job.awaiting_launch {
                 return Err("Retry is no longer awaiting launch".into());
@@ -472,6 +522,8 @@ impl Scheduler {
             if retry_at <= now || retry_at > job.public.created_at.saturating_add(MAX_AGE_SECONDS) {
                 return Err("Updated reset time is outside the automatic resume window".into());
             }
+            job.interrupted_by
+                .get_or_insert_with(|| job.public.reason.clone());
             job.public.status = "waiting".into();
             job.public.reason = reason;
             job.public.retry_at = Some(retry_at);
@@ -495,6 +547,16 @@ impl Scheduler {
                 return Err("Resume job is not waiting".into());
             }
             if job.public.retry_at.is_some_and(|at| at > now) {
+                // Connectivity can recover early and the user can change a reserve.
+                // Both are checked again at launch. Keep provider reset deadlines.
+                if !job
+                    .public
+                    .reason
+                    .starts_with(crate::adapters::CONNECTION_REASON)
+                    && !job.public.reason.starts_with("Held by your usage budget:")
+                {
+                    return Err("This retry is waiting for its scheduled reset time".into());
+                }
                 job.public.retry_at = Some(now);
                 job.public.updated_at = now;
             }
@@ -641,16 +703,24 @@ mod tests {
         let scheduler = Scheduler::open_in_dir(dir.path()).unwrap();
         let base = now_epoch() + 300;
         for (id, account, at) in [
-            ("second", "one", base + 15), ("first", "one", base),
-            ("other", "two", base), ("later", "one", base + 65),
+            ("second", "one", base + 15),
+            ("first", "one", base),
+            ("other", "two", base),
+            ("later", "one", base + 65),
         ] {
             let mut request = request();
             request.run_id = id.into();
-            scheduler.waiting(WaitingInput {
-                request: &request, resume_id: None, activity_seen: false,
-                fingerprint: account.into(), reason: "Provider reset".into(),
-                retry_at: at, initial_events: &[],
-            }).unwrap();
+            scheduler
+                .waiting(WaitingInput {
+                    request: &request,
+                    resume_id: None,
+                    activity_seen: false,
+                    fingerprint: account.into(),
+                    reason: "Provider reset".into(),
+                    retry_at: at,
+                    initial_events: &[],
+                })
+                .unwrap();
         }
         let wake = base + 60;
         let claims = scheduler.claim_due(wake).unwrap();

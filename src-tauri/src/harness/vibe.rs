@@ -57,7 +57,10 @@ fn parse_vibe(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
         events.push(event);
     }
     if value["type"] != "message" {
-        if let Some(message) = value["error"]["message"].as_str().or(value["error"].as_str()) {
+        if let Some(message) = value["error"]["message"]
+            .as_str()
+            .or(value["error"].as_str())
+        {
             events.push(RunEvent::new(request, "error", Some(message.to_owned())));
         }
         return events;
@@ -79,11 +82,18 @@ fn parse_vibe(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
                     }
                     "tool_call" => {
                         let arguments = &part["arguments"];
-                        let input = if arguments["value"].is_object() { &arguments["value"] } else { arguments };
+                        let input = if arguments["value"].is_object() {
+                            &arguments["value"]
+                        } else {
+                            arguments
+                        };
                         events.push(RunEvent::new(
                             request,
                             "activity",
-                            Some(tool_call_text(part["name"].as_str().unwrap_or("Tool"), input)),
+                            Some(tool_call_text(
+                                part["name"].as_str().unwrap_or("Tool"),
+                                input,
+                            )),
                         ));
                     }
                     _ => {}
@@ -92,8 +102,20 @@ fn parse_vibe(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
         }
         "tool" => {
             let text = blocks_text(&value["content"]);
-            let kind = if value["outcome"] == "failure" { "tool_error" } else { "tool_output" };
-            events.push(RunEvent::new(request, kind, Some(if text.trim().is_empty() { "(no output)".into() } else { text })));
+            let kind = if value["outcome"] == "failure" {
+                "tool_error"
+            } else {
+                "tool_output"
+            };
+            events.push(RunEvent::new(
+                request,
+                kind,
+                Some(if text.trim().is_empty() {
+                    "(no output)".into()
+                } else {
+                    text
+                }),
+            ));
         }
         _ => {}
     }
@@ -109,7 +131,9 @@ fn vibe_configured_models(config: &str) -> Vec<String> {
             in_models = line == "[[models]]";
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
         let value = value.trim().trim_matches('"').to_owned();
         match key.trim() {
             "active_model" if !in_models => models.insert(0, value),
@@ -144,12 +168,16 @@ impl Harness for Vibe {
     }
     fn args(&self, request: &RunRequest) -> Vec<String> {
         let mut args: Vec<String> = vec!["--output".into(), "streaming".into()];
-        let permissions = request.permissions.unwrap_or_else(|| JobPermissions::for_harness(&request.harness));
+        let permissions = request
+            .permissions
+            .unwrap_or_else(|| JobPermissions::for_harness(&request.harness));
         if request.dangerously_bypass_permissions {
             args.push("--auto-approve".into());
         } else {
             match permissions {
-                JobPermissions::WorkspaceWrite => args.extend(["--approval-policy".into(), "accept-edits".into()]),
+                JobPermissions::WorkspaceWrite => {
+                    args.extend(["--approval-policy".into(), "accept-edits".into()])
+                }
                 JobPermissions::ReadOnly => args.extend(["--approval-policy".into(), "ask".into()]),
                 _ => {}
             }
@@ -172,7 +200,9 @@ impl Harness for Vibe {
         Box::pin(async { Vec::new() })
     }
     fn configured_models(&self, home: &Path) -> Vec<String> {
-        let dir = std::env::var_os("VIBE_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".vibe"));
+        let dir = std::env::var_os("VIBE_HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join(".vibe"));
         std::fs::read_to_string(dir.join("config.toml"))
             .map(|text| vibe_configured_models(&text))
             .unwrap_or_default()
@@ -234,7 +264,9 @@ mod tests {
         let args = Vibe.args(&request());
         assert_eq!(args.last().unwrap(), "-p");
         assert!(args.windows(2).any(|pair| pair == ["--model", "devstral"]));
-        assert!(args.windows(2).any(|pair| pair == ["--approval-policy", "accept-edits"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--approval-policy", "accept-edits"]));
         let mut resume = request();
         resume.resume_id = Some("52cd".into());
         let args = Vibe.args(&resume);
@@ -246,16 +278,31 @@ mod tests {
     fn entries_become_run_events() {
         let r = request();
         // The user entry, as Vibe 3.2.2 wrote it: only the session is taken.
-        let user = parse_vibe(&r, &json!({"id":"user-turn-1","sessionId":"52cd","type":"message","role":"user","content":[{"type":"text","text":"Say OK"}],"source":"turn_start"}));
+        let user = parse_vibe(
+            &r,
+            &json!({"id":"user-turn-1","sessionId":"52cd","type":"message","role":"user","content":[{"type":"text","text":"Say OK"}],"source":"turn_start"}),
+        );
         assert_eq!(user.len(), 1);
         assert_eq!(user[0].resume_id.as_deref(), Some("52cd"));
-        let reply = parse_vibe(&r, &json!({"sessionId":"52cd","type":"message","role":"assistant","content":[
+        let reply = parse_vibe(
+            &r,
+            &json!({"sessionId":"52cd","type":"message","role":"assistant","content":[
             {"type":"reasoning","content":[{"type":"text","text":"Plan"}]},
             {"type":"text","text":"Done."},
-            {"type":"tool_call","id":"t","name":"bash","arguments":{"type":"json","value":{"command":"ls"},"raw":"{}"}}]}));
-        assert_eq!(reply.iter().map(|e| e.kind).collect::<Vec<_>>(), ["session", "reasoning", "text", "activity"]);
-        let tool = parse_vibe(&r, &json!({"sessionId":"52cd","type":"message","role":"tool","tool_call_id":"t","name":"bash","outcome":"failure","content":[{"type":"text","text":"no such file"}]}));
-        assert_eq!((tool[1].kind, tool[1].text.as_deref()), ("tool_error", Some("no such file")));
+            {"type":"tool_call","id":"t","name":"bash","arguments":{"type":"json","value":{"command":"ls"},"raw":"{}"}}]}),
+        );
+        assert_eq!(
+            reply.iter().map(|e| e.kind).collect::<Vec<_>>(),
+            ["session", "reasoning", "text", "activity"]
+        );
+        let tool = parse_vibe(
+            &r,
+            &json!({"sessionId":"52cd","type":"message","role":"tool","tool_call_id":"t","name":"bash","outcome":"failure","content":[{"type":"text","text":"no such file"}]}),
+        );
+        assert_eq!(
+            (tool[1].kind, tool[1].text.as_deref()),
+            ("tool_error", Some("no such file"))
+        );
     }
 
     #[test]

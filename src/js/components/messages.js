@@ -1,4 +1,6 @@
 import { element, timeLabel } from './dom.js';
+import { toolInputNode, toolPreview } from './code.js';
+import { blockSource } from './markdown.js';
 import { dayKey, dayLabel, fullDateTime } from '../core/day-label.js';
 import { getHarness } from '../core/catalog.js';
 import { renderMarkdown } from './markdown.js';
@@ -19,11 +21,47 @@ function stepNode(part) {
     return details;
   }
   const [name, ...rest] = part.text.split('\n');
-  const input = rest.join('\n').trim(), preview = input.split('\n')[0];
-  summary.append(element('span', 'job-tool-name', name.trim() || 'Tool'), ...(preview ? [element('code', 'job-tool-preview', preview.length > 90 ? `${preview.slice(0, 89)}…` : preview)] : []));
+  const input = rest.join('\n').trim(), preview = toolPreview(input);
+  summary.append(element('span', 'job-tool-name', name.trim() || 'Tool'), ...(preview ? [element('code', 'job-tool-preview', preview)] : []));
   details.append(summary);
-  if (input) details.append(element('pre', 'job-tool-io', input));
+  if (input) details.append(toolInputNode(name, input));
   return details;
+}
+
+/** Copies `text`, and says so on `button` for a moment. */
+async function copyWithFeedback(button, text) {
+  try { await navigator.clipboard.writeText(text); button.classList.add('is-copied'); button.title = 'Copied'; }
+  catch { button.title = 'Copy unavailable'; }
+  setTimeout(() => { button.classList.remove('is-copied'); button.title = button.dataset.label; }, 1400);
+}
+
+const BLOCK_NAMES = { P: 'paragraph', UL: 'list', OL: 'list', BLOCKQUOTE: 'quote', H3: 'heading', H4: 'heading', H5: 'heading', H6: 'heading' };
+/**
+ * A copy button on each part of a reply (a paragraph, list, table or heading)
+ * that shows on hover, so you copy just the part you want. Code blocks already
+ * have their own Copy. It copies the Markdown the agent wrote for that part.
+ */
+function addBlockCopies(container) {
+  for (const markdown of container.querySelectorAll('.message-markdown')) {
+    for (const block of markdown.children) {
+      const source = blockSource.get(block);
+      if (!source || block.classList.contains('code-block') || block.tagName === 'HR') continue;
+      const kind = block.classList.contains('markdown-table-wrap') ? 'table' : BLOCK_NAMES[block.tagName] || 'part';
+      const button = element('button', 'block-copy');
+      button.type = 'button';
+      button.dataset.label = `Copy this ${kind}`;
+      button.title = button.dataset.label;
+      button.setAttribute('aria-label', button.dataset.label);
+      const glyph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      glyph.setAttribute('viewBox', '0 0 24 24'); glyph.setAttribute('aria-hidden', 'true');
+      for (const d of ['M9 9h10v11H9z', 'M5 15V4h10']) { const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', d); glyph.append(path); }
+      const check = document.createElementNS('http://www.w3.org/2000/svg', 'path'); check.setAttribute('d', 'm5 12 5 5 9-10'); check.setAttribute('class', 'block-copy-check'); glyph.append(check);
+      button.append(glyph);
+      button.addEventListener('click', event => { event.stopPropagation(); void copyWithFeedback(button, source); });
+      block.classList.add('has-block-copy');
+      block.append(button);
+    }
+  }
 }
 
 let approvalHandler = null;
@@ -74,17 +112,17 @@ function untilText(until) {
  * pause folds into one quiet line saying how long it lasted.
  */
 function noticeNode(part, message, back = null) {
-  const tone = ['connection', 'limit', 'resumed'].includes(part.tone) ? part.tone : 'limit';
+  const tone = ['connection', 'limit', 'reserve', 'resumed'].includes(part.tone) ? part.tone : 'limit';
   const at = Number(part.at) || null;
   if (back) {
-    // Resolved: "Connection lost at 7:55 PM · back at 8:21 PM after 26 min".
+    // The retry event can precede admission to the launch queue.
     const node = element('div', `message-notice is-resolved is-${tone}`);
     node.setAttribute('role', 'note');
     const backAt = Number(back.at) || null;
     const icon = element('span', 'message-notice-icon', '✓');
     icon.setAttribute('aria-hidden', 'true');
     const took = at && backAt ? ` after ${waitedText(backAt - at)}` : '';
-    const line = element('span', 'message-notice-line', `${WAIT_TEXT[tone].title}${at ? ` at ${clockTime(at)}` : ''} · back${backAt ? ` at ${clockTime(backAt)}` : ''}${took}`);
+    const line = element('span', 'message-notice-line', `${WAIT_TEXT[tone].title}${at ? ` at ${clockTime(at)}` : ''} · retry requested${backAt ? ` at ${clockTime(backAt)}` : ''}${took}`);
     const stripped = String(part.text || '').replace(/^connection problem:\s*/i, '').trim();
     if (stripped) line.title = stripped;
     node.append(icon, line);
@@ -193,6 +231,7 @@ export function workingLabel(message) {
   if (message.status === 'streaming' && message.reconnecting) return reconnectLabel(message.reconnecting);
   if (message.status === 'waiting') {
     const wait = [...(message.parts || [])].reverse().find(part => part.kind === 'notice' && part.tone !== 'resumed');
+    if (wait?.tone === 'reserve') return WAIT_TEXT.reserve.status;
     return wait?.tone === 'connection' ? 'Connection lost · retrying on its own' : 'Waiting for the usage limit to reset · resumes on its own';
   }
   const parts = message.parts || [];
@@ -268,25 +307,34 @@ export function createMessageRenderer(container) {
       if (!entry) {
         const node = element('article', `message role-${message.role}`);
         const header = element('div', 'message-header');
-        const name = message.role === 'user' ? 'You' : message.role === 'system' ? 'Noai' : conversation.agentLabel || getHarness(conversation.harness)?.label || 'Agent';
-        header.append(element('span', 'message-avatar', name.slice(0, 1)), element('strong', '', name));
+        const avatar = element('span', 'message-avatar');
+        const author = element('strong');
+        header.append(avatar, author);
         const time = element('time', '', timeLabel(message.createdAt));
         time.dateTime = message.createdAt;
         time.title = fullDateTime(message.createdAt);
         header.append(time);
         const content = element('div', 'message-content');
         const status = element('span', 'message-status');
-        const copy = element('button', 'message-copy', 'Copy');
+        const copy = element('button', 'message-copy', message.role === 'assistant' ? 'Copy all' : 'Copy');
         copy.type = 'button';
         copy.addEventListener('click', async () => {
           try { await navigator.clipboard.writeText(entry.copyText || ''); copy.textContent = 'Copied'; }
           catch { copy.textContent = 'Copy unavailable'; }
-          setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+          setTimeout(() => { copy.textContent = message.role === 'assistant' ? 'Copy all' : 'Copy'; }, 1500);
         });
         node.append(header, content, status, copy);
-        entry = { node, content, status };
+        entry = { node, content, status, avatar, author };
         nodes.set(message.id, entry);
         container.append(node);
+      }
+      const agent = getHarness(message.harness)?.label || message.agentLabel || message.harness
+        || conversation.agentLabel || getHarness(conversation.harness)?.label || conversation.harness || 'Agent';
+      const name = message.role === 'user' ? 'You' : message.role === 'system' ? 'Noai'
+        : message.model || agent;
+      if (entry.author.textContent !== name) {
+        entry.author.textContent = name;
+        entry.avatar.textContent = name.slice(0, 1);
       }
       const steps = message.role === 'assistant' && message.parts?.length ? message.parts : null;
       // A reply with steps but no text still shows why ("Stopped.", "No response received.").
@@ -297,6 +345,7 @@ export function createMessageRenderer(container) {
         // Rows the reader opened stay open as more steps arrive.
         const open = new Set([...entry.content.querySelectorAll('details.message-step')].flatMap((details, index) => details.open ? [index] : []));
         entry.content.replaceChildren(steps ? renderParts([...steps, ...fallback], message) : renderContent(displayText, message.role));
+        if (message.role === 'assistant') addBlockCopies(entry.content);
         entry.content.querySelectorAll('details.message-step').forEach((details, index) => { if (open.has(index)) details.open = true; });
         entry.text = displayText;
       }
@@ -306,7 +355,7 @@ export function createMessageRenderer(container) {
       const label = live ? `${message.status}:${workingLabel(message)}` : '';
       if (live) { if (entry.label !== label) { entry.status.replaceChildren(workingNode(message)); entry.label = label; } }
       else entry.label = '';
-      if (!live) entry.status.textContent = message.status === 'interrupted' ? 'Interrupted — send a follow-up to continue.' : message.status === 'error' ? 'Run ended with an error. Check Activity for recovery details.' : '';
+      if (!live) entry.status.textContent = message.status === 'interrupted' ? 'Interrupted — send a follow-up to continue.' : message.status === 'error' ? 'Run ended with an error. Send a follow-up to try again.' : '';
       entry.node.classList.toggle('is-streaming', message.status === 'streaming');
     }
     // A small day label above the first message of each day, only when the

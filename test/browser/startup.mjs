@@ -24,7 +24,7 @@ try {
       ].map(task => ({ ...task, prompt: 'Review', harness: 'codex', intervalSeconds: 3600, nextRunAt: now + 3600, createdAt: now }));
       window.__TAURI__ = {
         event: { listen: async () => () => {} },
-        core: { invoke: async (command, args) => {
+        core: { invoke: async (command, args) => { if (command === 'get_tour') return { seen: true };
           switch (command) {
             case 'load_workspace': return workspace;
             case 'runtime_status': window.scanningAgents = true; return runtime;

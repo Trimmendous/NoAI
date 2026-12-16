@@ -1,0 +1,13 @@
+main { max-width: 54rem; margin: auto; }
+.card { display: grid; gap: .6rem; }
+label { font-weight: 600; }
+textarea, select {
+  color: var(--noai-ink);
+  background: var(--noai-surface);
+  border: 1px solid var(--noai-line);
+  padding: .5rem;
+  font: inherit;
+}
+textarea { width: 100%; resize: vertical; }
+select, button { justify-self: start; }
+:focus-visible { outline: 2px solid var(--noai-accent); outline-offset: 2px; }

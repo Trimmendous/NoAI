@@ -63,9 +63,35 @@
 }
 
 /* Filters under the search: model, folder and how recent. */
-.sessions-filter-bar { flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.sessions-filter-bar select { max-width: 240px; }
-.sessions-filter-bar label { flex: none; margin: 0; }
+/* Filter: one pill that opens a popover; filters in use show as removable chips. */
+.sessions-filter-wrap { position: relative; flex: none; }
+.sessions-filter-button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px 0 11px; border: 0; border-radius: var(--radius-pill); color: var(--ink); background: var(--fill); font-size: 13px; font-weight: 500; }
+.sessions-filter-button:hover { background: var(--fill-hover); }
+.sessions-filter-button svg { width: 15px; height: 15px; fill: none; stroke-width: 2; stroke-linecap: round; }
+.sessions-filter-button.is-active { color: var(--accent); background: var(--accent-soft); }
+.sessions-filter-count { min-width: 18px; padding: 1px 5px; border-radius: var(--radius-pill); color: var(--surface); background: var(--accent); font-size: 11px; font-weight: 600; text-align: center; }
+.sessions-filter-count[hidden] { display: none; }
+.sessions-filter-menu { position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; display: grid; gap: 14px; width: min(380px, calc(100vw - 32px)); padding: 16px; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--raised-shadow); }
+.sessions-filter-menu[hidden] { display: none; }
+.sessions-filter-field { display: grid; gap: 6px; margin: 0; color: var(--ink-soft); font-size: 12px; font-weight: 500; }
+.sessions-filter-field select { width: 100%; }
+.sessions-period-options { width: 100%; }
+.sessions-period-options label { flex: 1; }
+.sessions-period-options span { min-width: 0; padding: 4px 6px; font-size: 12px; }
+.sessions-filter-flags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
+.sessions-filter-flags legend { margin-bottom: 6px; padding: 0; color: var(--ink-soft); font-size: 12px; font-weight: 500; }
+.sessions-filter-flags label { position: relative; cursor: pointer; }
+.sessions-filter-flags input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.sessions-filter-flags span { display: block; padding: 5px 11px; border-radius: var(--radius-pill); color: var(--ink); background: var(--fill); font-size: 12px; font-weight: 500; transition: background-color .15s var(--ease), color .15s var(--ease); }
+.sessions-filter-flags input:checked + span { color: var(--surface); background: var(--accent); }
+.sessions-filter-flags input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+.sessions-filter-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.sessions-filter-actions .text-button { margin-inline-end: auto; }
+.sessions-active-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 12px; }
+.sessions-active-filters[hidden] { display: none; }
+.sessions-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 11px; border: 0; border-radius: var(--radius-pill); color: var(--accent); background: var(--accent-soft); font-size: 12px; font-weight: 500; }
+.sessions-chip-x { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 16%, transparent); font-size: 12px; line-height: 1; }
+.sessions-chip:hover .sessions-chip-x { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 
 /* A conversation on its own page: Top and Bottom float at the lower right while it scrolls. */
 .conversation-jump { position: sticky; bottom: 16px; z-index: 11; display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; pointer-events: none; }

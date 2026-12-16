@@ -1,4 +1,5 @@
 import { mergeChains, foldRecords, chainOf } from '../core/session-chain.js';
+import { toolInputNode, toolPreview } from './code.js';
 import { element, basename } from './dom.js';
 import { summaryCard } from './summary.js';
 import { renderMarkdown } from './markdown.js';
@@ -107,11 +108,11 @@ function appendActivities(article, activities) {
     const details = element('details');
     if (activity.kind === 'thinking') { details.append(element('summary', '', 'Recorded thinking'), element('pre', '', activity.text)); article.append(details); continue; }
     const [name, ...rest] = activity.text.split('\n');
-    const input = rest.join('\n').trim(), preview = input.split('\n')[0];
+    const input = rest.join('\n').trim(), preview = toolPreview(input);
     const summary = element('summary');
-    summary.append(element('span', 'job-tool-name', name.trim() || 'Tool'), ...(preview ? [element('code', 'job-tool-preview', preview.length > 90 ? `${preview.slice(0, 89)}…` : preview)] : []));
+    summary.append(element('span', 'job-tool-name', name.trim() || 'Tool'), ...(preview ? [element('code', 'job-tool-preview', preview)] : []));
     details.append(summary);
-    if (input) details.append(element('pre', 'job-tool-io', input));
+    if (input) details.append(toolInputNode(name, input));
     const wrap = element('div', 'session-tool-step'); wrap.append(details); article.append(wrap);
   }
 }
@@ -120,7 +121,15 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
   let lastPage = 0;
   let sessions = [], page = 0, selected = null, generation = 0, loading = null, listScroll = 0;
   const body = $('#sessions-body'), search = $('#sessions-search'), sort = $('#sessions-sort');
-  const modelSelect = $('#sessions-model'), folderSelect = $('#sessions-folder'), periodSelect = $('#sessions-period');
+  const modelSelect = $('#sessions-model'), folderSelect = $('#sessions-folder');
+  // Updated: a segmented control in the Filter popover.
+  const periodInputs = [...document.querySelectorAll('input[name="sessions-period"]')];
+  const periodSelect = {
+    get value() { return periodInputs.find(input => input.checked)?.value || ''; },
+    set value(next) { for (const input of periodInputs) input.checked = input.value === String(next || ''); },
+  };
+  const flagInputs = [...document.querySelectorAll('.sessions-filter-flags input[data-flag]')];
+  const flags = () => Object.fromEntries(flagInputs.filter(input => input.checked).map(input => [input.dataset.flag, true]));
   let agent = '';
   // Calls and failures per session (`harness:sessionId`), from the metrics importer.
   let outcomes = new Map();
@@ -128,9 +137,10 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
   // Sort and filters are remembered on this device.
   const saved = (() => { try { return JSON.parse(localStorage.getItem('noai.sessionsView') || '{}') || {}; } catch { return {}; } })();
   if ([...sort.options].some(option => option.value === saved.sort)) sort.value = saved.sort;
-  if ([...periodSelect.options].some(option => option.value === saved.period)) periodSelect.value = saved.period;
+  periodSelect.value = ['1', '7', '30', '90'].includes(saved.period) ? saved.period : '';
+  for (const input of flagInputs) input.checked = !!saved.flags?.[input.dataset.flag];
   let wantedModel = saved.model || '', wantedFolder = saved.folder || '';
-  const remember = () => { try { localStorage.setItem('noai.sessionsView', JSON.stringify({ sort: sort.value, period: periodSelect.value, model: modelSelect.value, folder: folderSelect.value })); } catch { /* not kept */ } };
+  const remember = () => { try { localStorage.setItem('noai.sessionsView', JSON.stringify({ sort: sort.value, period: periodSelect.value, model: modelSelect.value, folder: folderSelect.value, flags: flags() })); } catch { /* not kept */ } };
   /** Fills a filter menu from the sessions on hand, with a count for each choice. */
   function fillOptions(select, allLabel, values, label = value => value) {
     const wanted = select.value || (select === modelSelect ? wantedModel : wantedFolder);
@@ -149,6 +159,38 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
       ...[...counts].sort((a, b) => b[1]-a[1]).map(([id, count]) => ({ id, label:getHarness(id)?.label || id, count, icon:(getHarness(id)?.label || id).slice(0, 1).toUpperCase(), color:agentColor(id), agent:id }))];
     $('#sessions-filters').replaceChildren(filterTiles(items, agent, id => { agent = id; page = 0; render(); }));
   }
+  function matchesFlags(session, only) {
+    if (only.errors && !(outcomeOf(session)?.errors > 0)) return false;
+    if (only.context && !(contextPercent(session) >= 80)) return false;
+    if (only.big && !((sessionTokens(session)?.total || 0) >= 1e6)) return false;
+    if (only.noai && !(session.conversation || String(session.id).startsWith('noai:'))) return false;
+    if (only.subagents && !(session.subagents?.count > 0)) return false;
+    if (only.hideArchived && session.archived) return false;
+    return true;
+  }
+  /** Each filter in use, as a removable chip under the toolbar ("Model: opus ×"). */
+  function renderActiveFilters(days, only) {
+    const chips = [];
+    const chip = (text, clear) => {
+      const node = element('button', 'sessions-chip');
+      node.type = 'button';
+      node.setAttribute('aria-label', `Remove filter: ${text}`);
+      node.append(element('span', '', text), element('span', 'sessions-chip-x', '×'));
+      node.addEventListener('click', () => { clear(); page = 0; remember(); render(); });
+      chips.push(node);
+    };
+    if (modelSelect.selectedIndex) chip(`Model: ${modelSelect.value || 'Default model'}`, () => { modelSelect.value = ''; wantedModel = ''; });
+    if (folderSelect.selectedIndex) chip(`Folder: ${folderSelect.value ? basename(folderSelect.value) : 'No folder'}`, () => { folderSelect.value = ''; wantedFolder = ''; });
+    if (days) chip(days === 1 ? 'Updated today' : `Updated in the last ${days} days`, () => { periodSelect.value = ''; });
+    for (const input of flagInputs) if (only[input.dataset.flag]) chip(input.nextElementSibling.textContent, () => { input.checked = false; });
+    const box = $('#sessions-active-filters');
+    box.replaceChildren(...chips);
+    box.hidden = !chips.length;
+    const count = $('#sessions-filter-count');
+    count.hidden = !chips.length;
+    count.textContent = String(chips.length);
+    $('#sessions-filter-button').classList.toggle('is-active', chips.length > 0);
+  }
   function render() {
     renderAgentFilter();
     const query = search.value.trim().toLowerCase();
@@ -157,12 +199,14 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     fillOptions(folderSelect, 'All folders', inAgent.map(session => session.projectPath || ''), value => value ? basename(value) : 'No folder');
     const days = Number(periodSelect.value) || 0;
     const since = days ? (() => { const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - (days - 1)); return start.getTime() / 1000; })() : 0;
-    const model = modelSelect.value, folder = folderSelect.value;
+    const model = modelSelect.value, folder = folderSelect.value, only = flags();
     const filtered = inAgent.filter(session => (!modelSelect.selectedIndex || (session.model || '') === model)
       && (!folderSelect.selectedIndex || (session.projectPath || '') === folder)
       && (!since || session.updatedAt >= since)
+      && matchesFlags(session, only)
       && (!query || [session.title,session.projectPath,session.model,session.sessionId].some(value => value?.toLowerCase().includes(query))));
-    $('#sessions-clear').hidden = !(modelSelect.selectedIndex || folderSelect.selectedIndex || days || query || agent);
+    renderActiveFilters(days, only);
+    $('#sessions-clear').hidden = !(modelSelect.selectedIndex || folderSelect.selectedIndex || days || Object.keys(only).length || query || agent);
     const order = {
       title:(a,b) => a.title.localeCompare(b.title),
       oldest:(a,b) => a.updatedAt-b.updatedAt,
@@ -369,14 +413,26 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
   $('#sessions-refresh').addEventListener('click', () => void refresh());
   search.addEventListener('input', () => { page = 0; render(); });
   sort.addEventListener('change', () => { page = 0; remember(); render(); });
-  for (const select of [modelSelect, folderSelect, periodSelect]) select.addEventListener('change', () => {
+  for (const select of [modelSelect, folderSelect, ...periodInputs, ...flagInputs]) select.addEventListener('change', () => {
     wantedModel = modelSelect.value; wantedFolder = folderSelect.value;
     page = 0; remember(); render();
   });
   $('#sessions-clear').addEventListener('click', () => {
     agent = ''; search.value = ''; modelSelect.value = ''; folderSelect.value = ''; periodSelect.value = '';
+    for (const input of flagInputs) input.checked = false;
     wantedModel = ''; wantedFolder = ''; page = 0; remember(); render();
   });
+  // The Filter popover: opens under its button, closes on Done, Escape or a click elsewhere.
+  const filterButton = $('#sessions-filter-button'), filterMenu = $('#sessions-filter-menu');
+  const setMenu = open => {
+    filterMenu.hidden = !open;
+    filterButton.setAttribute('aria-expanded', String(open));
+    if (open) (filterMenu.querySelector('select, input') || filterMenu).focus();
+  };
+  filterButton.addEventListener('click', () => setMenu(filterMenu.hidden));
+  $('#sessions-filter-done').addEventListener('click', () => { setMenu(false); filterButton.focus(); });
+  filterMenu.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); setMenu(false); filterButton.focus(); } });
+  document.addEventListener('pointerdown', event => { if (!filterMenu.hidden && !event.target.closest('.sessions-filter-wrap')) setMenu(false); });
   $('#sessions-previous').addEventListener('click', () => { page--; render(); });
   $('#sessions-next').addEventListener('click', () => { page++; render(); });
   $('#sessions-first').addEventListener('click', () => { page = 0; render(); });

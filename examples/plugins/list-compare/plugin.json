@@ -1,0 +1,8 @@
+{
+  "id": "list-compare",
+  "name": "List Compare",
+  "version": "1.0.0",
+  "description": "Find added, removed or shared items between two pasted lists.",
+  "permissions": [],
+  "pages": [{ "id": "main", "title": "List Compare", "icon": "≟", "entry": "page.html" }]
+}

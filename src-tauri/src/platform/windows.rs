@@ -45,6 +45,8 @@ pub fn login_shell_lookup(_name: &str) -> Option<PathBuf> {
     None
 }
 
+pub fn inherit_admission_slots(_command: &mut Command, _slots: &[std::fs::File]) {}
+
 pub fn isolate_process_group(_command: &mut Command) {}
 
 pub fn kill_process_tree(pid: u32) {

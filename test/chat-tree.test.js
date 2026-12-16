@@ -77,3 +77,17 @@ test('saved chats and preferences keep pins and groups', async () => {
     assert.deepEqual(workspace.preferences.chatGroups, [{ id: 'g-1', name: 'Release' }]);
   }
 });
+
+test('older replies recover their agent from each handoff without guessing a model', async () => {
+  const { normalizeConversation } = await import('../src/js/core/state.js');
+  const takeover = (from, to) => ({ role: 'system', content: `${to} took over from ${from}. It gets a digest of the conversation with your next message.` });
+  const { messages } = normalizeConversation({ harness: 'codex', model: 'current', messages: [
+    { role: 'assistant' }, takeover('Codex', 'Claude Code'),
+    { role: 'assistant' }, takeover('Claude Code', 'Codex'),
+    { role: 'assistant', harness: 'codex', model: 'saved' },
+  ] });
+  assert.equal(messages[0].agentLabel, 'Codex');
+  assert.equal(messages[2].agentLabel, 'Claude Code');
+  assert.equal(messages[2].model, undefined);
+  assert.equal(messages[4].model, 'saved');
+});

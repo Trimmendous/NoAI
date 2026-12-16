@@ -1,0 +1,8 @@
+{
+  "id": "percent-change",
+  "name": "Percent Change",
+  "version": "1.0.0",
+  "description": "Compare two amounts to see the difference and percentage change.",
+  "permissions": [],
+  "pages": [{ "id": "main", "title": "Percent Change", "icon": "%", "entry": "page.html" }]
+}

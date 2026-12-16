@@ -1,0 +1,8 @@
+{
+  "id": "word-budget",
+  "name": "Word Budget",
+  "version": "1.0.0",
+  "description": "Check how many words you can add or need to cut from a draft.",
+  "permissions": [],
+  "pages": [{ "id": "main", "title": "Word Budget", "icon": "W", "entry": "page.html" }]
+}

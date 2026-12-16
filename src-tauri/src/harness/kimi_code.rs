@@ -30,7 +30,11 @@ const DEFAULT_BASE: &str = "https://api.kimi.com/coding/v1";
 pub fn home() -> Option<PathBuf> {
     let dir = std::env::var_os("KIMI_CODE_HOME")
         .map(PathBuf::from)
-        .or_else(|| crate::platform::home_dir().ok().map(|home| home.join(".kimi-code")))?;
+        .or_else(|| {
+            crate::platform::home_dir()
+                .ok()
+                .map(|home| home.join(".kimi-code"))
+        })?;
     dir.join("config.toml").is_file().then_some(dir)
 }
 
@@ -54,12 +58,21 @@ pub fn models_from_config(config: &str) -> Vec<HarnessModel> {
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
             in_model = false;
-            if let Some(alias) = line.strip_prefix("[models.").and_then(|rest| rest.strip_suffix(']')) {
+            if let Some(alias) = line
+                .strip_prefix("[models.")
+                .and_then(|rest| rest.strip_suffix(']'))
+            {
                 let alias = alias.trim_matches('"').to_owned();
-                models.push(HarnessModel { label: alias.clone(), id: alias, source: "settings" });
+                models.push(HarnessModel {
+                    label: alias.clone(),
+                    id: alias,
+                    source: "settings",
+                });
                 in_model = true;
             }
-        } else if let (true, Some(model), Some((key, value))) = (in_model, models.last_mut(), line.split_once('=')) {
+        } else if let (true, Some(model), Some((key, value))) =
+            (in_model, models.last_mut(), line.split_once('='))
+        {
             if key.trim() == "display_name" {
                 model.label = value.trim().trim_matches('"').to_owned();
             }
@@ -89,11 +102,16 @@ fn access_token(home: &Path, now: u64) -> Option<String> {
     let text = std::fs::read_to_string(home.join("credentials").join("kimi-code.json")).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     let expires = value["expires_at"].as_u64().unwrap_or(0);
-    (expires > now + 60).then(|| value["access_token"].as_str().map(str::to_owned)).flatten()
+    (expires > now + 60)
+        .then(|| value["access_token"].as_str().map(str::to_owned))
+        .flatten()
 }
 
 fn base_url() -> String {
-    std::env::var("KIMI_CODE_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE.into()).trim_end_matches('/').to_owned()
+    std::env::var("KIMI_CODE_BASE_URL")
+        .unwrap_or_else(|_| DEFAULT_BASE.into())
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 async fn get(client: &reqwest::Client, token: &str, path: &str) -> Result<Value, u16> {
@@ -112,32 +130,41 @@ async fn get(client: &reqwest::Client, token: &str, path: &str) -> Result<Value,
 /// `/usages` → windows: 5-hour, weekly and monthly limits that are reported.
 pub fn usage_windows(payload: &Value) -> Vec<ProviderUsageWindow> {
     let usages = &payload["usages"];
-    [("limit_5h", "5-hour limit", Some(5 * 3600)), ("limit_7d", "Weekly limit", Some(7 * 86_400)), ("limit_month_total", "Monthly limit", None), ("limit_month_code", "Monthly · Kimi Code", None)]
-        .into_iter()
-        .filter_map(|(key, label, seconds)| {
-            let entry = &usages[key];
-            let ratio = entry["used_ratio"].as_f64()?;
-            let resets_at = entry["reset_time"]
-                .as_str()
-                .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
-                .map(|time| time.timestamp().max(0) as u64);
-            Some(ProviderUsageWindow {
-                label: label.into(),
-                unit: None,
-                used_percent: Some((ratio * 100.0).clamp(0.0, 100.0)),
-                remaining: None,
-                limit: None,
-                resets_at,
-                window_seconds: seconds,
-                expired: false,
-            })
+    [
+        ("limit_5h", "5-hour limit", Some(5 * 3600)),
+        ("limit_7d", "Weekly limit", Some(7 * 86_400)),
+        ("limit_month_total", "Monthly limit", None),
+        ("limit_month_code", "Monthly · Kimi Code", None),
+    ]
+    .into_iter()
+    .filter_map(|(key, label, seconds)| {
+        let entry = &usages[key];
+        let ratio = entry["used_ratio"].as_f64()?;
+        let resets_at = entry["reset_time"]
+            .as_str()
+            .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
+            .map(|time| time.timestamp().max(0) as u64);
+        Some(ProviderUsageWindow {
+            label: label.into(),
+            unit: None,
+            used_percent: Some((ratio * 100.0).clamp(0.0, 100.0)),
+            remaining: None,
+            limit: None,
+            resets_at,
+            window_seconds: seconds,
+            expired: false,
         })
-        .collect()
+    })
+    .collect()
 }
 
 pub async fn usage(id: &'static str, label: &'static str) -> ProviderUsageSnapshot {
     let Some(home) = home() else {
-        return crate::providers::unavailable(id, label, "Kimi Code isn't set up on this computer.");
+        return crate::providers::unavailable(
+            id,
+            label,
+            "Kimi Code isn't set up on this computer.",
+        );
     };
     let now = crate::providers::now();
     let Some(token) = access_token(&home, now) else {
@@ -147,14 +174,23 @@ pub async fn usage(id: &'static str, label: &'static str) -> ProviderUsageSnapsh
             "Kimi Code renews its sign-in when you use it. Start a Kimi chat or run kimi once, then press Check again.",
         );
     };
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(8)).build() else {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+    else {
         return crate::providers::unavailable(id, label, "Cannot prepare the usage request.");
     };
     let (me, usages) = tokio::join!(get(&client, &token, "/me"), get(&client, &token, "/usages"));
     if matches!(me, Err(401)) || matches!(usages, Err(401)) {
-        return crate::providers::unavailable(id, label, "Kimi Code isn't signed in. Run kimi login in a terminal.");
+        return crate::providers::unavailable(
+            id,
+            label,
+            "Kimi Code isn't signed in. Run kimi login in a terminal.",
+        );
     }
-    let plan = me.ok().and_then(|me| me["user_level_name"].as_str().map(str::to_owned));
+    let plan = me
+        .ok()
+        .and_then(|me| me["user_level_name"].as_str().map(str::to_owned));
     let windows = usages.as_ref().map(usage_windows).unwrap_or_default();
     let detail = if usages.is_err() {
         "Kimi Code didn't return usage just now.".to_owned()
@@ -181,7 +217,10 @@ pub async fn usage(id: &'static str, label: &'static str) -> ProviderUsageSnapsh
 pub async fn identity() -> Option<String> {
     let home = home()?;
     let token = access_token(&home, crate::providers::now())?;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).build().ok()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .ok()?;
     let me = get(&client, &token, "/me").await.ok()?;
     me["user_id"].as_str().map(|id| format!("kimi-code:{id}"))
 }
@@ -197,10 +236,21 @@ pub fn failure_reason(home: &Path, project: &str) -> Option<String> {
         if !dir_name.starts_with(&format!("wd_{name}_")) {
             continue;
         }
-        for session in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
-            let Ok(text) = std::fs::read_to_string(session.path().join("state.json")) else { continue };
-            let Ok(state) = serde_json::from_str::<Value>(&text) else { continue };
-            let cwd = state["cwd"].as_str().map(PathBuf::from).map(|cwd| std::fs::canonicalize(&cwd).unwrap_or(cwd));
+        for session in std::fs::read_dir(dir.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let Ok(text) = std::fs::read_to_string(session.path().join("state.json")) else {
+                continue;
+            };
+            let Ok(state) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let cwd = state["cwd"]
+                .as_str()
+                .map(PathBuf::from)
+                .map(|cwd| std::fs::canonicalize(&cwd).unwrap_or(cwd));
             if cwd.as_deref() != Some(project.as_path()) {
                 continue;
             }
@@ -210,10 +260,13 @@ pub fn failure_reason(home: &Path, project: &str) -> Option<String> {
             }
         }
     }
-    let wire = std::fs::read_to_string(newest?.1.join("agents").join("main").join("wire.jsonl")).ok()?;
+    let wire =
+        std::fs::read_to_string(newest?.1.join("agents").join("main").join("wire.jsonl")).ok()?;
     wire.lines().rev().find_map(|line| {
         let value: Value = serde_json::from_str(line).ok()?;
-        (value["type"] == "turn.ended").then(|| value["error"]["message"].as_str().map(str::to_owned)).flatten()
+        (value["type"] == "turn.ended")
+            .then(|| value["error"]["message"].as_str().map(str::to_owned))
+            .flatten()
     })
 }
 
@@ -226,7 +279,16 @@ mod tests {
     fn models_take_display_names_and_the_default_first() {
         let config = "default_model = \"kimi-code/k3.1-pro\"\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\n[models.\"kimi-code/kimi-for-coding\"]\nmodel = \"kimi-for-coding\"\ndisplay_name = \"K2.8 Preview\"\n[models.\"kimi-code/k3.1-pro\"]\ndisplay_name = \"K3.1 Pro\"\n";
         let models = models_from_config(config);
-        assert_eq!(models.iter().map(|m| (m.id.as_str(), m.label.as_str())).collect::<Vec<_>>(), [("kimi-code/k3.1-pro", "K3.1 Pro"), ("kimi-code/kimi-for-coding", "K2.8 Preview")]);
+        assert_eq!(
+            models
+                .iter()
+                .map(|m| (m.id.as_str(), m.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("kimi-code/k3.1-pro", "K3.1 Pro"),
+                ("kimi-code/kimi-for-coding", "K2.8 Preview")
+            ]
+        );
     }
 
     #[test]
@@ -243,9 +305,17 @@ mod tests {
     #[test]
     fn args_pass_the_prompt_as_one_argument() {
         let request = RunRequest {
-            run_id: "r".into(), conversation_id: "c".into(), harness: "kimi".into(), model: Some("kimi-code/k3".into()),
-            project_path: "/p".into(), prompt: "-weird prompt".into(), resume_id: Some("session_1".into()), auto_resume: true,
-            dangerously_bypass_permissions: false, permissions: None, interactive: false,
+            run_id: "r".into(),
+            conversation_id: "c".into(),
+            harness: "kimi".into(),
+            model: Some("kimi-code/k3".into()),
+            project_path: "/p".into(),
+            prompt: "-weird prompt".into(),
+            resume_id: Some("session_1".into()),
+            auto_resume: true,
+            dangerously_bypass_permissions: false,
+            permissions: None,
+            interactive: false,
         };
         let args = args(&request);
         assert_eq!(args.last().unwrap(), "--prompt=-weird prompt");
@@ -257,11 +327,21 @@ mod tests {
         let home = std::env::temp_dir().join(format!("noai-kimi-{}", uuid::Uuid::new_v4()));
         let project = home.join("myproj");
         std::fs::create_dir_all(&project).unwrap();
-        let session = home.join("sessions").join("wd_myproj_abc123").join("session_1");
+        let session = home
+            .join("sessions")
+            .join("wd_myproj_abc123")
+            .join("session_1");
         std::fs::create_dir_all(session.join("agents/main")).unwrap();
-        std::fs::write(session.join("state.json"), json!({"cwd": project, "updatedAt": 5}).to_string()).unwrap();
+        std::fs::write(
+            session.join("state.json"),
+            json!({"cwd": project, "updatedAt": 5}).to_string(),
+        )
+        .unwrap();
         std::fs::write(session.join("agents/main/wire.jsonl"), "{\"type\":\"turn.prompt\"}\n{\"type\":\"turn.ended\",\"reason\":\"failed\",\"error\":{\"message\":\"Your current subscription does not have access to Kimi Code right now.\"}}\n").unwrap();
-        assert_eq!(failure_reason(&home, &project.to_string_lossy()).as_deref(), Some("Your current subscription does not have access to Kimi Code right now."));
+        assert_eq!(
+            failure_reason(&home, &project.to_string_lossy()).as_deref(),
+            Some("Your current subscription does not have access to Kimi Code right now.")
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 }

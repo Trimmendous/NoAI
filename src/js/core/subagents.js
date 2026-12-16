@@ -10,8 +10,9 @@ const median = values => {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 
-export function summarizeSubagents(rows, { harness = '', model = '', range = 'all' } = {}, now = Date.now() / 1000) {
-  const from = periodStart(range, now) ?? -Infinity;
+export function summarizeSubagents(rows, { harness = '', model = '', range = 'all', from: customFrom = null, until = null } = {}, now = Date.now() / 1000) {
+  if (until != null) now = until;
+  const from = customFrom ?? periodStart(range, now) ?? -Infinity;
   const picked = rows.filter(row => row.at >= from && row.at <= now && (!harness || row.harness === harness)
     && (!model || (row.model || '__default__') === model));
   const total = picked.reduce((sum, row) => sum + (row.reported ? row.inputTokens + row.outputTokens : 0), 0);

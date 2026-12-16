@@ -154,11 +154,23 @@ export function summarizeMetrics(rows, {harness='',model='',range='7d',from:cust
     groups:[...groups.values()].map(group=>({...group,runs:group.runs.size})).sort((a,b)=>b.tokens-a.tokens || b.tools-a.tools)};
 }
 
-export function summarizeJobRuns(runs, {range='7d',harness='',model=''}={}, now=Date.now()/1000) {
-  const from=periodStart(range,now) ?? 0;
+export function summarizeJobRuns(runs, {range='7d',harness='',model='',from:customFrom=null,until=null}={}, now=Date.now()/1000) {
+  if(until!=null)now=until;
+  const from=customFrom ?? periodStart(range,now) ?? 0;
   const unique=new Map(runs.map(run=>[run.runId,run]));
   const selected=[...unique.values()].filter(run=>run.startedAt>=from&&run.startedAt<=now&&(!harness||run.harness===harness)&&(!model||(run.model||'__default__')===model));
   const counts={completed:0,failed:0,waiting:0,running:0,other:0};
   for(const run of selected)counts[Object.hasOwn(counts,run.status)?run.status:'other']++;
   return {...counts,total:selected.length,jobs:new Set(selected.map(run=>run.taskId)).size};
+}
+
+/** "Claude Code: 5-hour 40%, weekly 20%" for each plan that reports how much of its quota is used. */
+export function quotaSummary(snapshots, now = Date.now() / 1000) {
+  const parts=[];
+  for(const snapshot of snapshots || []) {
+    const windows=(snapshot.windows || []).filter(window=>Number.isFinite(window.usedPercent));
+    if(!windows.length)continue;
+    parts.push(`${snapshot.label}: ${windows.map((window,index)=>{const name=window.label.replace(/ limit$/i,'');return `${index?name.toLowerCase():name} ${Math.round(window.expired || (window.resetsAt && window.resetsAt <= now)?0:window.usedPercent)}%`;}).join(', ')}`);
+  }
+  return parts.length?`Subscription quota used · ${parts.join(' · ')}`:'Subscription quota not reported by your agents';
 }

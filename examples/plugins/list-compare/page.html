@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>List Compare</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="page.css">
+  <script defer src="../_sdk/noai.js"></script>
+  <script defer src="compare.js"></script>
+</head>
+<body>
+  <main>
+    <h1>List Compare</h1>
+    <p>Paste one item per line. Matches are case-sensitive. Blank lines, repeated items and spaces around each item are ignored.</p>
+    <div class="inputs">
+      <label>Original list<textarea id="original" rows="8"></textarea></label>
+      <label>Updated list<textarea id="updated" rows="8"></textarea></label>
+    </div>
+    <section class="card">
+      <label>Show <select id="mode">
+        <option value="added">Added items</option>
+        <option value="removed">Removed items</option>
+        <option value="shared">Shared items</option>
+      </select></label>
+      <p id="count" role="status"></p>
+      <label>Result<textarea id="result" rows="6" readonly></textarea></label>
+      <button id="selectResult" type="button">Select result for copying</button>
+    </section>
+  </main>
+</body>
+</html>

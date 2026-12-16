@@ -17,6 +17,20 @@
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
+  /* Code: Xcode-like colours, readable on the code block's fill. */
+  --syntax-keyword: #9b2393;
+  --syntax-string: #c41a16;
+  --syntax-comment: #5d6c79;
+  --syntax-number: #1c00cf;
+  --syntax-function: #2e6870;
+  --syntax-type: #0b4f79;
+  --syntax-variable: #6c36a9;
+  --syntax-attr: #7a5700;
+  --syntax-operator: #3f4a55;
+  --syntax-added: #116329;
+  --syntax-added-bg: rgba(46, 160, 67, 0.13);
+  --syntax-removed: #82071e;
+  --syntax-removed-bg: rgba(248, 81, 73, 0.13);
   --canvas: #f5f5f7;
   --surface: #ffffff;
   --surface-subtle: #f2f2f5;
@@ -48,10 +62,27 @@
   --palette-blue: #007aff;
   --palette-amber: #c26a00;
   --palette-purple: #8944d6;
+  --tour-scrim: rgba(0, 0, 0, 0.56);
+  --tour-glow: rgba(255, 255, 255, 0.9);
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --tour-scrim: rgba(0, 0, 0, 0.7);
+  --tour-glow: rgba(255, 255, 255, 0.85);
+  --syntax-keyword: #fc5fa3;
+  --syntax-string: #fc8172;
+  --syntax-comment: #8d99a6;
+  --syntax-number: #d9c97c;
+  --syntax-function: #6bc7b2;
+  --syntax-type: #6bd3ff;
+  --syntax-variable: #c29ff5;
+  --syntax-attr: #fd9b52;
+  --syntax-operator: #c7ccd3;
+  --syntax-added: #7ee787;
+  --syntax-added-bg: rgba(46, 160, 67, 0.2);
+  --syntax-removed: #ffa198;
+  --syntax-removed-bg: rgba(248, 81, 73, 0.2);
   --canvas: #111112;
   --surface: #1c1c1e;
   --surface-subtle: #232325;

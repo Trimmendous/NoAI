@@ -8,12 +8,14 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 960 
 const page = await context.newPage();
 page.setDefaultTimeout(8000);
 page.on('pageerror', error => errors.push(error.message));
+// The first-run tour has its own check (test/browser/tour.mjs).
+await context.addInitScript(() => localStorage.setItem('noai.tour.v1', JSON.stringify({ seen: true, outcome: 'skipped' })));
 const url = process.env.NOAI_TEST_URL || 'http://127.0.0.1:1420';
 await mkdir('/tmp/noai-check', { recursive: true });
 try {
   await page.goto(url);
   await page.locator('button[data-view="chat"]').click();
-  await page.locator('#runtime-label').filter({ hasText: 'Desktop preview' }).waitFor();
+  await page.waitForFunction(() => document.body.dataset.runtime === 'preview');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   await page.locator('[data-prompt]').first().click();
   assert.match(await page.locator('#prompt-input').inputValue(), /understand/);
@@ -26,7 +28,7 @@ try {
   await page.screenshot({ path: '/tmp/noai-check/dark.png', fullPage: true });
   await page.waitForTimeout(350);
   await page.reload();
-  await page.locator('#runtime-label').filter({ hasText: 'Desktop preview' }).waitFor();
+  await page.waitForFunction(() => document.body.dataset.runtime === 'preview');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   assert.equal(await page.locator('html').getAttribute('data-palette'), 'blue');
   await page.locator('#header-settings').click(); await page.locator('#theme-options label:has(input[value="light"]) .theme-preview').click();
@@ -40,7 +42,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.locator('[data-action="toggle-sidebar"]').click();
-  await page.locator('button[data-view="activity"]').click();
+  await page.locator('button[data-view="sessions"]').click();
   assert.equal(await page.locator('body').evaluate(node => node.classList.contains('sidebar-open')), false);
   await page.screenshot({ path: '/tmp/noai-check/mobile.png', fullPage: true });
 
@@ -54,7 +56,7 @@ try {
     window.testSaveJobs = () => localStorage.setItem('test.jobs', JSON.stringify(window.testJobs));
     window.testEmit = event => events.get('noai:run')?.({ payload: event });
     window.__TAURI__ = {
-      core: { invoke: async (command, args) => {
+      core: { invoke: async (command, args) => { if (command === 'get_tour') return { seen: true };
         if (command === 'list_local_sessions') return {sessions:Array.from({length:28}, (_, i) => ({id:`local-${i}`,sessionId:`provider-${i}`,title:i === 0 ? 'Design the garden tracker' : `Local session ${i}`,harness:i % 2 ? 'claude' : 'codex',model:i % 2 ? 'claude-model' : 'codex-model',projectPath:'/home/fixture/garden',messageCount:102,startedAt:1800000000,updatedAt:1800000000-i,sourcePath:`/history/session-${i}.jsonl`,archived:i===2}))};
         if (command === 'get_local_session') return {messages:args.offset ? [{role:'assistant',text:'Final page',at:1800000010}] : [{role:'user',text:'Build a garden tracker <script>unsafe()</script>',at:1800000000},{role:'assistant',text:'Here is the plan.',at:1800000001}],nextOffset:args.offset ? null : 100,total:102,records:[{id:'session-usage',runId:'local:codex:provider-0',sessionId:'provider-0',harness:'codex',model:'codex-model',at:1800000000,type:'usage',usage:{kind:'tokens',scope:'turn',inputTokens:120,outputTokens:40,cacheReadTokens:30}}]};
         if (command === 'runtime_status') return { platform: 'linux', harnesses: [{ id: 'codex', label: 'Codex', installed: true, version: 'fixture', bypassDescription: 'Skip tool approvals and the Codex sandbox.', permissions: [{ id: 'workspace-network', label: 'Project + network', description: 'Fixture' }, { id: 'workspace-write', label: 'Project only · offline', description: 'Fixture' }, { id: 'read-only', label: 'Read only', description: 'Fixture' }, { id: 'provider-default', label: 'Existing CLI settings', description: 'Fixture' }] }, { id: 'claude', label: 'Claude Code', installed: true, bypassDescription: 'Skip Claude Code tool permission checks.', permissions: [{ id: 'auto-review', label: 'Automatic permission review', description: 'Fixture' }, { id: 'provider-default', label: 'Existing CLI settings', description: 'Fixture' }] }] };
@@ -120,7 +122,7 @@ try {
   chat.on('pageerror', error => errors.push(error.message));
   await chat.goto(url);
   await chat.locator('button[data-view="chat"]').click();
-  await chat.locator('#runtime-label').filter({ hasText: '2 local agents available' }).waitFor();
+  await chat.waitForFunction(() => document.body.dataset.agents === '2');
   assert.equal(await chat.locator('#chat-bypass-permissions').isChecked(), false);
   await chat.locator('#chat-bypass-permissions').check();
   await chat.locator('#prompt-input').fill('Explain this project');
@@ -136,7 +138,7 @@ try {
   assert.equal(await chat.locator('#chat-bypass-permissions').isDisabled(), true);
   await chat.evaluate(() => {
     const req = window.testRequests[0];
-    window.testEmit({ ...req, type: 'session', resumeId: 'native-session-1' });
+    window.testEmit({ ...req, type: 'session', resumeId: 'native-session-1', model: 'fixture-model' });
     window.testEmit({ ...req, type: 'text', text: 'A useful answer.\n```js\nconst x = "<script>alert(1)</script>";\n```' });
     window.testEmit({ ...req, type: 'done' });
   });
@@ -146,13 +148,41 @@ try {
   await chat.locator('#send-button').click();
   await chat.waitForFunction(() => window.testRequests.length === 2);
   assert.equal(await chat.evaluate(() => window.testRequests[1].resumeId), 'native-session-1');
+  for (const prompt of ['Later', 'Urgent']) {
+    await chat.locator('#prompt-input').fill(prompt);
+    await chat.locator('#send-button').click();
+  }
+  await chat.locator('.composer-queue-item').filter({ hasText: 'Urgent' }).getByRole('button', { name: 'Stop & send' }).click();
+  await chat.waitForFunction(() => window.testRequests.length === 3);
+  assert.equal(await chat.evaluate(() => window.testRequests[2].prompt), 'Urgent');
+  assert.equal(await chat.evaluate(() => window.testRequests[2].resumeId), 'native-session-1');
+  assert.equal(await chat.locator('.composer-queue-text').textContent(), 'Later');
   await chat.locator('#stop-button').click();
+  await chat.getByRole('button', { name: 'Send next', exact: true }).waitFor();
+  await chat.getByRole('button', { name: 'Remove from queue' }).click();
   await chat.locator('#stop-button').waitFor({ state: 'hidden' });
+  await chat.locator('#composer-context').click();
+  await chat.getByRole('menuitem', { name: /Compact context/ }).click();
+  await chat.waitForFunction(() => window.testRequests.length === 4);
+  await chat.evaluate(() => {
+    const req = window.testRequests.at(-1);
+    window.testEmit({ ...req, type: 'text', text: 'Partial summary' });
+    window.testEmit({ ...req, type: 'notice', outputTruncated: true, text: 'Reply cut short.' });
+    window.testEmit({ ...req, type: 'done' });
+  });
+  await chat.getByText(/This chat will continue in its original session/).waitFor();
+  await chat.locator('#prompt-input').fill('Continue after compaction');
+  await chat.locator('#send-button').click();
+  await chat.waitForFunction(() => window.testRequests.length === 5);
+  const continuation = await chat.evaluate(() => window.testRequests.at(-1));
+  assert.equal(continuation.resumeId, 'native-session-1');
+  assert.equal(continuation.prompt, 'Continue after compaction');
+  await chat.evaluate(() => window.testEmit({ ...window.testRequests.at(-1), type: 'done' }));
   await chat.locator('#prompt-input').fill('An unsent draft');
   await chat.waitForTimeout(350);
   await chat.reload();
   await chat.locator('button[data-view="chat"]').click();
-  await chat.locator('#runtime-label').filter({ hasText: '2 local agents available' }).waitFor();
+  await chat.waitForFunction(() => document.body.dataset.agents === '2');
   assert.equal(await chat.locator('#prompt-input').inputValue(), 'An unsent draft');
   await chat.locator('#rename-chat').click();
   await chat.locator('#edit-input').fill('My saved conversation');
@@ -179,6 +209,10 @@ try {
   await chat.locator('#send-button').click();
   await chat.waitForFunction(() => window.testRequests.length === 1);
   const handoff = await chat.evaluate(() => window.testRequests[0]);
+  const authors = chat.locator('.role-assistant .message-header strong');
+  assert.equal(await authors.first().textContent(), 'fixture-model');
+  assert.equal(await authors.nth(1).textContent(), 'Codex');
+  assert.equal(await authors.last().textContent(), 'Claude Code');
   assert.equal(handoff.harness, 'claude');
   assert.equal(handoff.resumeId, null);
   assert.match(handoff.prompt, /A useful answer/);
@@ -200,12 +234,19 @@ try {
   await chat.locator('button[data-view="chat"]').click();
   await chat.locator('#stop-button').filter({ hasText: 'Cancel resume' }).waitFor();
   assert.equal(await chat.locator('#send-button').isDisabled(), true);
-  await chat.locator('button[data-view="activity"]').click();
-  assert.equal(await chat.locator('.resume-card').count(), 1);
+  await chat.evaluate(() => {
+    const job = window.testJobs[0];
+    job.reason = 'Held by your usage budget: daily usage is 85% used. Reset time unknown.';
+    job.events.push({ eventId: 4, type: 'waiting', text: job.reason, retryAt: job.retryAt });
+    window.testSaveJobs();
+  });
+  await chat.reload();
+  await chat.locator('button[data-view="chat"]').click();
+  await chat.locator('.message-notice').filter({ hasText: 'Usage reserve reached' }).getByText(/Checking again at/).waitFor();
   await chat.evaluate(() => {
     const job = window.testJobs[0];
     job.status = 'completed';
-    job.events.push({ eventId: 4, type: 'resumed' }, { eventId: 5, type: 'text', text: 'After the reset.' }, { eventId: 6, type: 'done' });
+    job.events.push({ eventId: 5, type: 'resumed' }, { eventId: 6, type: 'text', text: 'After the reset.' }, { eventId: 7, type: 'done' });
     window.testSaveJobs();
   });
   await chat.reload();

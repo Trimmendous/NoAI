@@ -391,8 +391,12 @@ pub fn parse(agent: &AcpAgent, request: &RunRequest, value: &Value) -> Vec<RunEv
                         }
                     }
                     match result["stopReason"].as_str().unwrap_or("") {
-                        "refusal" => events.push(RunEvent::new(request, "safeguard", Some(format!("{} declined to continue this reply.", agent.label)))),
-                        "max_tokens" => events.push(RunEvent::new(request, "notice", Some("The reply stopped at the model's length limit, so it may be cut short.".into()))),
+                        "refusal" => events.push(RunEvent::new(
+                            request,
+                            "safeguard",
+                            Some(format!("{} declined to continue this reply.", agent.label)),
+                        )),
+                        "max_tokens" => events.push(RunEvent::output_limit(request)),
                         _ => {}
                     }
                 }

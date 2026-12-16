@@ -1,0 +1,13 @@
+main { max-width: 36rem; margin-inline: auto; }
+.card { display: grid; gap: .5rem; }
+input[type="date"] {
+  width: 100%;
+  padding: .5rem;
+  margin-bottom: .5rem;
+  font: inherit;
+  color: var(--noai-ink);
+  background: var(--noai-surface);
+  border: 1px solid var(--noai-line);
+  border-radius: .5rem;
+}
+output { margin-top: .5rem; font-weight: 600; }

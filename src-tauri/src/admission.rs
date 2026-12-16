@@ -22,9 +22,16 @@ struct Pool {
     eligible_at: Option<(Instant, SystemTime)>,
 }
 
+#[derive(Debug)]
+pub struct Lease {
+    pools: Vec<usize>,
+    pub slots: Vec<std::fs::File>,
+}
+
 struct Ticket {
     id: String,
     chat: bool,
+    save_retry: Option<(Instant, String)>,
     pools: Vec<usize>,
 }
 
@@ -100,11 +107,17 @@ impl Admission {
         self.waiting.push_back(Ticket {
             id: id.into(),
             chat,
+            save_retry: None,
             pools,
         });
     }
 
     fn hold(&self, ticket: &Ticket, now: Instant) -> Option<String> {
+        if let Some((retry, reason)) = &ticket.save_retry {
+            if now < *retry {
+                return Some(reason.clone());
+            }
+        }
         let mut latest = None;
         for index in &ticket.pools {
             let pool = &self.pools[*index];
@@ -122,11 +135,14 @@ impl Admission {
         }
         latest.map(|(_, wall, name)| {
             let at: chrono::DateTime<chrono::Local> = wall.into();
-            format!("Waiting for {name} launch spacing. Eligible at {}.", at.format("%Y-%m-%d %H:%M:%S %Z"))
+            format!(
+                "Waiting for {name} launch spacing. Eligible at {}.",
+                at.format("%Y-%m-%d %H:%M:%S %Z")
+            )
         })
     }
 
-    pub fn claim(&mut self, id: &str, now: Instant) -> Result<Vec<usize>, String> {
+    pub fn claim(&mut self, id: &str, now: Instant) -> Result<Lease, String> {
         let eligible = self.waiting.iter().filter(|t| self.hold(t, now).is_none());
         let prefer_chat = self.chat_streak < 3;
         let next = eligible.min_by_key(|t| t.chat != prefer_chat);
@@ -139,6 +155,32 @@ impl Admission {
             return Err(self
                 .hold(&self.waiting[position], now)
                 .unwrap_or_else(|| "Waiting for the next launch turn.".into()));
+        }
+        let mut slots = Vec::new();
+        if let Some(directory) = self.journal.as_deref().and_then(Path::parent) {
+            for index in &self.waiting[position].pools {
+                let pool = &self.pools[*index];
+                if let Some(max) = pool.concurrency {
+                    match lock_slot(directory, &pool.name, max) {
+                        Ok(Some(file)) => slots.push(file),
+                        result => {
+                            let reason = match result {
+                                Ok(_) => format!(
+                                    "Waiting for capacity in {}. Start time unknown.",
+                                    pool.name
+                                ),
+                                Err(error) => format!(
+                                    "Cannot acquire capacity in {}: {error}. Retrying.",
+                                    pool.name
+                                ),
+                            };
+                            self.waiting[position].save_retry =
+                                Some((now + Duration::from_secs(1), reason.clone()));
+                            return Err(reason);
+                        }
+                    }
+                }
+            }
         }
         let spaced = self.waiting[position]
             .pools
@@ -161,7 +203,13 @@ impl Admission {
                     file.persist(path)?;
                     crate::platform::sync_parent_dir(path)
                 };
-                persist().map_err(|e| format!("Waiting to save launch spacing: {e}"))?;
+                if let Err(error) = persist() {
+                    let reason =
+                        format!("Cannot save launch spacing: {error}. Retrying in five seconds.");
+                    self.waiting[position].save_retry =
+                        Some((now + Duration::from_secs(5), reason.clone()));
+                    return Err(reason);
+                }
                 self.launches = launches;
             }
         }
@@ -180,18 +228,47 @@ impl Admission {
                 Some((now + spacing, wall + spacing))
             };
         }
-        Ok(ticket.pools)
+        Ok(Lease {
+            pools: ticket.pools,
+            slots,
+        })
     }
 
     pub fn cancel(&mut self, id: &str) {
         self.waiting.retain(|t| t.id != id);
     }
 
-    pub fn release(&mut self, pools: Vec<usize>) {
-        for index in pools {
+    pub fn release(&mut self, lease: Lease) {
+        for index in lease.pools {
             self.pools[index].active -= 1;
         }
     }
+}
+
+/// Stable slot files stay in place. Removing a locked file would allow a
+/// second launch to lock a different inode for the same slot.
+fn lock_slot(
+    directory: &Path,
+    name: &str,
+    max: NonZeroUsize,
+) -> std::io::Result<Option<std::fs::File>> {
+    use sha2::{Digest, Sha256};
+    let key = Sha256::digest(name.as_bytes());
+    for slot in 0..max.get() {
+        let path = directory.join(format!("admission-slot-{key:x}-{slot}"));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => continue,
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -217,6 +294,41 @@ mod tests {
     }
 
     #[test]
+    fn spacing_save_failure_yields_to_an_independent_run() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("admission-pools.json"),
+            r#"[{"name":"shared","harnesses":["a"],"spacingSeconds":60}]"#,
+        )
+        .unwrap();
+        let mut queue = Admission::open(dir.path()).unwrap();
+        let journal = dir.path().join("admission-launches.json");
+        std::fs::create_dir(&journal).unwrap();
+        let now = Instant::now();
+        queue.enqueue("chat", "a", None, true);
+        queue.enqueue("job", "b", None, false);
+        let reason = queue.claim("chat", now).unwrap_err();
+        assert!(reason.contains("Cannot save launch spacing"));
+        assert!(queue.claim("job", now).is_ok());
+        std::fs::remove_dir(&journal).unwrap();
+        assert_eq!(queue.claim("chat", now).unwrap_err(), reason);
+        let retry = now + Duration::from_secs(5);
+        assert!(queue.claim("chat", retry).is_ok());
+        queue.enqueue("next", "a", None, true);
+        assert!(queue
+            .claim("next", retry)
+            .unwrap_err()
+            .contains("Eligible at"));
+        drop(queue);
+        let mut reopened = Admission::open(dir.path()).unwrap();
+        reopened.enqueue("next", "a", None, true);
+        assert!(reopened
+            .claim("next", Instant::now())
+            .unwrap_err()
+            .contains("Eligible at"));
+    }
+
+    #[test]
     fn overlapping_waits_report_capacity_then_the_longest_spacing() {
         let mut queue = Admission {
             pools: serde_json::from_str(r#"[{"name":"short","harnesses":["a"],"spacingSeconds":2},{"name":"long","harnesses":["a"],"spacingSeconds":10,"concurrency":1}]"#).unwrap(),
@@ -226,11 +338,19 @@ mod tests {
         queue.enqueue("first", "a", None, true);
         let lease = queue.claim("first", now).unwrap();
         queue.enqueue("next", "a", None, true);
-        assert!(queue.claim("next", now).unwrap_err().contains("Start time unknown"));
+        assert!(queue
+            .claim("next", now)
+            .unwrap_err()
+            .contains("Start time unknown"));
         queue.release(lease);
         let reason = queue.claim("next", now).unwrap_err();
         assert!(reason.contains("long launch spacing. Eligible at"));
-        assert_eq!(reason, queue.claim("next", now + Duration::from_secs(4)).unwrap_err());
+        assert_eq!(
+            reason,
+            queue
+                .claim("next", now + Duration::from_secs(4))
+                .unwrap_err()
+        );
     }
 
     #[test]
@@ -260,7 +380,10 @@ mod tests {
         assert!(q.claim("two", now).unwrap_err().contains("capacity"));
         assert!(q.claim("three", now).is_ok());
         q.release(first);
-        assert!(q.claim("two", now).unwrap_err().contains("model launch spacing"));
+        assert!(q
+            .claim("two", now)
+            .unwrap_err()
+            .contains("model launch spacing"));
         assert!(q.claim("two", now + Duration::from_secs(5)).is_ok());
     }
 }

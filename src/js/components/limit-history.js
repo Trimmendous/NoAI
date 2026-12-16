@@ -10,9 +10,6 @@ const svg = (tag, attrs = {}) => {
 const compact = value => Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(Math.round(value));
 const fullNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const when = at => new Date(at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const HOUR = 3600;
-const DAY = 24 * HOUR;
-const RANGES = [['1 hr', HOUR], ['24 hr', DAY], ['7 days', 7 * DAY], ['30 days', 30 * DAY], ['All time', Infinity]];
 const SERIES = [['capacity', 'Max capacity'], ['used', 'Tokens used']];
 
 function axisText(x, y, text, anchor = 'start') {
@@ -37,7 +34,7 @@ function lineChart(segments, from, now, visible, bucket, onSelect) {
     const pos = y(value);
     chart.append(svg('line', { x1: left, x2: right, y1: pos, y2: pos, class: value ? 'limit-history-grid' : 'limit-history-base' }), axisText(left - 6, pos + 4, compact(value), 'end'));
   }
-  chart.append(axisText(left, height - 5, when(from)), axisText(right, height - 5, 'Now', 'end'));
+  chart.append(axisText(left, height - 5, when(from)), axisText(right, height - 5, now >= Date.now() / 1000 - 120 ? 'Now' : when(now), 'end'));
   for (const [key] of SERIES) {
     if (!visible[key]) continue;
     for (const segment of segments) {
@@ -151,18 +148,12 @@ function table(segments, bucket) {
 }
 
 export function initLimitHistory(container) {
-  let history = {}, rows = [], now = 0, range = 2;
+  // The Dashboard's time frame (`since`…`until`, null = all time / now) and the plans switched on.
+  let history = {}, rows = [], now = 0, since = null, until = null, harness = '', providers = [];
   const visible = { capacity: true, used: true };
   const heading = element('div', 'plans-head limit-history-head');
   heading.append(element('h3', '', 'Limit history'), element('p', '', 'Tokens used accumulate within each quota window. Dashed capacity is estimated from recorded usage and the provider’s used percentage. Select a point to see its values.'));
   const controls = element('div', 'limit-history-controls');
-  const rangeLabel = element('label', '', 'Time range');
-  const selector = element('select', 'ui-popup');
-  RANGES.forEach(([label], index) => selector.append(new Option(label, index)));
-  selector.value = String(range);
-  selector.addEventListener('change', () => { range = Number(selector.value); draw(); });
-  rangeLabel.append(selector);
-  controls.append(rangeLabel);
   for (const [key, title] of SERIES) {
     const label = element('label', '');
     const toggle = element('input');
@@ -187,7 +178,7 @@ export function initLimitHistory(container) {
   close.addEventListener('click', () => dialog.close());
   let selectedPlot;
   dialog.addEventListener('close', () => {
-    (selectedPlot?.isConnected ? selectedPlot : selector).focus({ preventScroll: true });
+    if (selectedPlot?.isConnected) selectedPlot.focus({ preventScroll: true });
   });
   const actions = element('div', 'dialog-actions');
   actions.append(close);
@@ -213,18 +204,19 @@ export function initLimitHistory(container) {
   }
 
   function draw() {
-    const entries = Object.values(history).filter(entry => entry.bucket ? entry.unit === 'tokens' && /bucket/i.test(entry.label) && entry.levels?.length : entry.cycles?.length || entry.current);
+    const entries = Object.values(history).filter(entry => providers.includes(entry.provider) && (!harness || entry.provider === harness)
+      && (entry.bucket ? entry.unit === 'tokens' && /bucket/i.test(entry.label) && entry.levels?.length : entry.cycles?.length || entry.current));
     container.hidden = !entries.length;
     grid.replaceChildren();
-    if (!entries.length) return;
-    const duration = RANGES[range][1];
+    if (container.hidden) return;
+    const end = until == null ? now : Math.min(until, now);
     const earliest = entries.reduce((first, entry) => Math.min(first,
       entry.levels?.[0]?.at ?? Infinity, entry.cycles?.[0]?.start ?? entry.cycles?.[0]?.end ?? Infinity,
-      entry.current?.start ?? Infinity), now - 1);
-    const from = Number.isFinite(duration) ? now - duration : earliest;
+      entry.current?.start ?? Infinity), end - 1);
+    const from = since ?? earliest;
     entries.sort((a, b) => a.providerLabel.localeCompare(b.providerLabel) || (a.windowSeconds || Infinity) - (b.windowSeconds || Infinity));
     for (const entry of entries) {
-      const segments = limitTimeline(entry, rows, from, now).filter(segment => segment.points.length);
+      const segments = limitTimeline(entry, rows, from, end).filter(segment => segment.points.length);
       const card = element('article', 'limit-history-card');
       const title = element('h4', '');
       title.append(element('span', '', entry.providerLabel), element('span', 'limit-history-limit', entry.label));
@@ -239,7 +231,7 @@ export function initLimitHistory(container) {
           `${when(point.at)} · Max capacity ${valueText(point.capacity, last.capacityEstimated)} · ${usedLabel} ${valueText(point.used)}`));
         const anyVisible = segments.some(segment => segment.points.some(point =>
           SERIES.some(([key]) => visible[key] && point[key] != null)));
-        if (anyVisible) card.append(lineChart(segments, from, now, visible, entry.bucket, (selection, plot) => openPoint(entry, selection, plot)));
+        if (anyVisible) card.append(lineChart(segments, from, end, visible, entry.bucket, (selection, plot) => openPoint(entry, selection, plot)));
         else card.append(element('p', 'limit-history-summary', visible.capacity || visible.used ? 'Selected data is unavailable.' : 'Turn on a line to show it.'));
         card.append(table(segments, entry.bucket));
       }
@@ -253,5 +245,16 @@ export function initLimitHistory(container) {
     now = time;
     draw();
   }
-  return { render };
+  /** The Dashboard's time frame and agent filter, and which plans' history to show. */
+  function configure(options) {
+    const key = () => JSON.stringify([since, until, harness, providers]);
+    const before = key();
+    if ('since' in options) since = options.since ?? null;
+    if ('until' in options) until = options.until ?? null;
+    if ('harness' in options) harness = options.harness || '';
+    if ('providers' in options) providers = [...(options.providers || [])];
+    if (before === key()) return;
+    if (now) draw(); else container.hidden = true;
+  }
+  return { render, configure };
 }

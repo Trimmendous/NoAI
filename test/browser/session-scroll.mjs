@@ -11,7 +11,7 @@ try {
     const now = Math.floor(Date.now() / 1000);
     // Enough messages that the conversation starts below the fold.
     const messages = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `Message ${i} `.repeat(30) }));
-    window.__TAURI__ = { event: { listen: async () => () => {} }, core: { invoke: async (command) => {
+    window.__TAURI__ = { event: { listen: async () => () => {} }, core: { invoke: async (command) => { if (command === 'get_tour') return { seen: true };
       switch (command) {
         case 'load_workspace': return null;
         case 'runtime_status': return { platform: 'linux', harnesses: [] };

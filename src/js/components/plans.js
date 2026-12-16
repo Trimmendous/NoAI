@@ -1,5 +1,5 @@
 import { recordSamples, planPaces, firstLimit } from '../core/pace.js';
-import { recordCycles } from '../core/limit-history.js';
+import { recordCycles, limitTracking, limitHistoryPlans, toggleLimitHistoryPlan } from '../core/limit-history.js';
 import { element } from './dom.js';
 import { agentTile, relativeTime } from './ui.js';
 
@@ -48,7 +48,33 @@ export function usedText(window) {
     : `${Math.round(window.usedPercent)}% used`;
 }
 
-export function initPlans(container, { onReset, openAccounts }) {
+// The tick runs every second: only touch the page when something changed, so
+// nothing repaints (or flickers under the blurred toolbar) for no reason.
+function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+function setAttr(node, name, value) { if (node.getAttribute(name) !== value) node.setAttribute(name, value); }
+
+/** A plan card's limit history switch: a small chart glyph that tints when its history shows. */
+function historyToggle(snapshot, onToggle) {
+  const button = element('button', 'plans-history-toggle');
+  button.type = 'button';
+  const glyph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  glyph.setAttribute('viewBox', '0 0 24 24'); glyph.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M4 19h16M6 15l4-4 3 3 5-6');
+  glyph.append(path);
+  button.append(glyph);
+  const sync = () => {
+    const on = limitHistoryPlans().includes(snapshot.id);
+    button.setAttribute('aria-pressed', String(on));
+    button.setAttribute('aria-label', `${snapshot.label} limit history`);
+    button.title = on ? `Hide ${snapshot.label}’s limit history` : `Show ${snapshot.label}’s limit history below. It’s recorded in the background either way.`;
+  };
+  button.addEventListener('click', () => { toggleLimitHistoryPlan(snapshot.id); sync(); onToggle(); });
+  sync();
+  return button;
+}
+
+export function initPlans(container, { onReset, openAccounts, onHistoryToggle = () => {} }) {
   let snapshots = [], timer = null, resetAsked = new Set();
 
   function render(list = snapshots) {
@@ -59,10 +85,12 @@ export function initPlans(container, { onReset, openAccounts }) {
     const plans = snapshots.filter(snapshot => snapshot.windows?.some(window => window.usedPercent != null || window.resetsAt));
     const head = element('div', 'plans-head');
     head.append(element('h3', '', 'Your plans'));
+    const tools = element('div', 'plans-head-tools');
     const more = element('button', 'text-button', 'Accounts');
     more.type = 'button';
     more.addEventListener('click', openAccounts);
-    head.append(more);
+    tools.append(more);
+    head.append(tools);
     if (!plans.length) {
       container.replaceChildren(head, element('p', 'plans-empty', 'No subscriptions detected yet. Sign in to Claude Code or Codex, and their usage limits appear here with live countdowns.'));
       stop();
@@ -77,6 +105,7 @@ export function initPlans(container, { onReset, openAccounts }) {
       copy.append(element('strong', '', snapshot.label), element('span', '', snapshot.plan || ''));
       if (snapshot.fetchedAt) top.title = `Updated ${relativeTime(snapshot.fetchedAt).toLowerCase()}`;
       top.append(agentTile(snapshot.id, snapshot.label, 'is-small'), copy);
+      if (limitTracking()) top.append(historyToggle(snapshot, onHistoryToggle));
       card.dataset.provider = snapshot.id;
       // The limit you'll hit first at this pace (filled in by tick).
       card.append(top, element('p', 'plan-headline'));
@@ -119,8 +148,8 @@ export function initPlans(container, { onReset, openAccounts }) {
       paces.set(card, list);
       const first = firstLimit(snapshot, list);
       const headline = card.querySelector('.plan-headline');
-      headline.textContent = first ? `At this pace your ${first.label.replace(/ limit$/i, '').toLowerCase()} limit runs out first, in ${duration(first.runsOutIn)}` : list.some(item => item.basis) ? 'On pace to stay within your limits' : '';
-      headline.classList.toggle('is-warn', !!first);
+      setText(headline, first ? `At this pace your ${first.label.replace(/ limit$/i, '').toLowerCase()} limit runs out first, in ${duration(first.runsOutIn)}` : list.some(item => item.basis) ? 'On pace to stay within your limits' : '');
+      if (headline.classList.contains('is-warn') !== !!first) headline.classList.toggle('is-warn', !!first);
     }
     for (const row of container.querySelectorAll('.plan-window')) {
       const smart = paces.get(row.closest('.plan-card'))?.[Number(row.dataset.index)];
@@ -129,35 +158,40 @@ export function initPlans(container, { onReset, openAccounts }) {
       const expired = row.dataset.expired === '1' || (window.resetsAt && window.resetsAt <= now);
       if (expired) { window.usedPercent = window.usedPercent == null ? null : 0; window.resetsAt = null; }
       const usedNode = row.querySelector('.plan-used');
-      if (expired && usedNode && window.usedPercent === 0) usedNode.textContent = '0% used';
+      if (expired && usedNode && window.usedPercent === 0) setText(usedNode, '0% used');
       const pace = windowPace(window, now);
       const level = pace.used >= 90 ? 'is-bad' : pace.used >= 75 ? 'is-warn' : '';
-      row.className = `plan-window ${level}`;
-      row.querySelector('.plan-meter-fill').style.setProperty('width', `${pace.used}%`);
+      setAttr(row, 'class', `plan-window${level ? ` ${level}` : ''}`);
+      const fill = row.querySelector('.plan-meter-fill');
+      if (fill.style.width !== `${pace.used}%`) fill.style.setProperty('width', `${pace.used}%`);
       const mark = row.querySelector('.plan-meter-time');
-      mark.hidden = pace.elapsed === null;
-      if (pace.elapsed !== null) mark.style.setProperty('left', `${pace.elapsed * 100}%`);
+      if (mark.hidden !== (pace.elapsed === null)) mark.hidden = pace.elapsed === null;
+      // The time marker moves in 0.1% steps, so it isn't restyled every second.
+      const left = pace.elapsed === null ? '' : `${Math.round(pace.elapsed * 1000) / 10}%`;
+      if (left && mark.style.left !== left) mark.style.setProperty('left', left);
       const countdownNode = row.querySelector('.plan-countdown');
       if (expired) {
-        countdownNode.textContent = 'Reset · starts again with your next use';
+        setText(countdownNode, 'Reset · starts again with your next use');
         const key = `${row.dataset.resetsAt}`;
         if (row.dataset.resetsAt && !resetAsked.has(key)) { resetAsked.add(key); onReset(); }
-      } else if (pace.left === null) countdownNode.textContent = 'Reset not reported';
+      } else if (pace.left === null) setText(countdownNode, 'Reset not reported');
       else if (pace.left <= 0) {
-        countdownNode.textContent = 'Resetting now…';
+        setText(countdownNode, 'Resetting now…');
         const key = `${row.dataset.resetsAt}`;
         if (!resetAsked.has(key)) { resetAsked.add(key); onReset(); }
-      } else countdownNode.textContent = `Resets in ${countdown(pace.left)}`;
+      } else setText(countdownNode, `Resets in ${countdown(pace.left)}`);
       // Only speak up when the limit would run out before it resets; the marker shows the rest.
       const paceNode = row.querySelector('.plan-pace');
       const runsOutIn = expired ? null : smart ? smart.runsOutIn : pace.runsOutIn;
-      paceNode.textContent = runsOutIn != null ? `Runs out in ${duration(runsOutIn)}` : '';
-      paceNode.title = runsOutIn != null ? [
+      setText(paceNode, runsOutIn != null ? `Runs out in ${duration(runsOutIn)}` : '');
+      const paceTitle = runsOutIn != null ? [
         `At this pace it runs out ${duration(pace.left - runsOutIn)} before the reset`,
         smart?.basis === 'recent' ? 'Based on your last few hours of use' : 'Based on your average use in this window so far',
         smart?.cappedBy ? `Limited by the ${smart.cappedBy.replace(/ limit$/i, '').toLowerCase()} limit, which pauses you when it's full` : '',
       ].filter(Boolean).join('\n') : '';
-      row.title = pace.elapsed !== null ? `${Math.round(pace.elapsed * 100)}% of the window has passed` : '';
+      if (paceNode.title !== paceTitle) paceNode.title = paceTitle;
+      const rowTitle = pace.elapsed !== null ? `${Math.round(pace.elapsed * 100)}% of the window has passed` : '';
+      if (row.title !== rowTitle) row.title = rowTitle;
     }
   }
   function start() { if (!timer) timer = setInterval(() => { if (!document.hidden && container.isConnected && container.offsetParent !== null) tick(); }, 1000); }

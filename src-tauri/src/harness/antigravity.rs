@@ -201,6 +201,18 @@ impl Harness for Antigravity {
             .then(|| "Antigravity’s auto mode isn’t available for this account, so this run used its default mode: anything that needs approval was refused. Choose Edit files, no commands to let it edit without asking.".into())
     }
 
+    fn quota_on_model(&self, message: &str, model: &str) -> bool {
+        let lower = message.to_ascii_lowercase();
+        lower.contains("quota on this model")
+            || lower.find(" is out of quota until ").is_some_and(|end| {
+                let mut words = message[..end].split_whitespace().rev();
+                words.next() == Some(model)
+                    && words
+                        .next()
+                        .is_some_and(|word| word.eq_ignore_ascii_case("model"))
+            })
+    }
+
     fn limit_reset(&self, message: &str, now: u64) -> Option<u64> {
         let lower = message.to_ascii_lowercase();
         if let Some(at) = until_time(message) {
@@ -1107,6 +1119,10 @@ mod tests {
 
     #[test]
     fn quota_message_with_a_time_resets_then() {
+        let message = "Model x is out of quota until 2026-12-07T00:59:31Z";
+        assert!(Antigravity.quota_on_model(message, "x"));
+        assert!(!Antigravity.quota_on_model(message, "other"));
+        assert!(!Antigravity.quota_on_model("Account x is out of quota until tomorrow", "x"));
         let at = until_time(
             "model gemini-4-hydrogen-high is out of quota until 2026-12-07T00:59:31Z; pick another",
         )

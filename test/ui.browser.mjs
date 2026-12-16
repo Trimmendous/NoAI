@@ -18,7 +18,7 @@ await page.addInitScript(()=>{
  const tasks=Array.from({length:13},(_,i)=>({id:`task-${i}`,title:`Example maintenance ${i}`,prompt:'Review the example project and explain the changes.',harness:'codex',model:'Example Model A',projectPath:'/example/project',status:'completed',createdAt:now-86400,permissions:'workspace-network',autoResume:true,lastRunId:`job-${i}-0`}));
  const runs=id=>Array.from({length:2},(_,i)=>({taskId:id,runId:`job-${id.split('-')[1]}-${i}`,harness:'codex',model:'Example Model A',projectPath:'/example/project',startedAt:now-86400*(i+1),finishedAt:now-86400*(i+1)+3600,status:i?'failed':'completed',events:[{type:'usage',at:now-86400*(i+1)+3500,eventId:0,usage:{kind:'tokens',scope:'turn',inputTokens:120000,cacheReadTokens:90000,outputTokens:9000}},...Array.from({length:55},(_,n)=>({type:n%4===0?'thinking':n%4===1?'activity':'text',at:now-86400*(i+1)+n*10,eventId:n+1,text:n%4===1?'Read':`Synthetic ${n%4===0?'recorded thinking':'assistant response'} ${n}. This is an example explanation for layout testing.\n\nThe preview uses invented fixture content, not private history.`}))]}));
  window.__fixture={metricsCalls:0};
- window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
+ window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{ if (command === 'get_tour') return { seen: true };
   switch(command){
    case 'load_workspace':return null;
    case 'runtime_status':return {platform:'linux',harnesses:[{ id: 'codex', label: 'Codex', installed: true, version: 'fixture', bypassDescription: 'Skip tool approvals and the Codex sandbox.', permissions: [{ id: 'workspace-network', label: 'Project + network', description: 'Fixture' }, { id: 'workspace-write', label: 'Project only · offline', description: 'Fixture' }, { id: 'read-only', label: 'Read only', description: 'Fixture' }, { id: 'provider-default', label: 'Existing CLI settings', description: 'Fixture' }] }]};
@@ -47,7 +47,7 @@ try {
  await page.waitForFunction(()=>document.querySelector('#metrics-chart svg'));
  assert.ok(await page.locator('#view-home').isVisible());
  const calls=await page.evaluate(()=>window.__fixture.metricsCalls);
- for(const range of ['24h','30d','all','7d'])await page.selectOption('#metrics-range',range);
+ for(const range of ['24h','30d','all','7d'])await page.locator(`input[name="metrics-range"][value="${range}"]`).check({force:true});
  await page.selectOption('#metrics-style','line');assert.equal(await page.locator('#metrics-chart polyline').count(),3);
  await page.selectOption('#metrics-style','bar');assert.ok(await page.locator('#metrics-chart rect').count()>0);
  assert.equal(await page.evaluate(()=>window.__fixture.metricsCalls),calls,'Chart controls must not rescan history');

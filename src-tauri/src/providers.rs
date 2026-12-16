@@ -197,8 +197,22 @@ pub async fn refresh_timed_limit_reset(harness: &str, now_epoch: u64) -> Option<
         .await
 }
 
+/// Every account's usage, or only `provider`'s (the Refresh button on one
+/// account card), so one check doesn't wait on every other agent.
 #[tauri::command]
-pub async fn get_provider_usage() -> Vec<ProviderUsageSnapshot> {
+pub async fn get_provider_usage(provider: Option<String>) -> Vec<ProviderUsageSnapshot> {
+    if let Some(id) = provider.as_deref() {
+        let mut snapshots = match crate::harness::get(id) {
+            Some(agent) => vec![agent.usage().await],
+            None if id == "openrouter" => vec![openrouter_usage().await],
+            None => Vec::new(),
+        };
+        expire_windows(&mut snapshots, now());
+        for snapshot in &mut snapshots {
+            snapshot.account_label = None;
+        }
+        return snapshots;
+    }
     let agents: Vec<_> = crate::harness::all()
         .iter()
         .map(|agent| tokio::spawn(agent.usage()))

@@ -43,3 +43,32 @@
 .digest-output .markdown h3:first-child { margin-top: 0; font-size: 24px; }
 .digest-output .markdown h4 { padding-top: 16px; border-top: 1px solid var(--line); }
 .digest-output .markdown h3 + p { color: var(--ink-soft); font-size: 15px; }
+
+/* Syntax colours (core/highlight.js). Code blocks, tool commands and inputs everywhere. */
+.tok-keyword, .tok-tag { color: var(--syntax-keyword); font-weight: 600; }
+.tok-string { color: var(--syntax-string); }
+.tok-comment { color: var(--syntax-comment); font-style: italic; }
+.tok-number { color: var(--syntax-number); }
+.tok-function { color: var(--syntax-function); font-weight: 600; }
+.tok-type { color: var(--syntax-type); }
+.tok-variable { color: var(--syntax-variable); }
+.tok-attr { color: var(--syntax-attr); }
+.tok-operator { color: var(--syntax-operator); }
+.tok-meta { color: var(--syntax-variable); }
+.tok-added { display: inline; color: var(--syntax-added); background: var(--syntax-added-bg); }
+.tok-removed { display: inline; color: var(--syntax-removed); background: var(--syntax-removed-bg); }
+.code-io code { padding: 0; background: none; font: inherit; }
+
+/* Copy one part of a reply: a small button in the block's top-right corner, shown on hover. */
+.has-block-copy { position: relative; }
+.block-copy { position: absolute; top: -3px; right: -3px; display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; color: var(--ink-soft); background: var(--surface); box-shadow: var(--card-shadow); opacity: 0; transition: opacity .12s var(--ease), background-color .12s var(--ease); }
+.block-copy svg { width: 15px; height: 15px; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.block-copy .block-copy-check { display: none; }
+.block-copy.is-copied { color: var(--success); opacity: 1; }
+.block-copy.is-copied path:not(.block-copy-check) { display: none; }
+.block-copy.is-copied .block-copy-check { display: inline; }
+.has-block-copy:hover > .block-copy, .block-copy:focus-visible { opacity: 1; }
+.block-copy:hover { color: var(--ink); }
+.block-copy:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.has-block-copy:hover { border-radius: 4px; background: color-mix(in srgb, var(--fill) 55%, transparent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--fill) 55%, transparent); }
+@media (hover: none) { .block-copy { opacity: .6; } }

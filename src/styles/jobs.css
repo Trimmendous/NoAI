@@ -198,3 +198,7 @@
 .job-tools { margin-top: 12px; }
 .job-pager { margin-top: 14px; }
 
+
+/* A job with a result you haven't opened yet. */
+.job-unseen-dot { display: inline-block; width: 8px; height: 8px; margin-inline-end: 7px; border-radius: var(--radius-pill); background: var(--accent); vertical-align: 1px; }
+.job-mark-seen { margin-inline-start: auto; }

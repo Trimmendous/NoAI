@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Markdown Table</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="page.css">
+  <script defer src="../_sdk/noai.js"></script>
+  <script defer src="page.js"></script>
+</head>
+<body><main>
+  <h1>Markdown Table</h1>
+  <p id="hint">Paste tab-separated cells with column headings in the first row. Use one line per row.</p>
+  <label for="source">Spreadsheet rows</label>
+  <textarea id="source" rows="6" aria-describedby="hint" spellcheck="false"></textarea>
+  <label for="result">Markdown table</label>
+  <textarea id="result" rows="7" readonly spellcheck="false"></textarea>
+  <button id="select" type="button" disabled>Select table for copying</button>
+  <p id="status" role="status"></p>
+</main></body>
+</html>

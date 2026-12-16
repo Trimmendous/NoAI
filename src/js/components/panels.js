@@ -1,10 +1,9 @@
-import { element, basename, timeLabel } from './dom.js';
+import { element, timeLabel } from './dom.js';
 import { buildProviderCards } from '../services/providers.js';
-import { getHarness } from '../core/catalog.js';
 import { countdown } from './jobs.js';
 import { duration, windowPace } from './plans.js';
 import { recordSamples, planPaces, firstLimit } from '../core/pace.js';
-import { agentTile, group, icon, pill, row, tile } from './ui.js';
+import { agentTile, group, icon, pill, row } from './ui.js';
 
 /** "Resets in 2h 5m" when soon, otherwise "Resets Tue 9:00 PM". */
 function resetLabel(at) {
@@ -158,6 +157,23 @@ function usageBars(windows, detail, snapshot = null) {
   return list;
 }
 
+/** A round refresh icon that checks just this account; it spins while checking. */
+function refreshButton(provider, refresh, busy) {
+  const button = element('button', `icon-button account-refresh${busy ? ' is-busy' : ''}`);
+  button.type = 'button';
+  button.disabled = busy;
+  button.title = busy ? `Checking ${provider.label}…` : `Check ${provider.label} again`;
+  button.setAttribute('aria-label', button.title);
+  const glyph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  glyph.setAttribute('viewBox', '0 0 24 24'); glyph.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5');
+  glyph.append(path);
+  button.append(glyph);
+  button.addEventListener('click', event => { event.stopPropagation(); void refresh(provider.id); });
+  return button;
+}
+
 /** The "Account" button that opens how to check, change, configure or sign out. */
 function accountButton(provider, snapshot, openAccount) {
   const button = element('button', 'text-button plan-button', 'Account');
@@ -167,7 +183,7 @@ function accountButton(provider, snapshot, openAccount) {
   return button;
 }
 
-export function renderAccounts(container, runtime, native, snapshots = [], manualPlans = {}, editPlan = () => {}, gates = {}, changeGate = () => {}, openSetup = () => {}, openAccount = () => {}, releases = new Map(), openRelease = () => {}, updateCli = () => {}, updatingClis = new Set()) {
+export function renderAccounts(container, runtime, native, snapshots = [], manualPlans = {}, editPlan = () => {}, gates = {}, changeGate = () => {}, openSetup = () => {}, openAccount = () => {}, releases = new Map(), openRelease = () => {}, updateCli = () => {}, updatingClis = new Set(), refreshAccount = null, refreshing = new Set()) {
   const fragment = document.createDocumentFragment();
   const panels = element('div', 'account-panels');
   const others = [];
@@ -185,7 +201,7 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
     // Installed agents always get a card at the top, even when they report no limits.
     if (!available && !snapshot?.windows?.length && !(native && ready)) {
       const note = gateNote(gates[provider.harness]);
-      const item = row({ leading: agentTile(provider.id, provider.label), title: provider.version ? `${provider.label} · ${provider.version}` : provider.label, subtitle: [plan || snapshot?.detail || (native ? (ready ? 'Installed · usage not reported by this agent' : 'Not installed on this computer') : 'Open the desktop app to check this account'), note?.textContent].filter(Boolean).join(' · '), trailing: [gate, statusBadge(status, snapshot, provider.label, openSetup), accountButton(provider, snapshot, openAccount), planButton] });
+      const item = row({ leading: agentTile(provider.id, provider.label), title: provider.version ? `${provider.label} · ${provider.version}` : provider.label, subtitle: [plan || snapshot?.detail || (native ? (ready ? 'Installed · usage not reported by this agent' : 'Not installed on this computer') : 'Open the desktop app to check this account'), note?.textContent].filter(Boolean).join(' · '), trailing: [gate, statusBadge(status, snapshot, provider.label, openSetup), refreshAccount && ready ? refreshButton(provider, refreshAccount, refreshing.has(provider.id)) : null, accountButton(provider, snapshot, openAccount), planButton] });
       item.classList.add('account-card');
       others.push(item);
       continue;
@@ -205,7 +221,7 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
       ...(native && ready ? [{ label: light === 'go' ? 'Stop jobs' : 'Go now', run: () => changeGate(provider.harness, light === 'go' ? 'stop' : 'go') }] : []),
       { label: 'Change name…', run: () => editPlan(provider.id, provider.label) },
     ];
-    header.append(agentTile(provider.id, provider.label, 'is-large'), name, snapshot?.setup ? statusBadge(status, snapshot, provider.label, openSetup) : statusDot(status, native && ready ? light : null, gates[provider.harness]), moreMenu(provider.label, menu));
+    header.append(agentTile(provider.id, provider.label, 'is-large'), name, snapshot?.setup ? statusBadge(status, snapshot, provider.label, openSetup) : statusDot(status, native && ready ? light : null, gates[provider.harness]), ...(refreshAccount ? [refreshButton(provider, refreshAccount, refreshing.has(provider.id))] : []), moreMenu(provider.label, menu));
     card.append(header);
     const release = ready && releases.get(provider.harness);
     if (release) {
@@ -244,32 +260,5 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
   fragment.append(element('p', 'ui-footnote', native
     ? 'Noai reuses each CLI’s own sign-in. Quotas that a provider doesn’t report are never estimated. Go / Wait / Stop: when an agent hits a limit, its jobs wait for the reset (or stop if no reset time is given) instead of failing one after another.'
     : 'Browser preview · Open the Noai desktop app to detect your installed coding agents.'));
-  container.replaceChildren(fragment);
-}
-
-export function renderActivity(container, workspace, liveActivities) {
-  const entries = workspace.conversations.flatMap(conversation => conversation.messages.filter(message => message.role === 'user' || message.role === 'system').map(message => ({ id: message.id, text: message.content, at: message.createdAt, title: conversation.title, project: basename(conversation.projectPath), harness: conversation.harness, role: message.role })));
-  entries.push(...liveActivities);
-  entries.sort((a, b) => b.at.localeCompare(a.at));
-  if (!entries.length) {
-    const empty = element('div', 'scheduled-empty-state');
-    empty.append(tile('chat', 'var(--tile-activity)', 'is-large'), element('h3', '', 'Nothing in motion yet'), element('p', '', 'Your prompts and agent activity will show up here.'));
-    container.replaceChildren(empty);
-    return;
-  }
-  // Group by day, newest first, like Notification Center.
-  const days = new Map();
-  for (const entry of entries.slice(0, 100)) {
-    const date = new Date(entry.at);
-    const today = new Date(); const yesterday = new Date(Date.now() - 86400000);
-    const key = date.toDateString() === today.toDateString() ? 'Today' : date.toDateString() === yesterday.toDateString() ? 'Yesterday' : date.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
-    if (!days.has(key)) days.set(key, []);
-    const label = getHarness(entry.harness)?.label;
-    const item = row({ leading: entry.role === 'system' ? tile('alert', 'var(--tile-settings)') : label ? agentTile(entry.harness, label) : tile('chat', 'var(--tile-activity)'), title: entry.title || 'Agent activity', subtitle: entry.text || '', trailing: [timeLabel(entry.at)] });
-    item.classList.add('activity-row');
-    days.get(key).push(item);
-  }
-  const fragment = document.createDocumentFragment();
-  for (const [day, rows] of days) fragment.append(group(day, rows));
   container.replaceChildren(fragment);
 }

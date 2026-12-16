@@ -142,8 +142,9 @@ fn enforce_off_hours(engine: &Arc<Engine>, now: u64) {
         .0
         .lock()
         .unwrap()
-        .keys()
-        .cloned()
+        .iter()
+        .filter(|(_, run)| run.pid.is_some())
+        .map(|(id, _)| id.clone())
         .collect();
     for run_id in running {
         let Some(task) = engine.scheduled_tasks.task_for_run(&run_id) else {
@@ -168,7 +169,7 @@ pub async fn start_run(engine: Arc<Engine>, mut request: RunRequest) -> Result<(
         crate::projects::ensure_project_path(Some(request.project_path.clone()), &engine.home)?;
     let mut cancel_rx = reserve_run(&engine, &request, None)?;
     // Chats aren't held (you're here to decide), but you hear about a red or amber light.
-    if let Some(warning) = gate_warning(&engine, &request.harness) {
+    if let Some(warning) = gate_warning(&engine, &request.harness, request.model.as_deref()) {
         engine.emit_run(RunEvent::new(&request, "notice", Some(warning)));
     }
     let fingerprint = if request.auto_resume {
@@ -184,7 +185,7 @@ pub async fn start_run(engine: Arc<Engine>, mut request: RunRequest) -> Result<(
     } else {
         None
     };
-    launch_reserved(engine, request, None, None, fingerprint, cancel_rx)
+    launch_reserved(engine, request, None, None, fingerprint, cancel_rx, false)
 }
 
 fn start_run_impl(
@@ -225,6 +226,20 @@ fn start_run_impl(
         return Err(crate::scheduled_tasks::AUTOMATIC_APPROVAL_REQUIRED.into());
     }
     let cancel_rx = reserve_run(&engine, &request, resume_job_id.as_deref())?;
+    let recovered = if scheduled_run_id.is_some() && resume_job_id.is_none() {
+        match engine
+            .scheduled_tasks
+            .queue_launch(&request, start_fingerprint.clone())
+        {
+            Ok(recovered) => recovered,
+            Err(error) => {
+                engine.active_runs.0.lock().unwrap().remove(&request.run_id);
+                return Err(error);
+            }
+        }
+    } else {
+        false
+    };
     launch_reserved(
         engine.clone(),
         request,
@@ -232,6 +247,7 @@ fn start_run_impl(
         scheduled_run_id,
         start_fingerprint,
         cancel_rx,
+        recovered,
     )
 }
 
@@ -287,6 +303,7 @@ fn launch_reserved(
     scheduled_run_id: Option<String>,
     start_fingerprint: Option<String>,
     mut cancel_rx: oneshot::Receiver<()>,
+    recovered: bool,
 ) -> Result<(), String> {
     let chat = scheduled_run_id.is_none() && resume_job_id.is_none();
     engine.admission.lock().unwrap().enqueue(
@@ -303,18 +320,62 @@ fn launch_reserved(
                 .task_for_run(&run_id)
                 .map(|_| run_id.clone())
         });
+        let off_hours_only = engine
+            .scheduled_tasks
+            .task_for_run(&run_id)
+            .is_some_and(|task| task.off_hours_only);
+        let mut chat_saved = chat && recovered;
+        let mut save_error = None;
         let mut announced = None;
         let mut enqueued = true;
+        let mut reset_check_at = 0;
+        let mut provider_hold = None;
         let mut budget_wait: Option<(Option<u8>, u64, String)> = None;
         let lease = loop {
-            let gate = actual_scheduled_id
-                .as_ref()
-                .and_then(|_| gate_hold(&engine, &request.harness));
-            let hold = if gate.is_none() && actual_scheduled_id.is_some() && announced.is_some() {
+            let gate = (!chat)
+                .then(|| gate_hold(&engine, &request.harness, request.model.as_deref()))
+                .flatten()
+                .or_else(|| {
+                    if off_hours_only {
+                        let window = engine.scheduled_tasks.automation().off_hours;
+                        let now = scheduler::now_epoch();
+                        if !window.allows(now) {
+                            let opens = window.next_start(now);
+                            return Some((
+                                opens,
+                                format!(
+                                    "Waiting for off hours. The window opens{}.",
+                                    clock_text(opens)
+                                ),
+                            ));
+                        }
+                    }
+                    None
+                });
+            let hold = if gate.is_none()
+                && actual_scheduled_id.is_some()
+                && (recovered || announced.is_some())
+            {
+                let now = scheduler::now_epoch();
+                if now >= reset_check_at {
+                    provider_hold = tokio::select! {
+                        biased;
+                        _ = &mut cancel_rx => {
+                            engine.admission.lock().unwrap().cancel(&run_id);
+                            break None;
+                        }
+                        reading = explicit_reset_hold(&request.harness) => reading,
+                    };
+                    reset_check_at = provider_hold
+                        .as_ref()
+                        .map_or(now + 120, |(until, _)| *until);
+                }
                 let reserve = engine.scheduled_tasks.automation().reserve_percent;
-                if !budget_wait.as_ref().is_some_and(|(setting, until, _)| {
-                    *setting == reserve && *until > scheduler::now_epoch()
-                }) {
+                if provider_hold.is_none()
+                    && !budget_wait.as_ref().is_some_and(|(setting, until, _)| {
+                        *setting == reserve && *until > scheduler::now_epoch()
+                    })
+                {
                     let reading = tokio::select! {
                         biased;
                         _ = &mut cancel_rx => {
@@ -325,9 +386,13 @@ fn launch_reserved(
                     };
                     budget_wait = reading.map(|(until, reason)| (reserve, until, reason));
                 }
-                gate_hold(&engine, &request.harness).or_else(|| {
-                    budget_wait.as_ref().map(|(_, until, reason)| (*until, reason.clone()))
-                })
+                gate_hold(&engine, &request.harness, request.model.as_deref())
+                    .or_else(|| provider_hold.clone())
+                    .or_else(|| {
+                        budget_wait
+                            .as_ref()
+                            .map(|(_, until, reason)| (*until, reason.clone()))
+                    })
             } else {
                 gate
             };
@@ -351,6 +416,17 @@ fn launch_reserved(
                 Ok(pools) => break Some(pools),
                 Err(reason) => {
                     if let Some(run) = engine.active_runs.0.lock().unwrap().get_mut(&run_id) {
+                        if chat && !chat_saved && run.cancel.is_some() {
+                            if let Err(error) = engine
+                                .scheduler
+                                .queue_chat(&request, start_fingerprint.clone())
+                            {
+                                save_error = Some(error);
+                                engine.admission.lock().unwrap().cancel(&run_id);
+                                break None;
+                            }
+                            chat_saved = true;
+                        }
                         run.queue_reason = Some(reason.clone());
                     }
                     if announced.as_ref() != Some(&reason) {
@@ -373,7 +449,10 @@ fn launch_reserved(
         };
         // A verified identity can change while the run waits for capacity. Keep the
         // lease through the check so another admission cannot introduce a new delay.
-        let account_changed = if announced.is_some() && lease.is_some() && start_fingerprint.is_some() {
+        let account_changed = if (recovered || announced.is_some())
+            && lease.is_some()
+            && start_fingerprint.is_some()
+        {
             tokio::select! {
                 biased;
                 _ = &mut cancel_rx => false,
@@ -384,7 +463,21 @@ fn launch_reserved(
         };
         let child = {
             let mut runs = engine.active_runs.0.lock().unwrap();
+            // Shutdown drains active runs together. Leave a still-queued chat
+            // in the journal so the next daemon can take ownership.
+            if chat_saved && !runs.contains_key(&run_id) {
+                if let Some(lease) = lease {
+                    engine.admission.lock().unwrap().release(lease);
+                }
+                return;
+            }
+            if chat_saved {
+                save_error = engine.scheduler.remove_queued_chat(&run_id).err();
+            }
             match runs.get_mut(&run_id) {
+                _ if save_error.is_some() => Err(ExecutionOutcome::terminal(RunEvent::new(
+                    &request, "error", save_error,
+                ))),
                 Some(run) if account_changed && run.cancel.is_some() => {
                     Err(ExecutionOutcome::terminal(RunEvent::new(
                         &request,
@@ -400,9 +493,15 @@ fn launch_reserved(
                         prompt: execution_prompt(&request.prompt, actual_scheduled_id.as_deref()),
                         ..request.clone()
                     };
-                    resume_job_id.as_deref()
-                        .map_or(Ok(()), |id| engine.scheduler.begin_launch(id))
-                        .and_then(|()| adapters::spawn(&launch))
+                    let decision = if let Some(id) = resume_job_id.as_deref() {
+                        engine.scheduler.begin_launch(id)
+                    } else if let Some(id) = actual_scheduled_id.as_deref() {
+                        engine.scheduled_tasks.begin_launch(id)
+                    } else {
+                        Ok(())
+                    };
+                    decision
+                        .and_then(|()| adapters::spawn(&launch, &lease.as_ref().unwrap().slots))
                         .inspect(|child| {
                             run.pid = child.id();
                         })
@@ -546,7 +645,7 @@ fn launch_reserved(
 pub fn get_digest(engine: Arc<Engine>) -> serde_json::Value {
     serde_json::json!({
         "task": engine.scheduled_tasks.digest(),
-        "runs": engine.scheduled_tasks.digest_runs(30),
+        "runs": engine.scheduled_tasks.digest_runs(400),
         "instructions": engine.scheduled_tasks.digest().and_then(|task| crate::digest::custom_instructions(&task.prompt).map(str::to_owned)),
     })
 }
@@ -704,6 +803,7 @@ pub fn cancel_scheduled_task(engine: Arc<Engine>, id: String) -> Result<(), Stri
                         retry_at: None,
                         event_id: None,
                         usage: None,
+                        output_truncated: false,
                         harness: None,
                         model: None,
                         approval: None,
@@ -748,6 +848,7 @@ pub fn cancel_resume_job(engine: Arc<Engine>, job_id: String) -> Result<(), Stri
         retry_at: None,
         event_id: None,
         usage: None,
+        output_truncated: false,
         harness: None,
         model: None,
         approval: None,
@@ -784,7 +885,7 @@ pub fn respond_approval(
 
 pub fn cancel_run(engine: Arc<Engine>, run_id: String) -> Result<(), String> {
     if engine.active_runs.cancel(&run_id) {
-        Ok(())
+        engine.scheduler.remove_queued_chat(&run_id)
     } else {
         Err("Run is not active".into())
     }
@@ -1015,7 +1116,10 @@ async fn execute(
                     }
                     if event.kind == "reconnecting" {
                         summary.reconnecting = event.text.clone();
-                    } else if matches!(event.kind, "text" | "activity" | "reasoning" | "tool_output") {
+                    } else if matches!(
+                        event.kind,
+                        "text" | "activity" | "reasoning" | "tool_output"
+                    ) {
                         summary.reconnecting = None;
                     }
                     if let Some(id) = &output_job_id {
@@ -1105,7 +1209,11 @@ async fn execute(
         if terminal.kind == "error" {
             if let Some(retrying) = &summary.reconnecting {
                 let text = terminal.text.take().unwrap_or_default();
-                terminal.text = Some(if text.trim().is_empty() { retrying.clone() } else { format!("{text}\n{retrying}") });
+                terminal.text = Some(if text.trim().is_empty() {
+                    retrying.clone()
+                } else {
+                    format!("{text}\n{retrying}")
+                });
             }
         }
         terminal
@@ -1189,7 +1297,8 @@ async fn finish_run(
         };
         // No internet, a dropped connection or the service being down: try again
         // after a short wait, longer with each attempt, like a timed limit.
-        let provider_retry = timed_quota.map(|(reset, reason)| (scheduler::after_reset(reset), reason));
+        let provider_retry =
+            timed_quota.map(|(reset, reason)| (scheduler::after_reset(reset), reason));
         let retry = provider_retry.or_else(|| {
             terminal
                 .text
@@ -1367,7 +1476,48 @@ impl WakePlan {
 }
 
 pub fn start_scheduler(engine: Arc<Engine>) {
+    for chat in engine.scheduler.queued_chats() {
+        match reserve_run(&engine, &chat.request, None) {
+            Ok(cancel) => {
+                let _ = launch_reserved(
+                    engine.clone(),
+                    chat.request,
+                    None,
+                    None,
+                    chat.fingerprint,
+                    cancel,
+                    true,
+                );
+            }
+            Err(error) => {
+                if let Err(error) = engine.scheduler.remove_queued_chat(&chat.request.run_id) {
+                    eprintln!("Cannot clear queued chat: {error}");
+                }
+                engine.emit_run(RunEvent::new(&chat.request, "error", Some(error)));
+            }
+        }
+    }
+    let queued = engine.scheduled_tasks.queued_launches();
     tokio::spawn(async move {
+        for launch in queued {
+            let id = launch.request.run_id.clone();
+            if let Err(error) = start_run_impl(
+                engine.clone(),
+                launch.request,
+                None,
+                Some(id.clone()),
+                launch.fingerprint,
+            ) {
+                if let Ok(Some(task)) = engine.scheduled_tasks.finish(
+                    &id,
+                    "needs_attention",
+                    error,
+                    scheduler::now_epoch(),
+                ) {
+                    engine.emit_task(task);
+                }
+            }
+        }
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
         let mut wake = WakePlan::default();
         loop {
@@ -1448,16 +1598,16 @@ pub fn start_scheduler(engine: Arc<Engine>) {
                 {
                     continue;
                 }
-                let scheduled = engine.scheduled_tasks.task_for_run(&claim.request.run_id).is_some();
+                let scheduled = engine
+                    .scheduled_tasks
+                    .task_for_run(&claim.request.run_id)
+                    .is_some();
                 let reserve = if scheduled {
                     engine.scheduled_tasks.automation().reserve_percent
                 } else {
                     None
                 };
-                let usage_hold = match explicit_reset_hold(&claim.request.harness).await {
-                    Some(hold) => Some(hold),
-                    None => reserve_hold(&claim.request.harness, reserve).await,
-                };
+                let usage_hold = launch_usage_hold(&claim.request.harness, reserve).await;
                 if engine
                     .scheduler
                     .job(&id)
@@ -1474,7 +1624,9 @@ pub fn start_scheduler(engine: Arc<Engine>) {
                             waiting.resume_id = claim.request.resume_id.clone();
                             if engine.scheduler.append_event(&id, &mut waiting).is_ok() {
                                 if scheduled {
-                                    let _ = engine.scheduled_tasks.append_event(&claim.request.run_id, &waiting);
+                                    let _ = engine
+                                        .scheduled_tasks
+                                        .append_event(&claim.request.run_id, &waiting);
                                 }
                                 engine.emit_run(waiting);
                             }
@@ -1548,13 +1700,28 @@ async fn reserve_hold(harness: &str, reserve_percent: Option<u8>) -> Option<(u64
                 scheduler::after_reset(reset),
                 format!("The provider reports a reset{}.", clock_text(reset)),
             ),
-            None => (now + 1800, "Reset time unknown. Noai checks again in 30 minutes.".into()),
+            None => (
+                now + 1800,
+                "Reset time unknown. Noai checks again in 30 minutes.".into(),
+            ),
         };
-        (until, format!(
-            "Held by your usage budget: {} is {}% used, and jobs stop at {}%. {timing}",
-            hold.label, hold.used.round(), stop_at
-        ))
+        (
+            until,
+            format!(
+                "Held by your usage budget: {} is {}% used, and jobs stop at {}%. {timing}",
+                hold.label,
+                hold.used.round(),
+                stop_at
+            ),
+        )
     })
+}
+
+async fn launch_usage_hold(harness: &str, reserve: Option<u8>) -> Option<(u64, String)> {
+    match explicit_reset_hold(harness).await {
+        Some(hold) => Some(hold),
+        None => reserve_hold(harness, reserve).await,
+    }
 }
 
 async fn explicit_reset_hold(harness: &str) -> Option<(u64, String)> {
@@ -1580,14 +1747,20 @@ static USAGE_CACHE: std::sync::LazyLock<Mutex<UsageCache>> =
 
 async fn budget_hold(harness: &str, stop_at: f64) -> Option<BudgetHold> {
     let now = scheduler::now_epoch();
-    let cached = USAGE_CACHE.lock().unwrap().get(harness)
+    let cached = USAGE_CACHE
+        .lock()
+        .unwrap()
+        .get(harness)
         .filter(|(at, _)| now.saturating_sub(*at) < 120)
         .map(|(_, snapshot)| snapshot.clone());
     let mut snapshot = match cached {
         Some(snapshot) => snapshot,
         None => {
             let fresh = crate::harness::get(harness)?.usage().await;
-            USAGE_CACHE.lock().unwrap().insert(harness.into(), (now, fresh.clone()));
+            USAGE_CACHE
+                .lock()
+                .unwrap()
+                .insert(harness.into(), (now, fresh.clone()));
             fresh
         }
     };
@@ -1803,10 +1976,24 @@ fn observe_limits(
         }
         _ => return,
     };
-    let Some(gate) = engine.rate_gates.observe(&request.harness, signal, now) else {
+    let limited_model = request.model.as_deref().filter(|model| {
+        structured_retry.is_none()
+            && matches!(signal, Signal::Timed { .. })
+            && terminal.text.as_deref().is_some_and(|text| {
+                crate::harness::get(&request.harness)
+                    .is_some_and(|agent| agent.quota_on_model(text, model))
+            })
+    });
+    let key = limited_model.map(|model| crate::rate_gate::model_key(&request.harness, model));
+    let Some(gate) =
+        engine
+            .rate_gates
+            .observe(key.as_deref().unwrap_or(&request.harness), signal, now)
+    else {
         return;
     };
     let label = crate::harness::get(&request.harness).map_or("An agent", |agent| agent.label());
+    let label = limited_model.unwrap_or(label);
     let message = match gate.light {
         crate::rate_gate::Light::Go => return,
         crate::rate_gate::Light::Wait => format!(
@@ -1837,10 +2024,10 @@ fn clock_text(epoch: u64) -> String {
 }
 
 /// Until when, and why, the agent's light holds a due job. `None` on Go.
-fn gate_hold(engine: &Arc<Engine>, harness: &str) -> Option<(u64, String)> {
+fn gate_hold(engine: &Arc<Engine>, harness: &str, model: Option<&str>) -> Option<(u64, String)> {
     use crate::rate_gate::{Light, STOP_PREFIX, STOP_RECHECK_SECONDS, WAIT_PREFIX};
     let now = scheduler::now_epoch();
-    let gate = engine.rate_gates.get(harness, now);
+    let gate = engine.rate_gates.for_model(harness, model, now);
     match gate.light {
         Light::Go => None,
         Light::Wait => {
@@ -1865,9 +2052,11 @@ fn gate_hold(engine: &Arc<Engine>, harness: &str) -> Option<(u64, String)> {
 }
 
 /// The warning a chat gets when its agent isn't on Go.
-fn gate_warning(engine: &Arc<Engine>, harness: &str) -> Option<String> {
+fn gate_warning(engine: &Arc<Engine>, harness: &str, model: Option<&str>) -> Option<String> {
     use crate::rate_gate::Light;
-    let gate = engine.rate_gates.get(harness, scheduler::now_epoch());
+    let gate = engine
+        .rate_gates
+        .for_model(harness, model, scheduler::now_epoch());
     let label = crate::harness::get(harness).map_or("This agent", |agent| agent.label());
     match gate.light {
         Light::Go => None,
@@ -1946,11 +2135,20 @@ async fn run_scheduled_due(engine: &Arc<Engine>) {
             && request.resume_id.is_none()
         {
             // Built from live data at launch, so a delayed digest is never stale.
+            let launched = scheduler::now_epoch();
+            // Everything since the previous finished digest (weekends included).
+            let previous = engine
+                .scheduled_tasks
+                .digest_runs(10)
+                .iter()
+                .find(|run| run.run_id != request.run_id && run.status == "completed")
+                .map(|run| run.started_at);
             request.prompt = crate::digest::compose(
                 &engine.scheduled_tasks,
                 &task.prompt,
                 &engine.home,
-                scheduler::now_epoch(),
+                crate::digest::window_start(launched, previous),
+                launched,
             );
         }
         let automation = engine.scheduled_tasks.automation();
@@ -1962,36 +2160,22 @@ async fn run_scheduled_due(engine: &Arc<Engine>) {
                 automation.off_hours.describe(),
                 clock_text(opens)
             );
-            if let Ok(Some(updated)) = engine
-                .scheduled_tasks
-                .defer(&request, opens, &reason)
-            {
+            if let Ok(Some(updated)) = engine.scheduled_tasks.defer(&request, opens, &reason) {
                 engine.emit_task(updated);
             }
             continue;
         }
         // Go / Wait / Stop: an agent that hit a limit holds its jobs.
-        if let Some((until, reason)) = gate_hold(engine, &request.harness) {
-            if let Ok(Some(updated)) = engine
-                .scheduled_tasks
-                .defer(&request, until, &reason)
-            {
+        if let Some((until, reason)) = gate_hold(engine, &request.harness, request.model.as_deref())
+        {
+            if let Ok(Some(updated)) = engine.scheduled_tasks.defer(&request, until, &reason) {
                 engine.emit_task(updated);
             }
             continue;
         }
-        // Usage budget: hold the job until its agent's limits leave you your share.
-        // Without one, a window the provider reports as used up still waits for its reset.
-        let hold = if automation.reserve_percent.is_some() {
-            reserve_hold(&request.harness, automation.reserve_percent).await
-        } else {
-            explicit_reset_hold(&request.harness).await
-        };
+        let hold = launch_usage_hold(&request.harness, automation.reserve_percent).await;
         if let Some((until, reason)) = hold {
-            if let Ok(Some(updated)) = engine
-                .scheduled_tasks
-                .defer(&request, until, &reason)
-            {
+            if let Ok(Some(updated)) = engine.scheduled_tasks.defer(&request, until, &reason) {
                 if automation.notify_limits {
                     crate::platform::notify(&format!("Job held: {}", task.title), &reason);
                 }
@@ -2310,9 +2494,17 @@ mod text_deltas {
 
     fn request() -> RunRequest {
         RunRequest {
-            run_id: "r".into(), conversation_id: "c".into(), harness: "grok".into(), model: None,
-            project_path: "/p".into(), prompt: String::new(), resume_id: None, auto_resume: false,
-            dangerously_bypass_permissions: false, permissions: None, interactive: false,
+            run_id: "r".into(),
+            conversation_id: "c".into(),
+            harness: "grok".into(),
+            model: None,
+            project_path: "/p".into(),
+            prompt: String::new(),
+            resume_id: None,
+            auto_resume: false,
+            dangerously_bypass_permissions: false,
+            permissions: None,
+            interactive: false,
         }
     }
     fn text(r: &RunRequest, t: &str) -> RunEvent {
@@ -2324,14 +2516,31 @@ mod text_deltas {
         let r = request();
         let mut pending = String::new();
         // Pieces of one paragraph wait.
-        assert!(join_text_deltas(&r, &mut pending, vec![text(&r, "Here"), text(&r, "'s the")], false).is_empty());
+        assert!(join_text_deltas(
+            &r,
+            &mut pending,
+            vec![text(&r, "Here"), text(&r, "'s the")],
+            false
+        )
+        .is_empty());
         // A blank line releases the finished paragraph.
         let out = join_text_deltas(&r, &mut pending, vec![text(&r, " plan.\n\nFirst")], false);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].text.as_deref(), Some("Here's the plan."));
         // Another event releases what's pending, before it.
-        let out = join_text_deltas(&r, &mut pending, vec![text(&r, " step"), RunEvent::new(&r, "activity", Some("Bash".into()))], false);
-        assert_eq!(out.iter().map(|e| e.kind).collect::<Vec<_>>(), ["text", "activity"]);
+        let out = join_text_deltas(
+            &r,
+            &mut pending,
+            vec![
+                text(&r, " step"),
+                RunEvent::new(&r, "activity", Some("Bash".into())),
+            ],
+            false,
+        );
+        assert_eq!(
+            out.iter().map(|e| e.kind).collect::<Vec<_>>(),
+            ["text", "activity"]
+        );
         assert_eq!(out[0].text.as_deref(), Some("First step"));
         // The end of the stream releases the rest.
         join_text_deltas(&r, &mut pending, vec![text(&r, "Done")], false);
@@ -2350,9 +2559,18 @@ mod live_local_pi {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    fn run(harness: &str, model: &str, resume: Option<String>, prompt: &str, root: &std::path::Path) -> (Vec<RunEvent>, Option<String>) {
+    fn run(
+        harness: &str,
+        model: &str,
+        resume: Option<String>,
+        prompt: &str,
+        root: &std::path::Path,
+    ) -> (Vec<RunEvent>, Option<String>) {
         // One project folder per chat, as in Noai: an agent resumes a session where it was made.
-        let (data, project) = (root.join(format!("data-{}", uuid::Uuid::new_v4())), root.join("project"));
+        let (data, project) = (
+            root.join(format!("data-{}", uuid::Uuid::new_v4())),
+            root.join("project"),
+        );
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(&project).unwrap();
         let (sender, receiver) = mpsc::channel::<RunEvent>();
@@ -2383,12 +2601,24 @@ mod live_local_pi {
         let mut events = Vec::new();
         let mut session = None;
         loop {
-            let event = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("timed out");
+            let event = receiver
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("timed out");
             if event.kind == "session" {
                 session = event.resume_id.clone();
             }
             let finished = matches!(event.kind, "done" | "error");
-            println!("{harness}: {} {}", event.kind, event.text.as_deref().unwrap_or("").chars().take(100).collect::<String>());
+            println!(
+                "{harness}: {} {}",
+                event.kind,
+                event
+                    .text
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .take(100)
+                    .collect::<String>()
+            );
             events.push(event);
             if finished {
                 return (events, session);
@@ -2399,20 +2629,57 @@ mod live_local_pi {
     #[test]
     #[ignore]
     fn pi_and_oh_my_pi_chat_with_a_local_model() {
-        let model = std::env::var("NOAI_LOCAL_MODEL").unwrap_or_else(|_| "ollama/qwen3:0.6b-32k".into());
+        let model =
+            std::env::var("NOAI_LOCAL_MODEL").unwrap_or_else(|_| "ollama/qwen3:0.6b-32k".into());
         for harness in ["pi", "omp"] {
-            let root = std::env::temp_dir().join(format!("noai-local-{harness}-{}", uuid::Uuid::new_v4()));
-            let (events, session) = run(harness, &model, None, "Remember the word kiwi. Reply with exactly: noted", &root);
-            assert_eq!(events.last().unwrap().kind, "done", "{harness} failed: {:?}", events.last().unwrap().text);
-            assert!(events.iter().any(|e| e.kind == "text"), "{harness}: no reply text");
-            assert!(events.iter().any(|e| e.kind == "usage"), "{harness}: no token usage");
+            let root =
+                std::env::temp_dir().join(format!("noai-local-{harness}-{}", uuid::Uuid::new_v4()));
+            let (events, session) = run(
+                harness,
+                &model,
+                None,
+                "Remember the word kiwi. Reply with exactly: noted",
+                &root,
+            );
+            assert_eq!(
+                events.last().unwrap().kind,
+                "done",
+                "{harness} failed: {:?}",
+                events.last().unwrap().text
+            );
+            assert!(
+                events.iter().any(|e| e.kind == "text"),
+                "{harness}: no reply text"
+            );
+            assert!(
+                events.iter().any(|e| e.kind == "usage"),
+                "{harness}: no token usage"
+            );
             let session = session.expect("no session id");
             // The same chat continues in the agent's session.
-            let (events, _) = run(harness, &model, Some(session), "What word did I ask you to remember? One word.", &root);
-            assert_eq!(events.last().unwrap().kind, "done", "{harness} resume failed: {:?}", events.last().unwrap().text);
-            let reply: String = events.iter().filter(|e| e.kind == "text").filter_map(|e| e.text.clone()).collect();
+            let (events, _) = run(
+                harness,
+                &model,
+                Some(session),
+                "What word did I ask you to remember? One word.",
+                &root,
+            );
+            assert_eq!(
+                events.last().unwrap().kind,
+                "done",
+                "{harness} resume failed: {:?}",
+                events.last().unwrap().text
+            );
+            let reply: String = events
+                .iter()
+                .filter(|e| e.kind == "text")
+                .filter_map(|e| e.text.clone())
+                .collect();
             println!("{harness} resumed reply: {reply}");
-            assert!(!reply.trim().is_empty(), "{harness}: the resumed chat gave no reply");
+            assert!(
+                !reply.trim().is_empty(),
+                "{harness}: the resumed chat gave no reply"
+            );
             let _ = std::fs::remove_dir_all(&root);
         }
     }

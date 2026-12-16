@@ -1,0 +1,8 @@
+{
+  "id": "markdown-table",
+  "name": "Markdown Table",
+  "version": "1.0.0",
+  "description": "Turn tab-separated rows into a Markdown table.",
+  "permissions": [],
+  "pages": [{ "id": "main", "title": "Markdown Table", "icon": "T", "entry": "page.html" }]
+}

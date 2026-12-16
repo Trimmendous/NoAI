@@ -3,7 +3,7 @@
 .metrics-insights, .metrics-tools-section, .metrics-daily-section, .session-stats,
 .job-overview, .job-technical, #session-transcript, .job-conversation-stream,
 .metrics-stat, .metrics-figure, .scheduled-card, .scheduled-form, .sessions-table-wrap,
-.account-card, .activity-item, .resume-card, .digest-output, .job-prompt, .job-guide,
+.account-card, .digest-output, .job-prompt, .job-guide,
 .content-placeholder, .empty-state {
   border: 0;
   border-radius: var(--radius-lg);

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Markdown Quote</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="page.css">
+  <script defer src="../_sdk/noai.js"></script>
+  <script defer src="page.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Markdown Quote</h1>
+    <p>Prepare an excerpt for a reply, or strip one layer of quote markers from pasted text.</p>
+    <section class="card" aria-label="Quote editor">
+      <label for="source">Source text</label>
+      <textarea id="source" rows="6"></textarea>
+      <label for="mode">Action</label>
+      <select id="mode">
+        <option value="add">Add one quote level</option>
+        <option value="remove">Remove one quote level</option>
+      </select>
+      <label for="result">Result</label>
+      <textarea id="result" rows="6" readonly></textarea>
+      <button type="button" id="select">Select result</button>
+    </section>
+  </main>
+</body>
+</html>

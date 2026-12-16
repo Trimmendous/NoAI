@@ -91,8 +91,23 @@ impl RateGates {
 
     /// The current light of one agent. A Wait whose time has passed is Go.
     pub fn get(&self, harness: &str, now: u64) -> Gate {
+        Self::current(self.gates.lock().unwrap().get(harness), now)
+    }
+
+    pub fn for_model(&self, harness: &str, model: Option<&str>, now: u64) -> Gate {
         let gates = self.gates.lock().unwrap();
-        match gates.get(harness) {
+        let agent = Self::current(gates.get(harness), now);
+        let Some(model) = model else { return agent };
+        let scoped = Self::current(gates.get(&model_key(harness, model)), now);
+        if agent.light != Light::Stop && scoped.until > agent.until {
+            scoped
+        } else {
+            agent
+        }
+    }
+
+    fn current(gate: Option<&Gate>, now: u64) -> Gate {
+        match gate {
             Some(gate) if gate.light == Light::Wait && gate.until.is_none_or(|at| at <= now) => {
                 Gate::go(gate.until.unwrap_or(now))
             }
@@ -111,10 +126,11 @@ impl RateGates {
     /// Updates a light from a finished run. Returns the new gate when the
     /// light changed, so the caller can tell you about it.
     pub fn observe(&self, harness: &str, signal: Signal, now: u64) -> Option<Gate> {
-        let current = self.get(harness, now);
+        let mut gates = self.gates.lock().unwrap();
+        let current = Self::current(gates.get(harness), now);
         let next = match signal {
-            // Success clears a limit, but never a Stop you set yourself.
-            Signal::Ok if current.light != Light::Go && !current.manual => Gate::go(now),
+            // A concurrent success does not invalidate a provider-reported reset.
+            Signal::Ok if current.light == Light::Stop && !current.manual => Gate::go(now),
             Signal::Ok => return None,
             Signal::Timed { reset, reason } => {
                 if current.manual {
@@ -147,7 +163,7 @@ impl RateGates {
                 }
             }
         };
-        self.set(harness, next.clone());
+        self.set(&mut gates, harness, next.clone());
         Some(next)
     }
 
@@ -164,21 +180,29 @@ impl RateGates {
             },
             Light::Wait => return Err("Only a limit can make an agent wait".into()),
         };
-        self.set(harness, gate.clone());
+        let mut gates = self.gates.lock().unwrap();
+        if light == Light::Go {
+            let prefix = model_key(harness, "");
+            gates.retain(|key, _| !key.starts_with(&prefix));
+        }
+        self.set(&mut gates, harness, gate.clone());
         Ok(gate)
     }
 
-    fn set(&self, harness: &str, gate: Gate) {
-        let mut gates = self.gates.lock().unwrap();
+    fn set(&self, gates: &mut BTreeMap<String, Gate>, harness: &str, gate: Gate) {
         if gate.light == Light::Go {
             gates.remove(harness);
         } else {
             gates.insert(harness.to_owned(), gate);
         }
-        if let Err(error) = save(&self.path, &gates) {
+        if let Err(error) = save(&self.path, gates) {
             eprintln!("Noai rate gates: {error}");
         }
     }
+}
+
+pub fn model_key(harness: &str, model: &str) -> String {
+    format!("{harness}\0{model}")
 }
 
 fn save(path: &Path, gates: &BTreeMap<String, Gate>) -> std::io::Result<()> {
@@ -211,6 +235,44 @@ mod tests {
     }
 
     #[test]
+    fn model_wait_survives_restart_and_respects_agent_controls() {
+        let (gates, dir) = gates();
+        let key = model_key("agent", "provider/model");
+        let wait = Signal::Timed {
+            reset: 500,
+            reason: "quota on this model".into(),
+        };
+        gates.observe(&key, wait, 100);
+        let gates = RateGates::open_in_dir(&dir);
+        assert_eq!(
+            gates.for_model("agent", Some("provider/model"), 499).until,
+            Some(500)
+        );
+        assert_eq!(
+            gates.for_model("agent", Some("other"), 499).light,
+            Light::Go
+        );
+        assert_eq!(gates.for_model("agent", None, 499).light, Light::Go);
+        assert_eq!(
+            gates.for_model("agent", Some("provider/model"), 500).light,
+            Light::Go
+        );
+        gates.set_manual("agent", Light::Stop, 200).unwrap();
+        assert_eq!(
+            gates.for_model("agent", Some("provider/model"), 201).light,
+            Light::Stop
+        );
+        gates.set_manual("agent", Light::Go, 202).unwrap();
+        assert_eq!(
+            RateGates::open_in_dir(&dir)
+                .for_model("agent", Some("provider/model"), 203)
+                .light,
+            Light::Go
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn limits_turn_the_light_and_success_clears_it() {
         let (gates, dir) = gates();
         assert_eq!(gates.get("codex", 100).light, Light::Go);
@@ -229,6 +291,11 @@ mod tests {
         };
         assert!(gates.observe("codex", earlier, 101).is_none());
         assert_eq!(gates.get("codex", 499).until, Some(500));
+        assert!(gates.observe("codex", Signal::Ok, 499).is_none());
+        assert_eq!(
+            RateGates::open_in_dir(&dir).get("codex", 499).until,
+            Some(500)
+        );
         // The wait ends on its own.
         assert_eq!(gates.get("codex", 500).light, Light::Go);
 
@@ -254,6 +321,33 @@ mod tests {
         );
         assert!(reopened.observe("gemini", Signal::Ok, 201).is_none());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn simultaneous_provider_resets_keep_the_latest_deadline_on_disk() {
+        let (gates, dir) = gates();
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for reset in 101..109 {
+                let (gates, barrier) = (&gates, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    gates.observe(
+                        "codex",
+                        Signal::Timed {
+                            reset,
+                            reason: "fixture".into(),
+                        },
+                        100,
+                    );
+                });
+            }
+        });
+        assert_eq!(
+            RateGates::open_in_dir(&dir).get("codex", 100).until,
+            Some(108)
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

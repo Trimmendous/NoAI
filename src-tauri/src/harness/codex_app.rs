@@ -333,7 +333,12 @@ pub fn parse(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
                 .or(params["message"].as_str())
             {
                 // Retry progress ("Reconnecting... 2/5") isn't the turn failing.
-                let kind = if crate::adapters::is_reconnecting(message) || params["willRetry"] == true { "reconnecting" } else { "error" };
+                let kind =
+                    if crate::adapters::is_reconnecting(message) || params["willRetry"] == true {
+                        "reconnecting"
+                    } else {
+                        "error"
+                    };
                 events.push(RunEvent::new(request, kind, Some(message.to_owned())));
             }
         }

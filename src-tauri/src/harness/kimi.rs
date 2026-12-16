@@ -75,7 +75,8 @@ impl Harness for Kimi {
             return None;
         }
         let home = super::kimi_code::home()?;
-        super::kimi_code::failure_reason(&home, &request.project_path).map(|reason| format!("Kimi Code: {reason}"))
+        super::kimi_code::failure_reason(&home, &request.project_path)
+            .map(|reason| format!("Kimi Code: {reason}"))
     }
 
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent> {
@@ -98,7 +99,11 @@ impl Harness for Kimi {
     fn models(&self) -> BoxFuture<Vec<HarnessModel>> {
         // Kimi Code lists its models (with names) in config.toml; the older CLI
         // has no list, and its configured models come from `configured_models`.
-        Box::pin(async { super::kimi_code::home().map(|home| super::kimi_code::models(&home)).unwrap_or_default() })
+        Box::pin(async {
+            super::kimi_code::home()
+                .map(|home| super::kimi_code::models(&home))
+                .unwrap_or_default()
+        })
     }
 
     fn configured_models(&self, home: &Path) -> Vec<String> {
@@ -313,7 +318,10 @@ mod tests {
     #[test]
     fn args_use_print_mode_with_resume_and_model() {
         let mut r = request();
-        assert_eq!(legacy_args(&r), ["--print", "--output-format", "stream-json"]);
+        assert_eq!(
+            legacy_args(&r),
+            ["--print", "--output-format", "stream-json"]
+        );
         r.resume_id = Some("s1".into());
         r.model = Some("kimi-k2".into());
         r.dangerously_bypass_permissions = true;

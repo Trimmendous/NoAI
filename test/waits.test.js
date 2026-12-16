@@ -10,6 +10,12 @@ test('a lost connection is never called a quota wait', () => {
   assert.ok(!/quota/i.test(Object.values(WAIT_TEXT.connection).join(' ')));
 });
 
+test('a reserve hold shows the next usage check', () => {
+  const kind = waitKind('Held by your usage budget: daily usage is 85% used. Reset time unknown.');
+  assert.equal(kind, 'reserve');
+  assert.equal(WAIT_TEXT[kind].retry, 'Checking again');
+});
+
 test('retry times show the date only when it is not today', () => {
   const now = new Date(2026, 11, 5, 10, 0).getTime();
   assert.doesNotMatch(clockTime(new Date(2026, 11, 5, 15, 42).getTime() / 1000, now), /Dec/);

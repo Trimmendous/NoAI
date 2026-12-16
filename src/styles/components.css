@@ -142,7 +142,7 @@
 .placeholder-symbol { color: var(--accent); font-size: 26px; }
 
 /* Accounts. */
-.account-card, .activity-item { min-width: 0; padding: 18px 20px; }
+.account-card { min-width: 0; padding: 18px 20px; }
 .account-card { display: grid; gap: 14px; }
 .account-name { display: flex; align-items: center; gap: 10px; }
 .provider-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-sm); color: var(--accent-ink); background: var(--accent); font-size: 14px; font-weight: 600; }
@@ -174,26 +174,12 @@
 .plan-button { justify-self: start; }
 
 /* Activity: waiting jobs and the timeline. */
-.jobs-section { margin: 0 0 32px; }
-.jobs-section h3 { margin: 0 0 10px; color: var(--ink); font-size: 17px; font-weight: 600; }
-.resume-card { display: grid; gap: 8px; min-width: 0; padding: 16px 20px; }
-.resume-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
-.resume-card-header > * { min-width: 0; }
-.resume-card-header h4, .resume-card-header h3 { overflow-wrap: anywhere; margin: 0; font-size: 14px; font-weight: 600; }
-.resume-card > p { margin: 0; color: var(--ink-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .resume-status { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 3px 10px; border-radius: var(--radius-pill); color: var(--warning); background: var(--fill); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .resume-status::before { display: block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ''; }
 .resume-status.is-ready, .resume-status.is-running { color: var(--success); }
 .resume-status.is-failed, .resume-status.is-error { color: var(--error); }
 .resume-countdown { color: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .resume-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
-.activity-item { display: flex; align-items: flex-start; gap: 12px; }
-.activity-item::before { display: block; flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--accent); content: ''; }
-.activity-item > * { min-width: 0; }
-.activity-item h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
-.activity-item p { margin: 0; color: var(--ink-muted); font-size: 13px; line-height: 1.5; }
-.activity-dot { display: none; }
-.activity-time { display: block; margin-top: 6px; color: var(--ink-muted); font-size: 12px; }
 
 /* Dialogs, in the style of a macOS sheet. */
 .model-dialog, .edit-dialog { width: min(460px, calc(100vw - 30px)); max-height: min(720px, calc(100dvh - 30px)); padding: 0; border: 0; border-radius: 14px; color: var(--ink); background: var(--surface); box-shadow: var(--raised-shadow), 0 24px 70px var(--shadow-strong); }
@@ -213,6 +199,12 @@
 .dialog-body { display: grid; gap: 20px; padding: 14px 22px 22px; }
 .dialog-description { margin: 0; color: var(--ink-muted); font-size: 13px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 22px 20px; }
+/* Long dialogs (release notes, version history) scroll only their body: the heading with its
+   close button and the buttons at the bottom always stay in view. */
+.model-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.model-dialog > form { display: flex; flex-direction: column; min-height: 0; }
+.model-dialog .dialog-heading, .model-dialog .dialog-actions { flex: none; }
+.model-dialog .dialog-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .settings-group { min-width: 0; margin: 0; padding: 0; border: 0; }
 .settings-group legend { padding: 0; font-size: 13px; font-weight: 600; }
 .settings-group > p { margin: 2px 0 10px; color: var(--ink-muted); font-size: 12px; }
@@ -481,3 +473,11 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
    (labels for earlier days stay stuck underneath, covered by the newer one). */
 .message-day { position: sticky; top: 4px; z-index: 3; display: flex; justify-content: center; margin: 14px 0 8px; pointer-events: none; }
 .message-day-label { padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--radius-pill); color: var(--ink-muted); background: var(--surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .1); font-size: 11px; font-weight: 600; letter-spacing: .01em; pointer-events: auto; }
+
+/* Accounts › refresh one account: a quiet circular icon that spins while checking. */
+.account-refresh { flex: none; width: 30px; height: 30px; color: var(--ink-soft); }
+.account-refresh svg { width: 16px; height: 16px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.account-refresh.is-busy svg { animation: account-refresh-spin .9s linear infinite; }
+.account-refresh:disabled { opacity: 1; cursor: default; }
+@keyframes account-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .account-refresh.is-busy svg { animation: none; opacity: .5; } }

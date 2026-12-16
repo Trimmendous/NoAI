@@ -38,8 +38,8 @@ use unix as family;
 use windows as family;
 
 pub use family::{
-    file_identity, isolate_process_group, kill_process_tree, restrict_dir, restrict_new_file,
-    sync_parent_dir,
+    file_identity, inherit_admission_slots, isolate_process_group, kill_process_tree, restrict_dir,
+    restrict_new_file, sync_parent_dir,
 };
 pub use os::{
     boot_time, disable_wake, enable_spellcheck, enable_wake, installer_rank, keep_awake,

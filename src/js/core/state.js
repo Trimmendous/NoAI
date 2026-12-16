@@ -5,6 +5,7 @@ const PALETTES = new Set(['graphite', 'sage', 'blue', 'purple', 'amber']);
 // Version 2 made blue the default. Grey from before then was the old default, not a choice.
 const PALETTE_VERSION = 2;
 const ROLES = new Set(['user', 'assistant', 'system']);
+import { SUMMARY_LIMIT } from './session-chain.js';
 import { HARNESS_ID } from './catalog.js';
 const SAVED_STATUSES = new Set(['complete', 'error', 'interrupted']);
 const TRANSIENT_STATUSES = new Set(['queued', 'running', 'streaming']);
@@ -15,7 +16,7 @@ const PART_KINDS = new Set(['text', 'tool', 'output', 'thinking', 'approval', 'n
 /** A pause or resume in a reply: why it stopped, when it was to try again, and when. */
 function noticePart(part) {
   const seconds = value => Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
-  return { kind: 'notice', tone: ['connection', 'limit', 'resumed'].includes(part.tone) ? part.tone : 'limit', text: part.text.slice(0, 1000), retryAt: seconds(part.retryAt), at: seconds(part.at) };
+  return { kind: 'notice', tone: ['connection', 'limit', 'reserve', 'resumed'].includes(part.tone) ? part.tone : 'limit', text: part.text.slice(0, 1000), retryAt: seconds(part.retryAt), at: seconds(part.at) };
 }
 
 /** An approval question in a reply: what the agent asked, its options and your answer. */
@@ -81,6 +82,11 @@ export function normalizeMessage(raw, now = new Date().toISOString()) {
     content: text(input.content),
     createdAt: timestamp(input.createdAt, now),
   };
+  if (normalized.role === 'assistant') {
+    for (const key of ['harness', 'agentLabel', 'model']) {
+      if (nullableText(input[key])) normalized[key] = input[key].trim();
+    }
+  }
   if (SAVED_STATUSES.has(status)) normalized.status = status;
   else if (status) normalized.status = 'interrupted';
   if (nullableText(input.runId)) normalized.runId = input.runId;
@@ -118,6 +124,17 @@ export function normalizeConversation(raw, now = new Date().toISOString()) {
   const messages = Array.isArray(input.messages)
     ? input.messages.map((message) => normalizeMessage(message, createdAt))
     : [];
+  // Older replies lack authors. Each takeover notice identifies the preceding agent.
+  let previousAgent = '';
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === 'system') {
+      const notice = message.content.match(/^.+ took over from (.+)\. It gets a digest of the conversation with your next message\.$/);
+      if (notice) previousAgent = notice[1];
+    } else if (message.role === 'assistant' && previousAgent && !message.harness && !message.agentLabel) {
+      message.agentLabel = previousAgent;
+    }
+  }
   const seen = new Set();
   for (const message of messages) {
     if (seen.has(message.id)) message.id = newId();
@@ -149,7 +166,7 @@ export function normalizeConversation(raw, now = new Date().toISOString()) {
     }).slice(0, 50),
     queuePaused: input.queuePaused === true,
     // A compacted summary waiting to be sent ahead of the next message.
-    pendingSummary: text(input.pendingSummary).slice(0, 60000),
+    pendingSummary: text(input.pendingSummary).slice(0, SUMMARY_LIMIT),
     messages,
     createdAt,
     updatedAt: timestamp(input.updatedAt, createdAt),

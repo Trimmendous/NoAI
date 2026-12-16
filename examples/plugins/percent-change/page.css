@@ -1,0 +1,5 @@
+main { max-width: 32rem; margin: auto; }
+.card, label { display: grid; gap: .4rem; }
+.card { gap: 1rem; }
+input { width: 100%; padding: .5rem; font: inherit; }
+output { font-weight: 600; overflow-wrap: anywhere; }

@@ -19,7 +19,7 @@ try {
   const text=(text,type='text')=>({type,text});
   window.fixtureRuns={recurring:[run('latest',now-100,[text('Latest answer')]),run('historical',now-10000,[text('Historical answer'),text('Recorded reasoning','thinking'),text('Read fixture file','activity')])],done:[run('done-run',now-500,[text('Completed answer')])],empty:[]};
   window.fixtureTasks=[{id:'recurring',title:'Recurring review',status:'scheduled',intervalSeconds:86400,lastRunId:'latest',nextRunAt:now+86000},{id:'done',title:'Completed one-time',status:'completed',lastRunId:'done-run'},{id:'empty',title:'Legacy completion',status:'completed'},{id:'pending',title:'Next review',status:'scheduled',nextRunAt:now+3600}].map(t=>({prompt:'Current job prompt',harness:'codex',projectPath:'/fixture/project',permissions:'workspace-network',createdAt:now-20000,...t}));
-  window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
+  window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{ if (command === 'get_tour') return { seen: true };
    switch(command){
     case 'load_workspace':return null;
     case 'runtime_status':return {platform:'linux',harnesses:[{id:'codex',label:'Codex',installed:true,permissions:[{id:'workspace-network',label:'Project + network'}]}]};
@@ -138,10 +138,15 @@ try {
   await page.screenshot({path:`${output}/session-conversation-${theme}-${width}.png`});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No document overflow');
  }
- // Open a completed recurring occurrence directly, rather than its active schedule.
+ // Completed groups each schedule and opens its run history.
  await nav('jobs');
  await page.locator('.job-filter.is-completed').click();
- await page.getByRole('button',{name:/^Recurring review/}).last().click();
+ const grouped = page.getByRole('button',{name:/^Recurring review/});
+ assert.equal(await grouped.count(),1);
+ assert.match(await grouped.textContent(), /2 runs/);
+ await grouped.click();
+ assert.equal(await page.locator('.job-run-row').count(),2);
+ await page.locator('.job-run-row').getByText('Run 1', {exact:true}).click();
  assert.match(await page.locator('#job-id').textContent(), /Run historical/);
  await page.locator('#job-open-conversation').focus();
  await page.keyboard.press('Enter');

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Time Tally</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="page.css">
+  <script defer src="../_sdk/noai.js"></script>
+  <script defer src="page.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Time Tally</h1>
+    <p id="format">Enter one duration per line. Use minutes (45) or hours and minutes (1:30).</p>
+    <div class="card">
+      <label for="entries">Time entries</label>
+      <textarea id="entries" rows="7" aria-describedby="format" spellcheck="false"></textarea>
+      <output for="entries" id="total" aria-live="polite"></output>
+    </div>
+  </main>
+</body>
+</html>

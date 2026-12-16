@@ -207,6 +207,10 @@ pub trait Harness: Send + Sync {
     fn limit_reset(&self, _message: &str, _now: u64) -> Option<u64> {
         None
     }
+    /// Whether the provider explicitly attributes this quota failure to the selected model.
+    fn quota_on_model(&self, message: &str, _model: &str) -> bool {
+        message.to_ascii_lowercase().contains("quota on this model")
+    }
     /// Whether "try again at 3:23 PM" (host local time) reset messages are trusted.
     fn local_clock_resets(&self) -> bool {
         false

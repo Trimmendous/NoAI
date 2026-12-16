@@ -1,13 +1,12 @@
-// Why a run is waiting to resume. The backend's reason for a lost connection
-// starts with "Connection problem" (adapters::CONNECTION_REASON); every other
-// timed wait is a usage limit. Never call a connection problem a quota wait.
 export function waitKind(reason = '') {
+  if (/^held by your usage budget:/i.test(String(reason).trim())) return 'reserve';
   return /^connection problem\b/i.test(String(reason).trim()) ? 'connection' : 'limit';
 }
 
 export const RETRY_NOTICE = 'Noai is checking whether this run can start again.';
 
 export const WAIT_TEXT = {
+  reserve: { title: 'Usage reserve reached', status: 'Waiting for your usage reserve', retry: 'Checking again' },
   connection: { title: 'Connection lost', status: 'Connection lost', retry: 'Retrying' },
   limit: { title: 'Usage limit reached', status: 'Waiting for the usage limit to reset', retry: 'Resuming' },
 };

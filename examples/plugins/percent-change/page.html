@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Percent Change</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="page.css">
+  <script defer src="../_sdk/noai.js"></script>
+  <script defer src="page.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Percent Change</h1>
+    <p>Compare two nonnegative amounts, such as last month’s spending and this month’s.</p>
+    <section class="card" aria-label="Compare amounts">
+      <label>Original amount <input id="original" type="number" min="0" step="any"></label>
+      <label>New amount <input id="current" type="number" min="0" step="any"></label>
+      <output id="result" for="original current" aria-live="polite"></output>
+    </section>
+  </main>
+</body>
+</html>

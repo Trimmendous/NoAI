@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Word Budget</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="page.css">
+  <script defer src="../_sdk/noai.js"></script>
+  <script defer src="page.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Word Budget</h1>
+    <p>Check a draft against a submission limit. Each group of characters between spaces or line breaks counts as one word.</p>
+    <div class="card">
+      <label for="limit">Word limit</label>
+      <input id="limit" type="number" min="1" step="1" required value="250">
+      <label for="draft">Draft</label>
+      <textarea id="draft" rows="10"></textarea>
+      <output id="status" for="draft limit" aria-live="polite"></output>
+    </div>
+  </main>
+</body>
+</html>

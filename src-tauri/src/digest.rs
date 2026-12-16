@@ -1,11 +1,22 @@
-//! Daily digest: builds the prompt for the built-in digest job from the last
-//! 24 hours of job runs and local agent usage. The agent receives the data in
+//! Daily digest: builds the prompt for the built-in digest job from the job
+//! runs and local agent usage since the previous digest (at least 24 hours). The agent receives the data in
 //! its prompt and only writes prose; it never needs tools or file access.
 use crate::scheduled_tasks::{ScheduledTasks, Task, TaskRun};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 const WINDOW: u64 = 86_400;
+/// A digest after a long gap (weekends off, a week away) covers at most this.
+const MAX_WINDOW: u64 = 8 * 86_400;
+
+/// Where a digest's data starts: the previous digest, but never less than 24
+/// hours back nor more than 8 days.
+pub fn window_start(now: u64, previous: Option<u64>) -> u64 {
+    let day = now.saturating_sub(WINDOW);
+    previous
+        .map_or(day, |at| at.min(day))
+        .max(now.saturating_sub(MAX_WINDOW))
+}
 const MAX_RUNS_PER_JOB: usize = 12;
 const MAX_JOBS: usize = 60;
 const MAX_PROMPT_DATA: usize = 90_000;
@@ -15,7 +26,7 @@ pub const DEFAULT_PROMPT: &str = "Summarize the last 24 hours of Noai jobs and a
 const MAX_SESSIONS: usize = 40;
 
 /// Always applied, whether the user wrote instructions or not.
-const RULES: &str = r#"You are writing the Noai daily digest from the JSON data below. It covers the last 24 hours of the user's scheduled coding-agent jobs, their coding-agent sessions on this computer, and their agent usage.
+const RULES: &str = r#"You are writing the Noai daily digest from the JSON data below. It covers the period in `window` (since the previous digest, at least the last 24 hours) of the user's scheduled coding-agent jobs, their coding-agent sessions on this computer, and their agent usage.
 
 Rules:
 - Use only the data provided. Never invent work, runs, numbers, causes, links or outcomes. If something is not in the data, say it is not reported.
@@ -279,9 +290,9 @@ pub fn snapshot(
     runs: &[TaskRun],
     usage_records: &[Value],
     sessions: &[Value],
+    since: u64,
     now: u64,
 ) -> Value {
-    let since = now.saturating_sub(WINDOW);
     let mut jobs = Vec::new();
     let mut attention = Vec::new();
     for task in tasks.iter().take(MAX_JOBS) {
@@ -316,15 +327,21 @@ pub fn snapshot(
     })
 }
 
-pub fn compose(tasks: &ScheduledTasks, prompt: &str, home: &std::path::Path, now: u64) -> String {
-    let (tasks, runs) = tasks.activity_since(now.saturating_sub(WINDOW));
+pub fn compose(
+    tasks: &ScheduledTasks,
+    prompt: &str,
+    home: &std::path::Path,
+    since: u64,
+    now: u64,
+) -> String {
+    let (tasks, runs) = tasks.activity_since(since);
     let merged = crate::local_metrics::merge(Vec::new());
     let records = merged["records"].as_array().cloned().unwrap_or_default();
     let sessions = crate::local_sessions::list(home.to_path_buf())
         .ok()
         .and_then(|data| data["sessions"].as_array().cloned())
         .unwrap_or_default();
-    let data = snapshot(&tasks, &runs, &records, &sessions, now);
+    let data = snapshot(&tasks, &runs, &records, &sessions, since, now);
     let mut text = serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into());
     if text.len() > MAX_PROMPT_DATA {
         text = serde_json::to_string(&data).unwrap_or_default();
@@ -423,7 +440,7 @@ mod tests {
             json!({"id": "/x", "title": "Old", "harness": "codex", "projectPath": "/code/web", "updatedAt": now - 2 * WINDOW}),
             json!({"id": "/d", "title": "Digest", "harness": "codex", "projectPath": "/h/.noai/digest", "updatedAt": now - 60}),
         ];
-        let data = snapshot(&tasks, &runs, &usage, &sessions, now);
+        let data = snapshot(&tasks, &runs, &usage, &sessions, now - WINDOW, now);
         let jobs = data["jobsWithActivity"].as_array().unwrap();
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0]["runs"][0]["tokens"]["inputTokens"], 150);
@@ -470,5 +487,22 @@ mod tests {
         let cut = text.floor_char_boundary_compat(5);
         text.truncate(cut);
         assert_eq!(text, "éé");
+    }
+
+    #[test]
+    fn digest_window_reaches_back_to_the_previous_digest() {
+        let now = 100 * 86_400;
+        assert_eq!(window_start(now, None), now - WINDOW);
+        assert_eq!(
+            window_start(now, Some(now - 3_600)),
+            now - WINDOW,
+            "at least a day"
+        );
+        assert_eq!(
+            window_start(now, Some(now - 3 * 86_400)),
+            now - 3 * 86_400,
+            "a Monday covers the weekend"
+        );
+        assert_eq!(window_start(now, Some(now - 30 * 86_400)), now - MAX_WINDOW);
     }
 }

@@ -125,6 +125,8 @@ pub struct RunEvent {
     pub event_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub output_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,6 +138,16 @@ pub struct RunEvent {
 }
 
 impl RunEvent {
+    pub fn output_limit(request: &RunRequest) -> Self {
+        let mut event = Self::new(
+            request,
+            "notice",
+            Some("The reply stopped at the model's length limit, so it may be cut short.".into()),
+        );
+        event.output_truncated = true;
+        event
+    }
+
     pub fn new(request: &RunRequest, kind: &'static str, text: Option<String>) -> Self {
         Self {
             run_id: request.run_id.clone(),
@@ -146,6 +158,7 @@ impl RunEvent {
             retry_at: None,
             event_id: None,
             usage: None,
+            output_truncated: false,
             harness: Some(request.harness.clone()),
             model: Some(request.model.clone().unwrap_or_default()),
             approval: None,
@@ -247,7 +260,7 @@ fn safe_option(value: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn spawn(request: &RunRequest) -> Result<Child, String> {
+pub fn spawn(request: &RunRequest, slots: &[std::fs::File]) -> Result<Child, String> {
     if request.run_id.trim().is_empty() || request.conversation_id.trim().is_empty() {
         return Err("Run and conversation IDs are required".into());
     }
@@ -290,6 +303,7 @@ pub fn spawn(request: &RunRequest) -> Result<Child, String> {
     command.env("PATH", crate::platform::child_path(&binary));
     // Give the CLI and any tools it launches a process group owned by this run.
     crate::platform::isolate_process_group(command.as_std_mut());
+    crate::platform::inherit_admission_slots(command.as_std_mut(), slots);
     command.args(harness.args(request));
     command
         .stdin(Stdio::piped())
@@ -376,7 +390,10 @@ pub const CONNECTION_REASON: &str = "Connection problem";
 /// Whether an agent message is it retrying its connection ("Reconnecting... 2/5
 /// (…)", "Reconnecting... waiting for network"), not a final error.
 pub fn is_reconnecting(message: &str) -> bool {
-    message.trim_start().to_ascii_lowercase().starts_with("reconnecting")
+    message
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("reconnecting")
 }
 
 /// Whether a failed run's message says the agent couldn't reach its service:
@@ -646,11 +663,19 @@ mod tests {
 
     #[test]
     fn codex_reconnect_failures_are_connection_problems() {
-        assert!(is_reconnecting("Reconnecting... 2/5 (workspace routing discovery failed)"));
+        assert!(is_reconnecting(
+            "Reconnecting... 2/5 (workspace routing discovery failed)"
+        ));
         assert!(!is_reconnecting("You've hit your usage limit."));
-        assert!(connection_failure("Codex run failed\nReconnecting... 2/5 (workspace routing discovery failed)"));
-        assert!(connection_failure("Reconnecting... waiting for network (Connection failed: error sending request)"));
-        assert!(!connection_failure("Reconnecting... then: You've hit your usage limit"));
+        assert!(connection_failure(
+            "Codex run failed\nReconnecting... 2/5 (workspace routing discovery failed)"
+        ));
+        assert!(connection_failure(
+            "Reconnecting... waiting for network (Connection failed: error sending request)"
+        ));
+        assert!(!connection_failure(
+            "Reconnecting... then: You've hit your usage limit"
+        ));
     }
 
     #[test]

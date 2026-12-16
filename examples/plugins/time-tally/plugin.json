@@ -1,0 +1,8 @@
+{
+  "id": "time-tally",
+  "name": "Time Tally",
+  "version": "1.0.0",
+  "description": "Add time entries from a timesheet and see the total in hours and minutes or decimal hours.",
+  "permissions": [],
+  "pages": [{ "id": "main", "title": "Time Tally", "icon": "T", "entry": "page.html" }]
+}

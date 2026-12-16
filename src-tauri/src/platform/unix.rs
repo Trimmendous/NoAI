@@ -18,6 +18,25 @@ pub fn isolate_process_group(command: &mut Command) {
     command.process_group(0);
 }
 
+/// Keep the pool slots locked across daemon termination. Change CLOEXEC
+/// only in the forked child so unrelated concurrent launches cannot inherit them.
+pub fn inherit_admission_slots(command: &mut Command, slots: &[File]) {
+    use std::os::fd::AsRawFd;
+    let descriptors: Vec<_> = slots.iter().map(File::as_raw_fd).collect();
+    // SAFETY: the caller retains the files through spawn. The callback uses
+    // only fcntl and errno and performs no allocation or locking after fork.
+    unsafe {
+        command.pre_exec(move || {
+            for &fd in &descriptors {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Kill a process group created by `isolate_process_group`.
 pub fn kill_process_tree(pid: u32) {
     // SAFETY: callers pass the PID of a process-group leader they started.

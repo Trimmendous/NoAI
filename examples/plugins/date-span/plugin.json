@@ -1,0 +1,8 @@
+{
+  "id": "date-span",
+  "name": "Date Span",
+  "version": "1.0.0",
+  "description": "Count calendar days between two dates, with an option to include the end date.",
+  "permissions": [],
+  "pages": [{ "id": "main", "title": "Date Span", "icon": "D", "entry": "page.html" }]
+}

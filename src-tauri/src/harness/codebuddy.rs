@@ -51,14 +51,22 @@ impl Harness for CodeBuddy {
         "Skip CodeBuddy's permission prompts (-y). Its most dangerous commands can still be refused."
     }
     fn args(&self, request: &RunRequest) -> Vec<String> {
-        let mut args: Vec<String> = ["-p", "--output-format", "stream-json"].map(str::to_owned).into();
-        let permissions = request.permissions.unwrap_or_else(|| JobPermissions::for_harness(&request.harness));
+        let mut args: Vec<String> = ["-p", "--output-format", "stream-json"]
+            .map(str::to_owned)
+            .into();
+        let permissions = request
+            .permissions
+            .unwrap_or_else(|| JobPermissions::for_harness(&request.harness));
         if request.dangerously_bypass_permissions {
             args.push("-y".into());
         } else {
             match permissions {
-                JobPermissions::WorkspaceWrite => args.extend(["--permission-mode".into(), "acceptEdits".into()]),
-                JobPermissions::ReadOnly => args.extend(["--permission-mode".into(), "plan".into()]),
+                JobPermissions::WorkspaceWrite => {
+                    args.extend(["--permission-mode".into(), "acceptEdits".into()])
+                }
+                JobPermissions::ReadOnly => {
+                    args.extend(["--permission-mode".into(), "plan".into()])
+                }
                 _ => {}
             }
         }
@@ -79,16 +87,27 @@ impl Harness for CodeBuddy {
     }
     fn configured_models(&self, home: &Path) -> Vec<String> {
         // Custom models in ~/.codebuddy/models.json, and CODEBUDDY_MODEL.
-        let mut models: Vec<String> = std::fs::read_to_string(home.join(".codebuddy").join("models.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .map(|config| {
-                let list = config["models"].as_array().cloned().or_else(|| config.as_array().cloned()).unwrap_or_default();
-                list.iter()
-                    .filter_map(|model| model["id"].as_str().or(model["name"].as_str()).or(model.as_str()).map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut models: Vec<String> =
+            std::fs::read_to_string(home.join(".codebuddy").join("models.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .map(|config| {
+                    let list = config["models"]
+                        .as_array()
+                        .cloned()
+                        .or_else(|| config.as_array().cloned())
+                        .unwrap_or_default();
+                    list.iter()
+                        .filter_map(|model| {
+                            model["id"]
+                                .as_str()
+                                .or(model["name"].as_str())
+                                .or(model.as_str())
+                                .map(str::to_owned)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
         if let Ok(model) = std::env::var("CODEBUDDY_MODEL") {
             models.push(model);
         }
@@ -153,7 +172,9 @@ mod tests {
         let args = CodeBuddy.args(&request());
         assert_eq!(&args[..3], ["-p", "--output-format", "stream-json"]);
         assert!(args.windows(2).any(|pair| pair == ["--resume", "s1"]));
-        assert!(args.windows(2).any(|pair| pair == ["--permission-mode", "acceptEdits"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--permission-mode", "acceptEdits"]));
         let mut bypass = request();
         bypass.dangerously_bypass_permissions = true;
         assert!(CodeBuddy.args(&bypass).contains(&"-y".to_owned()));
@@ -163,10 +184,21 @@ mod tests {
     fn its_stream_reads_like_claude_code() {
         // Captured from CodeBuddy Code 2.191.0 (signed out).
         let r = request();
-        let init = CodeBuddy.parse(&r, &json!({"type":"system","subtype":"init","session_id":"01a2","model":"default-model"}));
-        assert!(init.iter().any(|e| e.kind == "session" && e.resume_id.as_deref() == Some("01a2")));
+        let init = CodeBuddy.parse(
+            &r,
+            &json!({"type":"system","subtype":"init","session_id":"01a2","model":"default-model"}),
+        );
+        assert!(init
+            .iter()
+            .any(|e| e.kind == "session" && e.resume_id.as_deref() == Some("01a2")));
         let result = CodeBuddy.parse(&r, &json!({"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"01a2","errors":["Authentication required. Please use /login command to sign in to your account"]}));
         assert_eq!(result.last().unwrap().kind, "error");
-        assert!(result.last().unwrap().text.as_deref().unwrap().contains("/login"));
+        assert!(result
+            .last()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("/login"));
     }
 }

@@ -41,3 +41,11 @@
 :root[data-backdrop='on'] .app-shell, :root[data-backdrop='on'] .chat-window { position: relative; z-index: 1; }
 :root[data-backdrop='on'] .main-frame, :root[data-backdrop='on'] .main-content { background: var(--canvas); }
 :root[data-backdrop='on'] .page-heading p, :root[data-backdrop='on'] .ui-group-title { text-shadow: 0 0 6px var(--backdrop-halo, rgba(0, 0, 0, .6)); }
+/* Menus, popovers and dialogs float over the picture, so the theme's see-through
+   surface would let the flag show through their text. Lay that surface over a
+   solid base (the theme's light or dark system colour) and frost what's behind. */
+:root[data-backdrop='on'] :is(.sessions-filter-menu, .project-menu, .account-menu, .chat-tree-menu, .context-menu, .tab-menu, .flock-details, .page-find, .palette-dialog, .model-dialog, .edit-dialog, .job-dialog, .toast-region > *) {
+  background: linear-gradient(var(--surface), var(--surface)), Canvas;
+  -webkit-backdrop-filter: saturate(160%) blur(24px);
+  backdrop-filter: saturate(160%) blur(24px);
+}

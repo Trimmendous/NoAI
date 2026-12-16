@@ -16,6 +16,26 @@ const MAX_CYCLES = 400;
 const MAX_LEVELS = 300;
 
 const keyOf = (providerId, window) => `${providerId}|${window.label}`;
+const TRACK_KEY = 'noai.limitHistory.track';
+const SHOW_KEY = 'noai.limitHistory.plans';
+
+/** Recording is on unless turned off in Settings › Automation. */
+export function limitTracking(storage = globalThis.localStorage) {
+  try { return storage?.getItem(TRACK_KEY) !== '0'; } catch { return true; }
+}
+export function setLimitTracking(on, storage = globalThis.localStorage) {
+  try { storage?.setItem(TRACK_KEY, on ? '1' : '0'); } catch { /* not kept */ }
+}
+/** The plans whose limit history the Dashboard shows (provider ids). Hiding doesn't stop recording. */
+export function limitHistoryPlans(storage = globalThis.localStorage) {
+  try { const list = JSON.parse(storage?.getItem(SHOW_KEY) || '[]'); return Array.isArray(list) ? list.filter(id => typeof id === 'string') : []; } catch { return []; }
+}
+export function toggleLimitHistoryPlan(id, storage = globalThis.localStorage) {
+  const list = limitHistoryPlans(storage);
+  const next = list.includes(id) ? list.filter(item => item !== id) : [...list, id];
+  try { storage?.setItem(SHOW_KEY, JSON.stringify(next)); } catch { /* not kept */ }
+  return next;
+}
 
 function load(storage) {
   try { return JSON.parse(storage?.getItem(KEY) || '{}') || {}; } catch { return {}; }
@@ -41,6 +61,7 @@ function close(entry, current) {
 
 /** Folds the latest readings into the history. Returns the whole history. */
 export function recordCycles(snapshots, now = Date.now() / 1000, storage = globalThis.localStorage) {
+  if (!limitTracking(storage)) return load(storage);
   const all = load(storage);
   for (const snapshot of snapshots || []) {
     for (const window of snapshot.windows || []) {

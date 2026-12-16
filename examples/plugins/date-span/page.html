@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Date Span</title>
+  <link rel="stylesheet" href="../_sdk/noai.css">
+  <link rel="stylesheet" href="page.css">
+  <script defer src="../_sdk/noai.js"></script>
+  <script defer src="page.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Date Span</h1>
+    <p>Count calendar days for a trip, deadline or reporting period.</p>
+    <div class="card">
+      <label for="start">Start date</label>
+      <input type="date" id="start">
+      <label for="end">End date</label>
+      <input type="date" id="end">
+      <label><input type="checkbox" id="inclusive"> Include the end date</label>
+      <output for="start end inclusive" role="status" aria-live="polite"></output>
+    </div>
+  </main>
+</body>
+</html>

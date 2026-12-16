@@ -1,4 +1,5 @@
 import { element } from './dom.js';
+import { highlightedCode } from './code.js';
 
 // Markdown for agent-written text: chat replies, transcripts, job output and
 // the digest. Built from DOM nodes only; agent text is never inserted as HTML.
@@ -71,7 +72,10 @@ function codeBlock(language, code) {
   });
   header.append(copy);
   const pre = element('pre');
-  pre.append(element('code', '', code));
+  const body = highlightedCode(code, language);
+  pre.append(body);
+  // An unlabelled block that turned out to be shell, JSON or a diff says so.
+  if (!language && body.dataset.language) header.firstChild.textContent = body.dataset.language;
   wrapper.append(header, pre);
   return wrapper;
 }
@@ -118,13 +122,22 @@ function list(source, start) {
   return [node, index];
 }
 
+/** The Markdown source of each top-level block that renderMarkdown builds. */
+export const blockSource = new WeakMap();
+
 export function renderMarkdown(text, className = '') {
   const root = element('div', `markdown${className ? ` ${className}` : ''}`);
   const source = String(text || '').replace(/\r\n?/g, '\n').split('\n');
   let index = 0;
   while (index < source.length) {
+    const start = index, last = root.lastChild;
+    index = block(index);
+    // Each top-level block remembers the Markdown it came from, for copying just that part.
+    if (root.lastChild && root.lastChild !== last) blockSource.set(root.lastChild, source.slice(start, index).join('\n').trim());
+  }
+  function block(index) {
     const line = source[index];
-    if (!line.trim()) { index += 1; continue; }
+    if (!line.trim()) return index + 1;
     const fence = /^\s*(```|~~~)\s*([^\s`]*)/.exec(line);
     if (fence) {
       const body = [];
@@ -132,7 +145,7 @@ export function renderMarkdown(text, className = '') {
       while (index < source.length && !source[index].trim().startsWith(fence[1])) body.push(source[index++]);
       index += 1;
       root.append(codeBlock(fence[2], body.join('\n')));
-      continue;
+      return index;
     }
     const heading = /^\s*(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
     if (heading) {
@@ -140,16 +153,16 @@ export function renderMarkdown(text, className = '') {
       node.append(inline(heading[2]));
       root.append(node);
       index += 1;
-      continue;
+      return index;
     }
-    if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { root.append(element('hr')); index += 1; continue; }
+    if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { root.append(element('hr')); return index + 1; }
     if (/^\s*>/.test(line)) {
       const quoted = [];
       while (index < source.length && /^\s*>/.test(source[index])) quoted.push(source[index++].replace(/^\s*>\s?/, ''));
       const quote = element('blockquote');
       quote.append(...renderMarkdown(quoted.join('\n')).childNodes);
       root.append(quote);
-      continue;
+      return index;
     }
     if (line.includes('|') && isTableDivider(source[index + 1] || '')) {
       const wrap = element('div', 'markdown-table-wrap');
@@ -169,13 +182,13 @@ export function renderMarkdown(text, className = '') {
       table.append(head, body);
       wrap.append(table);
       root.append(wrap);
-      continue;
+      return index;
     }
     if (LIST.test(line)) {
       const [node, next] = list(source, index);
       root.append(node);
       index = next;
-      continue;
+      return index;
     }
     const paragraph = [];
     while (index < source.length && source[index].trim() && (!paragraph.length || !startsBlock(source[index], source[index + 1]))) {
@@ -185,6 +198,7 @@ export function renderMarkdown(text, className = '') {
     const p = element('p');
     p.append(lines(paragraph));
     root.append(p);
+    return index;
   }
   return root;
 }

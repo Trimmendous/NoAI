@@ -1,0 +1,8 @@
+{
+  "id": "markdown-quote",
+  "name": "Markdown Quote",
+  "version": "1.0.0",
+  "description": "Add or remove one level of quoting across a Markdown excerpt.",
+  "permissions": [],
+  "pages": [{ "id": "main", "title": "Markdown Quote", "icon": "“", "entry": "page.html" }]
+}

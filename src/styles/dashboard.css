@@ -261,3 +261,35 @@ button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visib
 
 .account-cli-update { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; margin-top: 8px; padding: 4px 9px; border-radius: var(--radius-sm); color: var(--ink); background: var(--accent-soft); font-size: 12px; }
 .account-cli-update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* Your plans › the Limit history switch: a quiet capsule that tints when on. */
+.plans-head-tools { display: flex; align-items: center; gap: 10px; }
+.plan-card-head .plans-history-toggle { flex: none; justify-content: center; width: 26px; min-height: 26px; height: 26px; margin-left: auto; padding: 0; }
+.plan-card-copy { flex: 1; }
+.plans-history-toggle { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 11px 3px 9px; border: 0; border-radius: var(--radius-pill); color: var(--ink-soft); background: var(--fill); font-size: 12px; font-weight: 500; transition: background-color .15s var(--ease), color .15s var(--ease); }
+.plans-history-toggle svg { width: 14px; height: 14px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.plans-history-toggle:hover { background: var(--fill-hover); }
+.plans-history-toggle[aria-pressed='true'] { color: var(--accent); background: var(--accent-soft); }
+.plans-history-toggle:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* The time frame for the whole Dashboard: pinned at the top so it's always one click away. */
+.dashboard-timeframe { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 -40px 16px; padding: 10px 40px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--canvas) 84%, transparent); -webkit-backdrop-filter: saturate(170%) blur(18px); backdrop-filter: saturate(170%) blur(18px); }
+.dashboard-timeframe-label { color: var(--ink-soft); font-size: 13px; font-weight: 600; }
+.dashboard-range span { min-width: 0; padding: 5px 12px; }
+.dashboard-custom { display: flex; align-items: center; gap: 6px; color: var(--ink-muted); }
+.dashboard-custom[hidden] { display: none; }
+.dashboard-custom label { margin: 0; }
+.dashboard-date { height: 30px; padding: 0 8px; border: 0; border-radius: 8px; color: var(--ink); background: var(--fill); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dashboard-date:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.home-view .dashboard-timeframe .dashboard-filters { margin: 0 0 0 auto; gap: 6px; }
+
+/* Totals: the time frame's tiles under its name, and the streak set apart (it ignores the time frame). */
+.home-view .metrics-totals { display: grid; grid-template-columns: minmax(0, 4fr) minmax(150px, 1fr); gap: 10px 16px; margin-bottom: 18px; }
+.metrics-totals-group { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.metrics-totals-group.is-streak { padding-left: 16px; border-left: 1px solid var(--line); }
+.metrics-totals-caption { margin: 0 2px; color: var(--ink-soft); font-size: 12px; font-weight: 600; }
+.metrics-totals-group.is-streak .metrics-totals-caption { color: var(--ink-muted); font-weight: 500; }
+.metrics-totals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.metrics-totals-grid .ui-stat, .metrics-totals-group.is-streak .ui-stat { padding: 12px 14px; border-radius: var(--radius-md); }
+.metrics-totals-grid .ui-stat strong, .metrics-totals-group.is-streak .ui-stat strong { font-size: 24px; }
+@media (max-width: 860px) { .home-view .metrics-totals { grid-template-columns: 1fr; } .metrics-totals-group.is-streak { padding-left: 0; border-left: 0; } .dashboard-timeframe { margin-inline: -16px; padding-inline: 16px; } }

@@ -8,7 +8,21 @@ export function isNative() {
   return typeof tauri()?.core?.invoke === 'function';
 }
 
+// The tour swaps in sample data: reads it answers come from it, changes are refused,
+// anything else (agents, models, settings) still reaches the app.
+let demo = null;
+const DEMO_CHANGES = /^(create_|edit_|cancel_|retry_|pause_|resume_scheduled|delete_|set_digest|run_digest_now|start_run|set_scheduled_task_auto_resume)/;
+/** Answers reads from `handler(command, args)` (return undefined to pass through); null turns it off. */
+export function setDemoBridge(handler) { demo = typeof handler === 'function' ? handler : null; }
+export function demoActive() { return !!demo; }
+const live = command => isNative() || (!!demo && demo(command, {}) !== undefined);
+
 async function invoke(command, args) {
+  if (demo) {
+    const answer = demo(command, args);
+    if (answer !== undefined) return structuredClone(answer);
+    if (DEMO_CHANGES.test(command)) throw new Error('This is the tour’s sample data, so nothing was changed. Finish or skip the tour to use your own.');
+  }
   if (!isNative()) throw new Error('This action requires the Noai desktop app.');
   try { return await tauri().core.invoke(command, args); }
   catch (error) {
@@ -67,16 +81,17 @@ export async function listenRunEvents(callback) {
   return listen('noai:run', (event) => callback(event.payload));
 }
 
-export async function providerUsage() {
-  return isNative() ? invoke('get_provider_usage') : [];
+/** Every account's usage, or only `provider`'s. */
+export async function providerUsage(provider = null) {
+  return live('get_provider_usage') ? invoke('get_provider_usage', provider ? { provider } : {}) : [];
 }
 
 export async function harnessModels(harness) {
-  return isNative() ? invoke('get_harness_models', { harness }) : [];
+  return live('get_harness_models') ? invoke('get_harness_models', { harness }) : [];
 }
 
 export async function resumeJobs() {
-  return isNative() ? invoke('get_resume_jobs') : [];
+  return live('get_resume_jobs') ? invoke('get_resume_jobs') : [];
 }
 
 /** Tries a waiting run again within a few seconds instead of at its retry time. */
@@ -96,7 +111,7 @@ export async function ensureProject(projectPath = null) {
   return invoke('ensure_project', { projectPath });
 }
 export async function listScheduledTasks() {
-  return isNative() ? invoke('list_scheduled_tasks') : [];
+  return live('list_scheduled_tasks') ? invoke('list_scheduled_tasks') : [];
 }
 export async function createScheduledTask(input) {
   return invoke('create_scheduled_task', { input });
@@ -107,7 +122,7 @@ export async function cancelScheduledTask(id) {
 export async function pauseScheduledTask(id) { return invoke('pause_scheduled_task', { id }); }
 export async function resumeScheduledTask(id) { return invoke('resume_scheduled_task', { id }); }
 export async function getScheduledTaskRuns(id) {
-  return isNative() ? invoke('get_scheduled_task_runs', { id }) : [];
+  return live('get_scheduled_task_runs') ? invoke('get_scheduled_task_runs', { id }) : [];
 }
 export async function listenScheduledTasks(callback) {
   if (!isNative()) return () => {};
@@ -115,11 +130,11 @@ export async function listenScheduledTasks(callback) {
 }
 
 export async function connectEvents() { if (isNative()) return invoke('connect_events'); }
-export async function activeRuns() { return isNative() ? invoke('get_active_runs') : []; }
+export async function activeRuns() { return live('get_active_runs') ? invoke('get_active_runs') : []; }
 
-export async function activityMetrics() { return isNative() ? invoke('get_activity_metrics') : {records:[]}; }
+export async function activityMetrics() { return live('get_activity_metrics') ? invoke('get_activity_metrics') : {records:[]}; }
 
-export async function listLocalSessions() { return isNative() ? invoke('list_local_sessions') : {sessions:[]}; }
+export async function listLocalSessions() { return live('list_local_sessions') ? invoke('list_local_sessions') : {sessions:[]}; }
 export async function getLocalSession(id, offset = 0) { return invoke('get_local_session', {id, offset}); }
 /** A chat's or job run's session in local history (context fill, compactions); null when not found. */
 export async function findLocalSession(harness, sessionId) { return isNative() && harness && sessionId ? invoke('find_local_session', {harness, sessionId}) : null; }
@@ -130,11 +145,11 @@ export async function retryScheduledTask(id, startAt, expectedLastRunId) { retur
 
 export async function openWebLink(url) { if (isNative()) return invoke('open_web_link', { url }); window.open(url, '_blank', 'noopener'); }
 
-export async function getDigest() { return isNative() ? invoke('get_digest') : { task: null, runs: [] }; }
+export async function getDigest() { return live('get_digest') ? invoke('get_digest') : { task: null, runs: [] }; }
 export async function setDigest(input) { return invoke('set_digest', { input }); }
-export async function getJobInstructions() { return isNative() ? invoke('get_job_instructions') : { recurring: '', oneTime: '' }; }
+export async function getJobInstructions() { return live('get_job_instructions') ? invoke('get_job_instructions') : { recurring: '', oneTime: '' }; }
 export async function setJobInstructions(input) { return invoke('set_job_instructions', { input }); }
-export async function getWakeStatus() { return isNative() ? invoke('get_wake_status') : { supported: false, enabled: false, detail: 'Open the desktop app to manage sleep and wake.' }; }
+export async function getWakeStatus() { return live('get_wake_status') ? invoke('get_wake_status') : { supported: false, enabled: false, detail: 'Open the desktop app to manage sleep and wake.' }; }
 export async function setWakeForJobs(enabled) { return invoke('set_wake_for_jobs', { enabled }); }
 export async function openChatWindow(conversationId, title, x = null, y = null) { return invoke('open_chat_window', { conversationId, title, x, y }); }
 export async function focusChatWindow(conversationId) { return invoke('focus_chat_window', { conversationId }); }
@@ -146,27 +161,27 @@ export async function listenChatWindows(onAction, onClosed) {
   await tauri().event.listen('noai:chat-window-closed', event => onClosed(String(event.payload || '')));
 }
 export async function sendToChatWindow(conversationId, chat) { if (isNative()) return tauri().event.emitTo(`chat-${conversationId}`, 'noai:chat-window-sync', { id: conversationId, chat }); }
-export async function listPlugins() { return isNative() ? invoke('list_plugins') : []; }
+export async function listPlugins() { return live('list_plugins') ? invoke('list_plugins') : []; }
 export async function setPluginEnabled(id, enabled) { return invoke('set_plugin_enabled', { id, enabled }); }
 export async function createExamplePlugin() { return invoke('create_example_plugin'); }
 /** Adds a plugin that ships with Noai (e.g. 'showdown') to ~/.noai/plugins. */
 export async function installBundledPlugin(id) { return invoke('install_bundled_plugin', { id }); }
 export async function deletePlugin(id) { return invoke('delete_plugin', { id }); }
 export async function openPluginsFolder() { return invoke('open_plugins_folder'); }
-export async function getAutomation() { return isNative() ? invoke('get_automation') : { notifyFinished: true, notifyProblems: true, notifyLimits: true, reservePercent: null, offHours: { enabled: false, startMinute: 1320, endMinute: 420 } }; }
+export async function getAutomation() { return live('get_automation') ? invoke('get_automation') : { notifyFinished: true, notifyProblems: true, notifyLimits: true, reservePercent: null, offHours: { enabled: false, startMinute: 1320, endMinute: 420 } }; }
 export async function setAutomation(input) { return invoke('set_automation', { input }); }
 /** Go / Wait / Stop per agent: { [harness]: { light, until?, reason, manual, since } }. */
-export async function getRateGates() { return isNative() ? invoke('get_rate_gates') : {}; }
+export async function getRateGates() { return live('get_rate_gates') ? invoke('get_rate_gates') : {}; }
 export async function setRateGate(harness, light) { return invoke('set_rate_gate', { harness, light }); }
 export async function openSummaryWindow(dirs, title) { return invoke('open_summary_window', { dirs, title }); }
-export async function readSummary(dirs) { return isNative() ? invoke('read_summary', { dirs }) : null; }
+export async function readSummary(dirs) { return live('read_summary') ? invoke('read_summary', { dirs }) : null; }
 export async function runDigestNow() { return invoke('run_digest_now'); }
 
 /** The newest GitHub release and whether it's newer than this build (`level`: major, minor, patch or null). */
-export async function checkForUpdate() { return isNative() ? invoke('check_for_update') : null; }
+export async function checkForUpdate() { return live('check_for_update') ? invoke('check_for_update') : null; }
 /** Downloads a release installer to ~/Downloads and opens it; returns the saved path. */
 export async function installUpdate(assetId) { return invoke('install_update', {assetId}); }
-export async function listReleases() { return isNative() ? invoke('list_releases') : []; }
+export async function listReleases() { return live('list_releases') ? invoke('list_releases') : []; }
 /** A desktop notification (Notification Center, notify-send, a Windows toast). */
 export async function notifyUser(title, body) { if (isNative()) await invoke('notify_user', {title, body}); }
 /** Shows a working directory in the file manager (existing folders only). */
@@ -177,7 +192,25 @@ export async function respondApproval(runId, requestId, optionId) { return invok
 export async function printPage() { if (isNative()) return invoke('print_page'); window.print(); }
 
 export async function checkCliReleases(installed) {
-  return isNative() ? invoke('check_cli_releases', { installed }) : [];
+  return live('check_cli_releases') ? invoke('check_cli_releases', { installed }) : [];
 }
 
 export async function updateInstalledCli(id) { return invoke('update_installed_cli', { id }); }
+
+// ---- First-run tour (state in ~/.noai/tour.json; localStorage in the browser preview) ----
+const TOUR_KEY = 'noai.tour.v1';
+/** `{ seen, outcome, step, at }` — `seen` stops the tour opening by itself. */
+export async function getTour() {
+  if (isNative()) return invoke('get_tour');
+  try { return { seen: false, ...JSON.parse(globalThis.localStorage?.getItem(TOUR_KEY) || '{}') }; } catch { return { seen: false }; }
+}
+export async function setTour(outcome, step = 0) {
+  if (isNative()) return invoke('set_tour', { outcome, step });
+  const value = { seen: true, outcome, step, at: Math.floor(Date.now() / 1000) };
+  try { globalThis.localStorage?.setItem(TOUR_KEY, JSON.stringify(value)); } catch { /* preview storage unavailable */ }
+  return value;
+}
+export async function resetTour() {
+  if (isNative()) return invoke('reset_tour');
+  try { globalThis.localStorage?.removeItem(TOUR_KEY); } catch { /* preview storage unavailable */ }
+}

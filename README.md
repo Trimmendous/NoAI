@@ -1,5 +1,7 @@
 # Noai
 
+Made by AI-maxxing
+
 A calm little desktop app for working with coding agents like Codex, Claude Code and Gemini CLI. Chat with them, schedule jobs that run while you're away, and see what they've been up to. Noai stores its workspace and job history locally. The agent you choose may send prompts, context, and tool results to its provider. The daily digest sends selected job and session details to its configured agent.
 
 It's built with Tauri, Rust and plain HTML/CSS/JS: no frameworks, no tracking.
@@ -41,7 +43,7 @@ It's built with Tauri, Rust and plain HTML/CSS/JS: no frameworks, no tracking.
 - **Jobs**: tell an agent to do something now, later, or every day. Closing the window doesn't stop them. Jobs start in the selected project folder. Noai notifies you when jobs finish or need you, and a usage budget keeps part of each limit for you.
 - **Auto-resume**: if an agent hits its usage limit, Noai waits for the reset and picks up where it left off. If your connection drops, it retries on its own, and right away once you're back online.
 - **Sessions**: every past conversation in one list, including ones you started outside Noai. Each one shows how full its context got and how many tokens it used.
-- **Dashboard and Activity**: charts of your token use, tool calls and errors over time.
+- **Dashboard**: charts of your token use, tool calls and errors over time, with one period for every chart.
 - **Models**: every agent on your computer and the models it can use, drawn as flocks, solar systems or a graph.
 - **Accounts**: how much of your Claude or Codex quota you have left.
 - **Daily digest**: a short morning report on what ran, what broke and what needs you.

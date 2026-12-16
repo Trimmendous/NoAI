@@ -11,8 +11,8 @@ import { attachScrollJump } from './components/scroll-jump.js';
 import { initHandoffs } from './components/handoffs.js';
 import { handoffPrompt, chatDigest, addLink, newGroupId } from './core/chat-tree.js';
 import { initLimitHistory } from './components/limit-history.js';
-import { limitHistory } from './core/limit-history.js';
-import { extendChain, foldRecords } from './core/session-chain.js';
+import { limitHistory, limitHistoryPlans, limitTracking, setLimitTracking } from './core/limit-history.js';
+import { compactionIssue, extendChain, foldRecords } from './core/session-chain.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { initInsights } from './components/insights.js';
 import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval, printPage } from './services/bridge.js';
@@ -25,9 +25,9 @@ import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunE
 import { loadInitialWorkspace, createWorkspacePersistence } from './services/workspace.js';
 import { basename, element, toast } from './components/dom.js';
 import { createMessageRenderer, setApprovalHandler, setRetryHandler } from './components/messages.js';
-import { renderAccounts, renderActivity } from './components/panels.js';
+import { renderAccounts } from './components/panels.js';
 import { buildProviderCards } from './services/providers.js';
-import { renderJobs, countdown } from './components/jobs.js';
+import { countdown } from './components/jobs.js';
 import { initScheduledTasks } from './components/scheduled-tasks.js';
 import { initDigest } from './components/digest.js';
 import { initModels } from './components/models.js';
@@ -37,6 +37,7 @@ import { initWorkspace } from './components/workspace.js';
 import { initPluginHost } from './plugins/host.js';
 import { initPalette } from './components/palette.js';
 import { initPlans } from './components/plans.js';
+import { createJobSeen } from './core/job-seen.js';
 import { relativeTime } from './components/ui.js';
 import { createSplash } from './components/splash.js';
 import { setSummaryReader } from './components/summary.js';
@@ -63,6 +64,9 @@ import { openChatWindow, focusChatWindow, closeChatWindow, listenChatWindows, se
 import { CHANGELOG, VERSION } from './core/changelog.js';
 import { applyAccessibility, readAccessibility, ACCESSIBILITY_DEFAULTS } from './core/accessibility.js';
 import { setLinkHandler, renderMarkdown } from './components/markdown.js';
+import { initTour } from './components/tour.js';
+import { createDemoBridge } from './core/tour-demo.js';
+import { getTour, setTour, setDemoBridge, demoActive } from './services/bridge.js';
 setLinkHandler(url => openWebLink(url).catch(error => toast(String(error.message || error), 'error')));
 import { addPart, recoverJobMessage } from './core/recovery.js';
 
@@ -77,7 +81,6 @@ let pluginHost = null; // plugins (pages, commands, themes, agents); set up once
 // Chats torn off into their own windows, and what each was last sent.
 const detachedChats = new Map();
 const runs = new Map();
-const activity = [];
 let runtime = { harnesses: [], platform: native ? 'desktop' : 'browser' };
 let view = 'home';
 const cliReleases = new Map();
@@ -119,7 +122,20 @@ splash.step(0.35, 'Getting things ready…');
 const theme = initTheme(initial.preferences);
 initMatrixRain($('#matrix-rain'));
 const persistence = createWorkspacePersistence({ onError: () => toast('Changes could not be saved. Keep Noai open and try again.', 'error') });
+// Jobs with a result you haven't opened yet: a dot on Jobs in the sidebar.
+const jobSeen = createJobSeen();
+function updateJobsBadge(tasks) {
+  if (demoActive()) return; // the tour's sample jobs never touch what you've seen
+  jobSeen.sync(tasks);
+  const count = jobSeen.unseen(tasks).length;
+  const button = $('.nav-item[data-view="jobs"]');
+  button.querySelector('.jobs-unseen-dot').hidden = !count;
+  if (count) button.setAttribute('aria-label', `Jobs, ${count} new result${count === 1 ? '' : 's'}`);
+  else button.removeAttribute('aria-label');
+  button.title = count ? `${count} job${count === 1 ? ' has a' : 's have'} new result${count === 1 ? '' : 's'}` : '';
+}
 const scheduledTasks = initScheduledTasks({
+  seen: { ...jobSeen, sync: tasks => { if (!demoActive()) jobSeen.sync(tasks); }, markSeen: task => !demoActive() && jobSeen.markSeen(task), markAll: tasks => !demoActive() && jobSeen.markAll(tasks) }, onTasks: updateJobsBadge,
   findSession: findLocalSession,
   onInsight: task => openInsights({ kind: 'job', id: task.id, title: task.title }),
   navigate: setView, list: listScheduledTasks, create: createScheduledTask, edit: editScheduledTask, retry: retryScheduledTask, cancel: cancelScheduledTask, pause: pauseScheduledTask, resume: resumeScheduledTask,
@@ -142,7 +158,13 @@ function chatWithModel(harness, model) {
 const modelsPanel = initModels({ getRuntime: () => runtime, getModels: harnessModels, getCustomModels: () => store.getState().preferences.customModels || {}, fetchMetrics: chatMetrics, native, onChat: (harness, model) => chatWithModel(harness, model) });
 const digestPanel = initDigest({
   get: getDigest, set: setDigest, runNow: runDigestNow, getModels: harnessModels, native, toast,
-  getRuntime: () => runtime,
+  getRuntime: () => runtime, fetchMetrics: chatMetrics, fetchJobRuns: loadJobRuns,
+  // Digests you haven't opened: a dot on Digest in the sidebar, like Jobs.
+  onUnread: count => {
+    const button = document.querySelector('.nav-item[data-view="digest"]');
+    button.querySelector('.digest-unread-dot').hidden = !count;
+    if (count) button.setAttribute('aria-label', `Digest, ${count} unread`); else button.removeAttribute('aria-label');
+  },
   getCustomModels: () => store.getState().preferences.customModels || {},
 });
 
@@ -162,16 +184,14 @@ async function loadJobRuns() {
   }));
   return results;
 }
-const metricsPanel = initActivityMetrics({fetchMetrics:chatMetrics, native, fetchJobRuns:loadJobRuns});
+const metricsPanel = initActivityMetrics({fetchMetrics:chatMetrics, native, fetchJobRuns:loadJobRuns, getUsage:() => usage,
+  // The Dashboard's one period and agent filter drive Limit history too.
+  onFilters:({ since, until, harness }) => limitHistoryPanel?.configure({ since, until, harness })});
 let metricsTimer;
 // Insights: a metrics report for a time frame, a session or a job.
 const insights = initInsights({
   fetchMetrics: chatMetrics, fetchSessions: listLocalSessions, fetchJobRuns: loadJobRuns, toast, print: printPage,
-  openSession: id => { history.pushState({ sessionId: id }, '', `#session=${encodeURIComponent(id)}`); setInterval(() => {
-  if (!document.hidden) void refreshRuntime();
-}, CLI_CHECK_INTERVAL);
-
-void sessionsPanel.route(); },
+  openSession: id => { history.pushState({ sessionId: id }, '', `#session=${encodeURIComponent(id)}`); void sessionsPanel.route(); },
   openJob: id => void scheduledTasks.openJob(id),
 });
 function openInsights(scope) { setView('insight'); void insights.open(scope); }
@@ -233,7 +253,6 @@ function setView(next) {
   render();
   $('.main-content').scrollTop = viewScroll.get(next) || 0;
   if (next === 'accounts' && Date.now() - lastUsageCheck > 60000) void refreshUsage();
-  if (next === 'activity') void refreshJobs();
   if (next === 'home') { void drawLimitHistory(); void metricsPanel.refresh(); if (Date.now() - lastUsageCheck > 60000) void refreshUsage(); }
   if (next === 'sessions') void sessionsPanel.refresh();
   if (next === 'jobs') void scheduledTasks.onShow();
@@ -406,7 +425,7 @@ async function loadModels(harness) {
 function render() {
   const state = store.getState();
   const conversation = active();
-  for (const name of ['insight', 'home', 'chat', 'chats', 'help', 'plugin', 'models', 'settings', 'accounts', 'activity', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
+  for (const name of ['insight', 'home', 'chat', 'chats', 'help', 'plugin', 'models', 'settings', 'accounts', 'jobs', 'digest', 'sessions', 'session', 'session-conversation', 'job', 'job-conversation']) $(`#view-${name}`).hidden = name !== view;
   document.querySelectorAll('.nav-item[data-view]').forEach(button => {
     const selected = button.dataset.view === view || ['session', 'session-conversation'].includes(view) && button.dataset.view === 'sessions' || ['job', 'job-conversation'].includes(view) && button.dataset.view === 'jobs';
     button.classList.toggle('is-active', selected);
@@ -450,11 +469,7 @@ function render() {
   if (unreadUpdates) accountsButton.setAttribute('aria-label', `Accounts, ${unreadUpdates} CLI update${unreadUpdates === 1 ? '' : 's'} available`);
   else accountsButton.removeAttribute('aria-label');
   if (view === 'accounts') renderAccounts($('#account-list'), runtime, native, usage, state.preferences.manualPlans, openPlanLabel, gates, changeGate, openSetup, openAccount, cliReleases,
-    openCliNotes, updateCli, updatingClis);
-  if (view === 'activity') {
-    renderActivity($('#activity-list'), state, activity);
-    renderJobs($('#resume-list'), jobs, stopJob);
-  }
+    openCliNotes, updateCli, updatingClis, native ? refreshAccount : null, refreshingAccounts);
   $('#help-back').hidden = !helpReturn;
   if (helpReturn) $('#help-back').textContent = `← Back to ${helpReturn.title || 'previous page'}`;
   $('#settings-back').hidden = !settingsReturn;
@@ -511,7 +526,7 @@ function openCliNotes(provider, release) {
   dialog.showModal();
 }
 
-$('#cli-release-close').addEventListener('click', () => $('#cli-release-dialog').close());
+for (const id of ['#cli-release-close', '#cli-release-x']) $(id).addEventListener('click', () => $('#cli-release-dialog').close());
 
 async function updateCli(provider, release) {
   const id = provider.harness;
@@ -559,9 +574,9 @@ async function refreshRuntime({ forceCliCheck = false } = {}) {
     }
     void refreshCliUpdates(forceCliCheck);
     const installed = runtime.harnesses.filter(item => item.installed && getHarness(item.id)?.available);
-    $('#runtime-label').textContent = native ? `${installed.length} local agent${installed.length === 1 ? '' : 's'} available` : 'Desktop preview';
-    $('.runtime-row').classList.toggle('is-ready', native && installed.length > 0);
-    $('.runtime-row').classList.remove('is-error');
+    // No sidebar line for this; the state stays on <body> (tests read it).
+    document.body.dataset.runtime = native ? 'ready' : 'preview';
+    document.body.dataset.agents = String(installed.length);
     if (!active()) {
       const preferred = preferredHarness(runtime.harnesses, defaultHarness);
       if (preferred !== defaultHarness) { defaultHarness = preferred; defaultModel = ''; }
@@ -571,10 +586,25 @@ async function refreshRuntime({ forceCliCheck = false } = {}) {
     digestPanel.onRuntime();
     if (view === 'models') void modelsPanel.refresh();
   } catch (error) {
-    $('#runtime-label').textContent = 'Runtime unavailable';
-    $('.runtime-row').classList.add('is-error');
+    document.body.dataset.runtime = 'error';
     toast(`Could not check local agents: ${String(error)}`, 'error');
   } finally { $('#refresh-accounts').disabled = false; render(); }
+}
+
+// Accounts › the refresh button on one card: checks just that account.
+const refreshingAccounts = new Set();
+async function refreshAccount(id) {
+  if (!native || refreshingAccounts.has(id)) return;
+  refreshingAccounts.add(id);
+  render();
+  try {
+    const [fresh, nextGates] = await Promise.all([providerUsage(id), getRateGates().catch(() => gates)]);
+    gates = nextGates;
+    for (const snapshot of fresh) usage = usage.some(item => item.id === snapshot.id) ? usage.map(item => item.id === snapshot.id ? snapshot : item) : [...usage, snapshot];
+    plans?.render(usage); metricsPanel.status();
+  }
+  catch (error) { toast(`Could not check this account: ${String(error)}`, 'error'); }
+  finally { refreshingAccounts.delete(id); render(); }
 }
 
 async function refreshUsage() {
@@ -583,18 +613,22 @@ async function refreshUsage() {
   $('#refresh-accounts').disabled = true;
   try {
     [usage, gates] = await Promise.all([providerUsage(), getRateGates().catch(() => gates)]);
-    lastUsageCheck = Date.now(); plans?.render(usage); void drawLimitHistory();
+    lastUsageCheck = Date.now(); plans?.render(usage); metricsPanel.status(); void drawLimitHistory();
   }
   catch (error) { toast(`Could not refresh usage: ${String(error)}`, 'error'); }
   finally { checkingUsage = false; $('#refresh-accounts').disabled = false; render(); }
 }
 
 // Dashboard → Limit history: each limit's windows, with tokens from local history.
-const limitHistoryPanel = initLimitHistory($('#limit-history'));
+// var: the metrics panel above configures it as soon as it renders.
+var limitHistoryPanel = initLimitHistory($('#limit-history'));
+// Each plan card's History switch picks whose history shows; none picked hides the section.
+function shownLimitPlans() { return limitTracking() ? limitHistoryPlans() : []; }
+limitHistoryPanel.configure({ ...metricsPanel.filters(), providers: shownLimitPlans() });
 // Drawn only while the Dashboard shows, and only when something changed.
 var limitHistoryKey = ''; // var: setView may draw before this line runs
 async function drawLimitHistory() {
-  if (view !== 'home' || document.hidden) return;
+  if (view !== 'home' || document.hidden || !shownLimitPlans().length) return;
   const history = limitHistory();
   let records = [];
   try { records = (await chatMetrics()).records || []; } catch { /* reported capacity is still available */ }
@@ -619,11 +653,6 @@ async function changeGate(harness, light) {
     if (light === 'go') void refreshJobs();
   } catch (error) { toast(`Could not change ${harness}: ${String(error)}`, 'error'); }
   render();
-}
-
-async function stopJob(jobId) {
-  try { await cancelResumeJob(jobId); await refreshJobs(); }
-  catch (error) { toast(`Could not cancel scheduled work: ${String(error)}`, 'error'); }
 }
 
 async function refreshJobs() {
@@ -662,6 +691,9 @@ function finishRun(runId, error, interrupted = false) {
   const run = runs.get(runId);
   if (!run) return;
   runs.delete(runId);
+  const compacted = run.compact && !error && !interrupted;
+  const summary = compacted && store.getState().conversations.find(item => item.id === run.conversationId)
+    ?.messages.find(item => item.id === run.messageId)?.content?.trim();
   updateConversation(run.conversationId, conversation => ({
     ...conversation,
     updatedAt: new Date().toISOString(),
@@ -670,28 +702,21 @@ function finishRun(runId, error, interrupted = false) {
       ...(error ? [createMessage('system', error)] : []),
     ],
   }));
-  if (run.compact && !error && !interrupted) {
-    const conversation = store.getState().conversations.find(item => item.id === run.conversationId);
-    const summary = conversation?.messages.find(item => item.id === run.messageId)?.content?.trim();
-    if (summary && summary !== 'The agent finished without a text response.') freshSession(run.conversationId, 'Context compacted. The agent continues in a fresh session with the summary above.', summary.slice(0, 60000));
-    else updateConversation(run.conversationId, item => ({ ...item, messages: [...item.messages, createMessage('system', 'Compaction didn\u2019t produce a summary, so the context was kept.')] }));
+  if (compacted) {
+    const issue = compactionIssue(summary || '', run.outputTruncated);
+    if (issue) updateConversation(run.conversationId, item => ({ ...item, messages: [...item.messages, createMessage('system', issue)] }));
+    else freshSession(run.conversationId, 'Context compacted. The agent continues in a fresh session with the summary above.', summary);
   }
   void persistence.flush().catch(() => {});
   notifyChatFinished(run.conversationId, error, interrupted);
   // Queued messages go next, unless the run failed or was stopped: then they wait for you.
   const queued = store.getState().conversations.find(item => item.id === run.conversationId)?.queue?.length;
   if (queued) {
-    if (error || interrupted) updateConversation(run.conversationId, item => ({ ...item, queuePaused: true }));
+    if (run.sendNowId && !error) void sendNextQueued(run.conversationId, run.sendNowId);
+    else if (error || interrupted) updateConversation(run.conversationId, item => ({ ...item, queuePaused: true }));
     else setTimeout(() => void sendNextQueued(run.conversationId), 0);
   }
   pluginHost?.emit('chat.finished', { chatId: run.conversationId, error: error || null, stopped: !!interrupted }, 'chats:read');
-}
-
-// A one-line label for a tool call: its name, then the start of its command or file.
-function toolLabel(text) {
-  const [name, ...rest] = (text || 'Agent working').split('\n');
-  const detail = rest.join(' ').trim();
-  return detail ? `${name}: ${detail.length > 120 ? `${detail.slice(0, 119)}…` : detail}` : name;
 }
 
 function onRunEvent(event) {
@@ -705,7 +730,8 @@ function onRunEvent(event) {
     runs.set(event.runId, run);
   }
   if (!run || run.conversationId !== event.conversationId) { void refreshJobs(); return; }
-  if (event.eventId) updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, lastEventId: event.eventId } : message) }));
+  const model = typeof event.model === 'string' && event.model.trim();
+  if (event.eventId || model) updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, ...(event.eventId && { lastEventId: event.eventId }), ...(model && { model }) } : message) }));
   // The agent carrying on after a "Reconnecting…": the working strip goes back to what it's doing.
   if (['text', 'activity', 'reasoning', 'thinking', 'tool_output', 'tool_error'].includes(event.type) && message?.reconnecting) {
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(reply => reply.id === run.messageId ? { ...reply, reconnecting: '' } : reply) }));
@@ -754,16 +780,16 @@ function onRunEvent(event) {
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: [...(message.parts || []), question].slice(-PART_LIMIT) } : message) }));
     notifyApproval(run.conversationId, question.title);
   } else if (event.type === 'notice' && event.text) {
-    toast(event.text, 'error');
+    if (event.outputTruncated) {
+      run.outputTruncated = true;
+      updateConversation(run.conversationId, item => ({ ...item, messages: [...item.messages, createMessage('system', event.text)] }));
+    } else toast(event.text, 'error');
   } else if (event.type === 'safeguard' && event.text) {
     // Keep a note in the chat too: the reply may be missing work the agent meant to do.
     toast(event.text, 'error');
     updateConversation(run.conversationId, item => ({ ...item, messages: [...item.messages, createMessage('system', event.text)] }));
   } else if (event.type === 'activity') {
     if (event.text) updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: addPart(message.parts, 'tool', event.text) } : message) }));
-    activity.unshift({ id: crypto.randomUUID(), text: toolLabel(event.text), title: getHarness(run.harness)?.label, at: new Date().toISOString() });
-    if (activity.length > 100) activity.length = 100;
-    if (view === 'activity') renderActivity($('#activity-list'), store.getState(), activity);
   } else if (event.type === 'error') {
     finishRun(event.runId, event.text || 'The agent could not finish this request.');
     void refreshJobs();
@@ -821,11 +847,11 @@ function unqueue(conversationId, queuedId) {
   });
 }
 /** Sends the first queued message, if the chat is idle. */
-async function sendNextQueued(conversationId) {
+async function sendNextQueued(conversationId, selectedId) {
   const conversation = store.getState().conversations.find(item => item.id === conversationId);
-  const next = conversation?.queue?.[0];
+  const next = conversation?.queue?.find(entry => !selectedId || entry.id === selectedId);
   if (!next || running(conversationId)) return;
-  updateConversation(conversationId, item => ({ ...item, queuePaused: false, queue: (item.queue || []).slice(1) }));
+  updateConversation(conversationId, item => ({ ...item, queuePaused: false, queue: item.queue.filter(entry => entry.id !== next.id) }));
   await runPrompt(store.getState().conversations.find(item => item.id === conversationId), next.text);
 }
 /** Queued messages above the composer: each can be removed; a paused queue can be resumed. */
@@ -834,11 +860,12 @@ function renderQueue(conversation) {
   const queue = conversation?.queue || [];
   node.hidden = !queue.length;
   if (!queue.length) { node.replaceChildren(); return; }
-  const signature = JSON.stringify([conversation.id, queue, conversation.queuePaused, !!running(conversation.id)]);
+  const run = running(conversation.id);
+  const signature = JSON.stringify([conversation.id, queue, conversation.queuePaused, run?.runId, run?.stopping, run?.sendNowId]);
   if (node.dataset.signature === signature) return;
   node.dataset.signature = signature;
   const head = element('div', 'composer-queue-head');
-  const idle = !running(conversation.id);
+  const idle = !run;
   head.append(element('span', '', conversation.queuePaused && idle ? `${queue.length} queued · paused after the last run` : `${queue.length} queued · sent in order when the agent finishes`));
   if (idle) {
     const send = element('button', 'composer-queue-send', 'Send next');
@@ -854,7 +881,19 @@ function renderQueue(conversation) {
     remove.setAttribute('aria-label', 'Remove from queue');
     remove.title = 'Remove from queue';
     remove.addEventListener('click', () => unqueue(conversation.id, entry.id));
-    item.append(element('span', 'composer-queue-text', entry.text), remove);
+    item.append(element('span', 'composer-queue-text', entry.text));
+    if (run) {
+      const send = element('button', 'composer-queue-send', run.sendNowId === entry.id ? 'Stopping…' : 'Stop & send');
+      send.type = 'button';
+      send.title = 'Stop the current reply and send this message next';
+      send.disabled = !!run.stopping;
+      remove.disabled = run.sendNowId === entry.id;
+      send.addEventListener('click', () => {
+        if (running(conversation.id)?.runId === run.runId) void stopConversation(conversation.id, entry.id);
+      });
+      item.append(send);
+    }
+    item.append(remove);
     list.append(item);
   }
   node.replaceChildren(head, list);
@@ -913,7 +952,7 @@ window.addEventListener('online', () => {
 /** Starts the agent on `prompt` in an existing conversation (any pane or window). */
 async function runPrompt(conversation, prompt, { display = prompt, compact = false, unattended = false } = {}) {
   const runId = crypto.randomUUID();
-  const message = createMessage('assistant', '', { status: 'streaming', runId });
+  const message = createMessage('assistant', '', { status: 'streaming', runId, harness: conversation.harness, agentLabel: agentLabelOf(conversation.harness), model: conversation.model });
   runs.set(runId, { runId, conversationId: conversation.id, messageId: message.id, harness: conversation.harness, compact });
   // After a compaction, the summary rides ahead of the next message into the fresh session.
   const summary = !compact && conversation.pendingSummary;
@@ -959,15 +998,24 @@ function contextMenuFor(conversationId, anchor) {
 $('#composer-context').addEventListener('click', event => { const id = active()?.id; if (id) contextMenuFor(id, event.currentTarget); });
 
 /** Stops whatever is running in a conversation. */
-async function stopConversation(conversationId) {
+async function stopConversation(conversationId, sendNowId) {
   const run = running(conversationId);
-  if (!run) return;
+  if (!run || run.stopping) return;
+  run.sendNowId = sendNowId;
   run.stopping = true;
+  render();
   try {
     if (run.scheduled) await cancelResumeJob(run.runId);
     else await cancelRun(run.runId);
   }
-  catch (error) { run.stopping = false; toast(`Could not stop this run: ${String(error)}`, 'error'); }
+  catch (error) {
+    const current = runs.get(run.runId);
+    if (!current) return;
+    current.stopping = false;
+    delete current.sendNowId;
+    render();
+    toast(`Could not stop this run: ${String(error)}`, 'error');
+  }
 }
 
 $('#stop-button').addEventListener('click', () => void stopConversation(active()?.id));
@@ -1574,7 +1622,15 @@ document.addEventListener('keydown', event => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) void persistence.flush().catch(() => {}); });
 
 
-plans = initPlans($('#plans-overview'), { onReset: () => void refreshUsage(), openAccounts: () => setView('accounts') });
+plans = initPlans($('#plans-overview'), { onReset: () => void refreshUsage(), openAccounts: () => setView('accounts'),
+  onHistoryToggle: () => { limitHistoryPanel.configure({ providers: shownLimitPlans() }); limitHistoryKey = ''; void drawLimitHistory(); } });
+// Settings › Automation: recording limit history (on unless turned off here).
+$('#limit-tracking-setting').checked = limitTracking();
+$('#limit-tracking-setting').addEventListener('change', event => {
+  setLimitTracking(event.target.checked);
+  limitHistoryPanel.configure({ providers: shownLimitPlans() });
+  plans.render(usage);
+});
 plans.render(usage);
 
 // ---- Plugins ------------------------------------------------------------------------
@@ -1723,7 +1779,7 @@ const palette = initPalette({
       { key: 'rename-chat', title: 'Rename this chat', hint: 'Double-click its tab', run: () => { setView('chat'); requestAnimationFrame(() => document.querySelector('.chat-tab.is-active .chat-tab-open')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))); } },
       { key: 'pin-chat', title: active().pinned ? 'Unpin this chat' : 'Pin this chat', run: () => updateConversation(active().id, item => ({ ...item, pinned: !item.pinned })) },
     ] : []),
-    ...[['home', 'Dashboard'], ['chat', 'Chat'], ['jobs', 'Jobs'], ['digest', 'Digest'], ['sessions', 'Sessions'], ['activity', 'Activity'], ['accounts', 'Accounts'], ['models', 'Models'], ['settings', 'Settings']]
+    ...[['home', 'Dashboard'], ['chat', 'Chat'], ['jobs', 'Jobs'], ['digest', 'Digest'], ['sessions', 'Sessions'], ['accounts', 'Accounts'], ['models', 'Models'], ['settings', 'Settings']]
       .map(([id, title]) => ({ key: `go-${id}`, title: `Go to ${title}`, run: () => setView(id) })),
     { key: 'split-right', title: 'Split chat right', hint: '⌘D', run: () => { setView('chat'); workspace?.splitFocused('right'); } },
     { key: 'split-down', title: 'Split chat down', hint: '⇧⌘D', run: () => { setView('chat'); workspace?.splitFocused('bottom'); } },
@@ -1858,7 +1914,28 @@ splash.step(0.9, 'Loading your jobs…');
 try { await setBackgroundMode(store.getState().preferences.backgroundMode); }
 catch (error) { toast(`Background mode is unavailable: ${String(error)}`, 'error'); }
 await Promise.race([refreshJobs(), splash.skipped]);
-void splash.done();
+// ---- First-run tour: every page with sample data; ~/.noai/tour.json keeps it from opening again ----
+const TOUR_LIST_OF = { session: 'sessions', 'session-conversation': 'sessions', job: 'jobs', 'job-conversation': 'jobs', insight: 'home', plugin: 'home' };
+let tourReturn = null;
+const tour = initTour({
+  go: step => { setView(step.view); if (step.view === 'settings') showSettingsSection(step.section || 'appearance'); },
+  onStart: () => { tourReturn = view; setDemoBridge(createDemoBridge()); metricsCache = null; },
+  onEnd: () => {
+    setDemoBridge(null);
+    metricsCache = null;
+    const back = TOUR_LIST_OF[tourReturn] || tourReturn || 'home';
+    tourReturn = null;
+    setView(back);
+    if (back === 'settings') showSettingsSection('appearance');
+    void refreshJobsBadge();
+  },
+  save: (outcome, step) => setTour(outcome, step),
+});
+$('#tour-replay').addEventListener('click', () => void tour.start());
+void splash.done().then(async () => {
+  try { if (!(await getTour()).seen) await tour.start(); }
+  catch (error) { console.error('Cannot read the tour state:', String(error)); }
+});
 // Plugins hear when a job's run finishes ("job.finished").
 const jobRunsSeen = new Map();
 async function noteJobForPlugins(task) {
@@ -1870,11 +1947,15 @@ async function noteJobForPlugins(task) {
     pluginHost.emit('job.finished', { jobId: task.id, title: task.title, status: run.status, result: run.result }, 'jobs:read');
   } catch { /* job history unavailable */ }
 }
-try { (await listScheduledTasks()).forEach(task => { if (task.lastRunId) jobRunsSeen.set(task.id, task.lastRunId); }); } catch { /* jobs unavailable */ }
+async function refreshJobsBadge() { try { updateJobsBadge(await listScheduledTasks()); } catch { /* jobs unavailable */ } }
+try { const found = await listScheduledTasks(); found.forEach(task => { if (task.lastRunId) jobRunsSeen.set(task.id, task.lastRunId); }); if (native) updateJobsBadge(found); } catch { /* jobs unavailable */ }
 try { await listenScheduledTasks(task => {
   void noteJobForPlugins(task);
-  if (['jobs', 'job', 'job-conversation'].includes(view)) void scheduledTasks.refresh(); if (view === 'digest') void digestPanel.refresh(); }); }
+  if (!['jobs', 'job', 'job-conversation'].includes(view)) void refreshJobsBadge();
+  if (['jobs', 'job', 'job-conversation'].includes(view)) void scheduledTasks.refresh(); if (view === 'digest') void digestPanel.refresh();
+  else if (task?.kind === 'digest') void digestPanel.checkUnread(); }); }
 catch (error) { toast(`Job updates are unavailable: ${String(error)}`, 'error'); }
+void digestPanel.checkUnread();
 try {
   for (const item of await activeRuns()) {
     const conversation = store.getState().conversations.find(chat => chat.id === item.conversationId);
@@ -1889,15 +1970,17 @@ try {
 void refreshUsage();
 setInterval(() => {
   if (!document.hidden && ['jobs', 'job', 'job-conversation'].includes(view)) void scheduledTasks.refresh();
-  if (!document.hidden && view === 'home') void metricsPanel.refresh();
-  if (!document.hidden && (view === 'activity' || jobs.some(job => ['waiting', 'running'].includes(job.status)))) void refreshJobs();
+  if (!document.hidden && view === 'home') void metricsPanel.refresh({ quiet: true });
+  if (!document.hidden && (jobs.some(job => ['waiting', 'running'].includes(job.status)))) void refreshJobs();
 }, 30000);
 setInterval(() => {
   if (document.hidden) return;
   if (running()?.waiting) updateComposer();
-  if (view === 'activity') renderJobs($('#resume-list'), jobs, stopJob);
 }, 1000);
 setInterval(() => { if (['accounts', 'home'].includes(view) && !document.hidden) void refreshUsage(); }, 120000);
+setInterval(() => {
+  if (!document.hidden) void refreshRuntime();
+}, CLI_CHECK_INTERVAL);
 
 // Native close waits for the final workspace write instead of losing debounced edits.
 if (native && window.__TAURI__.window?.getCurrentWindow) {

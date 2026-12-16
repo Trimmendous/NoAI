@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chainOf, extendChain, foldRecords, mergeChains } from '../src/js/core/session-chain.js';
+import { compactionIssue, SUMMARY_LIMIT, chainOf, extendChain, foldRecords, mergeChains } from '../src/js/core/session-chain.js';
 import { normalizeConversation } from '../src/js/core/state.js';
 
 const chat = { harness: 'claude', resumeId: 'c3', sessionChain: [{ harness: 'claude', id: 'c1' }, { harness: 'claude', id: 'c2' }] };
@@ -40,4 +40,13 @@ test('the Sessions list shows a chat’s parts as one row', () => {
 test('saved chats keep their chain', () => {
   const saved = normalizeConversation({ id: 'a', title: 't', harness: 'claude', messages: [], sessionChain: [{ harness: 'claude', id: 'c1' }, { bad: true }] });
   assert.deepEqual(saved.sessionChain, [{ harness: 'claude', id: 'c1' }]);
+});
+
+test('compaction requires a complete summary that fits the handoff', () => {
+  assert.match(compactionIssue('partial', true), /cut its summary short/);
+  assert.match(compactionIssue('', false), /didn’t produce/);
+  const largest = 'a'.repeat(SUMMARY_LIMIT);
+  assert.equal(compactionIssue(largest, false), null);
+  assert.equal(normalizeConversation({ pendingSummary: largest }).pendingSummary, largest);
+  assert.match(compactionIssue(largest + 'b', false), /too long/);
 });

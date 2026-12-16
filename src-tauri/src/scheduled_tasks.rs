@@ -90,6 +90,9 @@ pub struct Task {
     /// whole days, so "Run now" never shifts the schedule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_at: Option<u64>,
+    /// Digest only: the days it runs (see `DigestInput::days`); `None` is every day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_days: Option<u8>,
     /// Each run works on its own git worktree; changes wait in Changes.
     #[serde(default)]
     pub worktree: bool,
@@ -125,6 +128,11 @@ pub struct DigestInput {
     /// What the user wants the digest to cover. Blank means the default digest.
     #[serde(default)]
     pub instructions: Option<String>,
+    /// Which days it runs, as 7 bits counted from the day of `start_at`
+    /// (bit 0 = that day, bit 1 = the next…). `None` means every day. The
+    /// client works the bits out from local weekdays, so no time zone is needed here.
+    #[serde(default)]
+    pub days: Option<u8>,
 }
 
 fn default_true() -> bool {
@@ -144,6 +152,27 @@ fn next_daily(anchor: u64, at: u64) -> u64 {
         return anchor;
     }
     anchor + ((at - anchor) / DAY + 1) * DAY
+}
+
+/// Whether the digest runs on the occurrence at `when` (see `DigestInput::days`).
+fn digest_day_allowed(anchor: u64, when: u64, days: Option<u8>) -> bool {
+    let Some(mask) = days.filter(|mask| mask & 0x7f != 0) else {
+        return true;
+    };
+    let offset = (when.saturating_sub(anchor) / DAY) % 7;
+    mask & (1 << offset) != 0
+}
+
+/// The next occurrence after `at` on a chosen day.
+fn next_digest(anchor: u64, at: u64, days: Option<u8>) -> u64 {
+    let mut next = next_daily(anchor, at);
+    for _ in 0..7 {
+        if digest_day_allowed(anchor, next, days) {
+            break;
+        }
+        next += DAY;
+    }
+    next
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -196,6 +225,8 @@ pub struct StoredEvent {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Journal {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    queued_launches: Vec<QueuedLaunch>,
     tasks: Vec<Task>,
     runs: Vec<TaskRun>,
     #[serde(default)]
@@ -204,6 +235,12 @@ struct Journal {
     automation: AutomationSettings,
     #[serde(default)]
     separate_events: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QueuedLaunch {
+    pub request: RunRequest,
+    pub fingerprint: Option<String>,
 }
 
 /// Notifications and the usage budget, used by the background service.
@@ -440,9 +477,25 @@ impl ScheduledTasks {
         };
         let events_path = dir.join("scheduled-task-events.jsonl");
         let mut changed = restore_events(&events_path, &mut journal)?;
+        journal.queued_launches.retain(|launch| {
+            let id = &launch.request.run_id;
+            journal
+                .tasks
+                .iter()
+                .any(|t| t.status == "running" && t.last_run_id.as_ref() == Some(id))
+                && journal
+                    .runs
+                    .iter()
+                    .any(|r| r.status == "running" && &r.run_id == id)
+        });
         let booted = crate::platform::boot_time();
         for run in &mut journal.runs {
-            if run.status == "running" {
+            if run.status == "running"
+                && !journal
+                    .queued_launches
+                    .iter()
+                    .any(|q| q.request.run_id == run.run_id)
+            {
                 run.status = "needs_attention".into();
                 run.result = Some(format!(
                     "{} Review its output before retrying.",
@@ -460,7 +513,12 @@ impl ScheduledTasks {
                         .iter()
                         .any(|run| run.run_id == id && run.status == "waiting")
                 });
-                if !waiting {
+                if !waiting
+                    && !journal
+                        .queued_launches
+                        .iter()
+                        .any(|q| Some(&q.request.run_id) == task.last_run_id.as_ref())
+                {
                     let started = task.last_run_id.as_deref().and_then(|id| {
                         journal
                             .runs
@@ -518,9 +576,51 @@ impl ScheduledTasks {
         let mut current = self.journal.lock().unwrap();
         let mut candidate = current.clone();
         let result = edit(&mut candidate)?;
+        candidate.queued_launches.retain(|launch| {
+            candidate.tasks.iter().any(|t| {
+                t.status == "running" && t.last_run_id.as_ref() == Some(&launch.request.run_id)
+            })
+        });
         save(&self.path, &candidate)?;
         *current = candidate;
         Ok(result)
+    }
+
+    pub fn queued_launches(&self) -> Vec<QueuedLaunch> {
+        self.journal.lock().unwrap().queued_launches.clone()
+    }
+
+    pub fn queue_launch(
+        &self,
+        request: &RunRequest,
+        fingerprint: Option<String>,
+    ) -> Result<bool, String> {
+        self.update(|journal| {
+            if journal
+                .queued_launches
+                .iter()
+                .any(|q| q.request.run_id == request.run_id)
+            {
+                return Ok(true);
+            }
+            journal.queued_launches.push(QueuedLaunch {
+                request: request.clone(),
+                fingerprint,
+            });
+            Ok(false)
+        })
+    }
+
+    pub fn begin_launch(&self, id: &str) -> Result<(), String> {
+        self.update(|journal| {
+            let index = journal
+                .queued_launches
+                .iter()
+                .position(|q| q.request.run_id == id)
+                .ok_or("Scheduled launch is no longer queued")?;
+            journal.queued_launches.remove(index);
+            Ok(())
+        })
     }
 
     pub fn list(&self) -> Vec<Task> {
@@ -643,6 +743,7 @@ impl ScheduledTasks {
             pending_resume_id: None,
             kind: None,
             anchor_at: None,
+            digest_days: None,
             worktree: input.worktree,
             off_hours_only: input.off_hours_only,
         };
@@ -950,13 +1051,22 @@ impl ScheduledTasks {
 
     /// Takes back a claimed run that hasn't started (the usage budget held it):
     /// the job goes back on the schedule at `until` and says why.
-    pub fn defer(&self, request: &RunRequest, until: u64, reason: &str) -> Result<Option<Task>, String> {
+    pub fn defer(
+        &self,
+        request: &RunRequest,
+        until: u64,
+        reason: &str,
+    ) -> Result<Option<Task>, String> {
         let run_id = request.run_id.as_str();
         self.update(|journal| {
             let Some(index) = journal.runs.iter().position(|run| run.run_id == run_id) else {
                 return Ok(None);
             };
-            let Some(task) = journal.tasks.iter_mut().find(|task| task.id == journal.runs[index].task_id) else {
+            let Some(task) = journal
+                .tasks
+                .iter_mut()
+                .find(|task| task.id == journal.runs[index].task_id)
+            else {
                 return Ok(None);
             };
             if task.status != "running" || task.last_run_id.as_deref() != Some(run_id) {
@@ -1108,6 +1218,10 @@ impl ScheduledTasks {
         }
         let permissions = agent.read_only();
         let model = input.model.filter(|value| !value.trim().is_empty());
+        if input.days.is_some_and(|mask| mask & 0x7f == 0) {
+            return Err("Choose at least one day for the digest".into());
+        }
+        let days = input.days.filter(|mask| mask & 0x7f != 0x7f);
         let prompt = match input.instructions.as_deref().map(str::trim) {
             Some(text) if text.chars().count() > 4000 => {
                 return Err("Keep the digest instructions under 4,000 characters".into())
@@ -1141,6 +1255,7 @@ impl ScheduledTasks {
                     pending_resume_id: None,
                     kind: Some(DIGEST_KIND.into()),
                     anchor_at: Some(input.start_at),
+                    digest_days: days,
                     worktree: false,
                     off_hours_only: false,
                 };
@@ -1155,6 +1270,7 @@ impl ScheduledTasks {
             task.project_path = project_path;
             if input.enabled {
                 task.anchor_at = Some(input.start_at);
+                task.digest_days = days;
                 task.interval_seconds = Some(DAY);
                 // A digest being written now keeps running; it reschedules on finish.
                 if task.status != "running" {
@@ -1333,7 +1449,7 @@ impl ScheduledTasks {
                 // A digest failure must not stop tomorrow's digest.
                 if task.status != "disabled" {
                     let anchor = task.anchor_at.unwrap_or(scheduled_at);
-                    task.next_run_at = Some(next_daily(anchor, at));
+                    task.next_run_at = Some(next_digest(anchor, at, task.digest_days));
                     task.status = "scheduled".into();
                 }
                 return Ok(Some(task.clone()));
@@ -1735,6 +1851,7 @@ mod tests {
             start_at: anchor,
             auto_resume: true,
             instructions: None,
+            days: None,
         };
         let task = store.set_digest(input(true), "/tmp".into()).unwrap();
         assert_eq!(task.next_run_at, Some(anchor));
@@ -1775,6 +1892,57 @@ mod tests {
         assert!(
             store.activity_since(0).0.is_empty(),
             "digest never reports on itself"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn digest_skips_days_that_are_off() {
+        // Anchor on day 0; run on days 0-4 (say Monday to Friday), skip days 5 and 6.
+        let anchor = 1_000_000;
+        let weekdays = Some(0b001_1111);
+        assert!(digest_day_allowed(anchor, anchor + 4 * DAY, weekdays));
+        assert!(!digest_day_allowed(anchor, anchor + 5 * DAY, weekdays));
+        assert_eq!(
+            next_digest(anchor, anchor + 4 * DAY + 60, weekdays),
+            anchor + 7 * DAY
+        );
+        assert_eq!(next_digest(anchor, anchor + 60, weekdays), anchor + DAY);
+        assert_eq!(next_digest(anchor, anchor + 60, None), anchor + DAY);
+        assert_eq!(
+            next_digest(anchor, anchor + 9 * DAY + 60, weekdays),
+            anchor + 10 * DAY
+        );
+
+        let dir = std::env::temp_dir().join(unique_id("noai-digest-days"));
+        let store = ScheduledTasks::open_in_dir(&dir).unwrap();
+        let input = |days| DigestInput {
+            enabled: true,
+            harness: "claude".into(),
+            model: None,
+            start_at: now() + 3_600,
+            auto_resume: true,
+            instructions: None,
+            days,
+        };
+        assert!(
+            store.set_digest(input(Some(0)), "/tmp".into()).is_err(),
+            "no days chosen"
+        );
+        assert_eq!(
+            store
+                .set_digest(input(Some(0x7f)), "/tmp".into())
+                .unwrap()
+                .digest_days,
+            None,
+            "all days is every day"
+        );
+        assert_eq!(
+            store
+                .set_digest(input(weekdays), "/tmp".into())
+                .unwrap()
+                .digest_days,
+            weekdays
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1837,9 +2005,15 @@ mod tests {
             .remove(0)
             .1;
         let recheck = queued.next_run_at.unwrap() + 1800;
-        assert!(store.defer(&request, recheck, "Stale hold").unwrap().is_none());
+        assert!(store
+            .defer(&request, recheck, "Stale hold")
+            .unwrap()
+            .is_none());
         assert_eq!(store.runs(&task.id).unwrap().len(), 2);
-        store.defer(&resumed, recheck, "Waiting for capacity").unwrap().unwrap();
+        store
+            .defer(&resumed, recheck, "Waiting for capacity")
+            .unwrap()
+            .unwrap();
         drop(store);
         let store = ScheduledTasks::open_in_dir(&dir).unwrap();
         assert!(store.claim_due(recheck - 1).unwrap().is_empty());
@@ -2224,7 +2398,21 @@ mod tests {
                 off_hours_only: false,
             })
             .unwrap();
-        store.claim_due(now()).unwrap();
+        let (_, mut request) = store.claim_due(now()).unwrap().remove(0);
+        request.resume_id = Some("saved-session".into());
+        request.project_path = "/tmp/prepared-worktree".into();
+        assert!(!store
+            .queue_launch(&request, Some("account".into()))
+            .unwrap());
+        drop(store);
+        let store = ScheduledTasks::open_in_dir(&dir).unwrap();
+        let queued = store.queued_launches();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].request.resume_id, request.resume_id);
+        assert_eq!(queued[0].request.project_path, request.project_path);
+        assert_eq!(queued[0].fingerprint.as_deref(), Some("account"));
+        assert!(store.launchable(&request.run_id));
+        store.begin_launch(&request.run_id).unwrap();
         drop(store);
         let reopened = ScheduledTasks::open_in_dir(&dir).unwrap();
         assert_eq!(reopened.list()[0].status, "needs_attention");

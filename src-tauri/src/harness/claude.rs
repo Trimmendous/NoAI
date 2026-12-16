@@ -704,11 +704,7 @@ pub(super) fn parse_claude(request: &RunRequest, value: &Value) -> Vec<RunEvent>
                 }
             }
             if value["message"]["stop_reason"] == "max_tokens" {
-                events.push(RunEvent::new(
-                    request,
-                    "notice",
-                    Some("Claude reached its output token limit. This reply may be incomplete.".into()),
-                ));
+                events.push(RunEvent::output_limit(request));
             }
             if value["message"]["stop_reason"] == "refusal" {
                 events.push(RunEvent::new(
@@ -1158,7 +1154,13 @@ mod tests {
         let kinds: Vec<_> = events.iter().map(|event| event.kind).collect();
         assert_eq!(
             kinds,
-            ["activity", "tool_output", "tool_error", "safeguard", "notice"]
+            [
+                "activity",
+                "tool_output",
+                "tool_error",
+                "safeguard",
+                "notice"
+            ]
         );
         assert_eq!(events[0].text.as_deref(), Some("Bash\ngit status"));
         assert_eq!(events[1].text.as_deref(), Some("clean"));
@@ -1375,5 +1377,4 @@ mod tests {
         let reply = json!({"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"Hi"}]}});
         assert!(!is_synthetic_error(&reply));
     }
-
 }

@@ -18,6 +18,18 @@ This job adds shared launch limits so chats and background jobs can take turns a
 | #10 | 2026-12-11 19:14 | The queue now shows which agent and model each run requested. Chat history also shows when Noai requests a retry, even if the agent still has to wait. |
 | #11 | 2026-12-12 00:14 | An automatic retry waiting in line can now survive a Noai restart. A test confirmed it continued the same conversation and work folder exactly once. |
 | #12 | 2026-12-12 05:14 | After sleep or downtime, overdue retries for one account now take turns. A separate account can retry immediately. |
+| #15 | 2026-12-12 20:14 | A retry keeps its provider reset time. When a usage reserve delays recovery from a lost connection, Noai remembers why the job stopped and shows when it will check again. |
+| #16 | 2026-12-13 01:14 | A job waiting for a busy model now notices when its provider reports that usage is exhausted. An isolated test confirmed the job keeps waiting when capacity opens and the reserve changes. |
+| #17 | 2026-12-13 06:14 | A scheduled job now waits for a newly reported provider reset even when an earlier reading says there is room to run. A test confirmed the agent stayed idle and the job saved the correct retry time. |
+| #20 | 2026-12-13 21:14 | Noai now explains when the Ollama server’s queue is full. When several runs report limits at once, Noai keeps the latest reset time. |
+| #21 | 2026-12-14 02:14 | When Noai cannot save a launch time, other work can still start. A test confirmed the waiting run started once after saving worked again. |
+| #22 | 2026-12-14 07:14 | Scheduled jobs waiting to start can now survive a Noai restart. A test restarted Noai twice and confirmed the same job waited for its limit to clear and ran once. |
+| #23 | 2026-12-14 12:14 | When a chat summary gets cut short or is too long to carry forward, Noai now keeps the original session. A Qwen test confirmed that hitting the reply length limit leaves the chat free to continue. |
+| #24 | 2026-12-14 17:17 | After a forced restart, Noai waited for a surviving test agent to finish before starting the next run on the same model. |
+| #26 | 2026-12-15 03:14 | A chat waiting for a busy model now keeps its place in the system after Noai restarts. It waits for the model to become available and continues with its saved request. |
+| #27 | 2026-12-15 08:14 | A successful chat now leaves a provider’s reset time in place, so background jobs wait until the promised time. |
+| #28 | 2026-12-15 13:14 | When a provider reports a timed quota for the chosen model, jobs using another model can keep running. An isolated test checked both jobs. |
+| #29 | 2026-12-15 18:14 | When Antigravity names the selected model in a timed quota error, other models can keep running. Tests also checked that Qwen keeps its server settings. |
 
 ## Run details
 
@@ -118,3 +130,101 @@ This job adds shared launch limits so chats and background jobs can take turns a
 - Passed 189 Rust and 118 JavaScript tests, Clippy, frontend checks, both builds and all three isolated daemon fixtures. Eight Rust tests were ignored and one JavaScript test was skipped. The Qwen fixture preserved the selected model and saved practice settings.
 - Chrome aborted before opening a page, so browser assertions remain unverified.
 - **First incomplete milestone:** recover queued first launches for chats and scheduled jobs and account for surviving agent processes. Provider-scoped cooldowns and opt-in fallback handoffs remain open. The recurrence stays scheduled.
+
+### Run #15 · 2026-12-12 20:14
+
+- Updated the scheduler so an early retry respects a provider reset. A reserve hold also preserves the original interruption reason across a restart.
+- Chat and job notices identify the usage reserve and its next check. Chat history records when a retry was requested.
+- The native fixture verified the reset deadline and a connection retry in its original session and worktree. It passed on rerun after a temporary socket read failure.
+- The admission and digest fixtures passed. The Qwen fixture verified model discovery, output truncation and preservation of saved practice settings.
+- Passed 192 Rust and 124 JavaScript tests, Clippy, frontend checks and both builds. Eight Rust tests were ignored and one JavaScript test was skipped. Browser assertions remain unverified because macOS denied Chromium permission to start.
+- **First incomplete milestone:** recover queued first launches and account for surviving agent processes after restart. Provider-scoped cooldowns and opt-in job fallbacks remain open. The recurrence stays scheduled.
+
+### Run #16 · 2026-12-13 01:14
+
+- Updated `engine.rs` and `docs/admission.md` so scheduled runs waiting for capacity check for a provider reset even without a usage reserve.
+- The admission fixture verified the reset hold, fair launches, Qwen discovery, output truncation and preservation of saved practice settings.
+- Passed 192 Rust and 124 JavaScript tests, Clippy, frontend checks, both builds and all three isolated daemon fixtures. Eight Rust tests were ignored and one JavaScript test was skipped.
+- Chrome aborted before either browser fixture reached its assertions. The live services were left alone.
+- **First incomplete milestone:** recover queued first launches and reconcile surviving agent processes after restart. Broader provider-scoped cooldowns and opt-in job fallbacks remain open. The recurrence stays scheduled.
+
+### Run #17 · 2026-12-13 06:14
+
+- Updated `engine.rs` so scheduled first launches and retries check the provider reset before the usage reserve. Documented the order in `docs/admission.md`.
+- The isolated admission fixture verified the saved deadline at reset plus 60 seconds. It also checked Qwen discovery, length-limit reporting and preservation of saved practice settings.
+- Passed 192 Rust and 124 JavaScript tests, Clippy, frontend checks, both builds and all three daemon fixtures. Eight Rust tests were ignored and one JavaScript test was skipped.
+- Chrome aborted before the browser assertions ran. Both live services were left alone.
+- **First incomplete milestone:** recover queued first launches and reconcile surviving agent processes after restart. Broader provider-scoped cooldowns and opt-in job fallbacks remain open. The recurrence stays scheduled.
+
+### Run #20 · 2026-12-13 21:14
+
+- Updated the Ollama harness and `docs/admission.md`. A server queue rejection explains when to try again and no longer announces a new chat session.
+- The admission fixture verified the error, the Go light, model discovery, output truncation and preservation of saved practice settings. Both live services were left alone.
+- Updated `rate_gate.rs` to apply concurrent updates under one lock. A regression test reopened the saved gate and verified the latest of eight simultaneous reset times.
+- Passed 193 Rust and 124 JavaScript tests, Clippy, frontend checks, both builds and all three daemon fixtures. Eight Rust tests were ignored and one JavaScript test was skipped.
+- Browser assertions remain unverified. Installed Chrome aborted, and macOS denied Playwright Chromium permission to register its Mach port.
+- **First incomplete milestone:** recover queued first launches and reconcile surviving processes after restart. Broader provider-scoped cooldowns and opt-in job fallbacks also remain open. The recurrence stays scheduled.
+
+### Run #21 · 2026-12-14 02:14
+
+- Updated `admission.rs` and `docs/admission.md`. A run that cannot save its launch spacing waits five seconds before trying again and yields its turn.
+- Rust and isolated daemon fixtures verified recovery. The Qwen fixture also checked model discovery, length-limit reporting, server capacity and preservation of saved practice settings.
+- Isolated the generated workspace in `test/native-smoke.mjs`. All three daemon fixtures passed. The admission fixture needed a rerun after a temporary socket read failure.
+- Passed 194 Rust and 124 JavaScript tests, Clippy, frontend checks and both builds. Eight Rust tests were ignored and one JavaScript test was skipped. macOS denied Chromium permission to start, so browser assertions remain unverified.
+- **First incomplete milestone:** recover queued first launches and reconcile surviving agent processes after restart. Broader provider cooldowns and opt-in job fallbacks also remain open. The recurrence stays scheduled.
+
+### Run #22 · 2026-12-14 07:14
+
+- Updated `scheduled_tasks.rs` and `engine.rs` to restore queued first launches with their prepared prompt, model, session, working folder and previously verified account. The daemon saves its launch decision before starting the child.
+- The admission fixture restarted an isolated daemon twice. The same job stayed held while the provider reported exhaustion and ran exactly once after it cleared. Qwen discovery, server capacity, length reporting and preservation of saved practice settings also passed.
+- Passed 194 Rust and 124 JavaScript tests, Clippy, frontend checks, both builds and all three daemon fixtures. Eight Rust tests were ignored and one JavaScript test was skipped. The admission fixture retried a socket read rejected before dispatch.
+- Browser assertions remain unverified. Installed Chrome aborted and macOS denied Playwright Chromium permission to register its Mach port. No live service was changed.
+- **First incomplete milestone:** account for agent processes that survive a daemon restart and restore interactive queue tickets safely. Provider-scoped cooldowns and opt-in cross-provider job fallbacks also remain open. The recurrence stays scheduled.
+
+### Run #23 · 2026-12-14 12:14
+
+- Added a provider truncation flag to output-limit notices. The chat keeps the warning, and compaction preserves the session when a summary is incomplete or too long to save.
+- The isolated Qwen fixture verified normal discovery, server-owned model options, separate capacity errors and preservation of legacy settings. No live services were changed.
+- Passed 194 Rust and 125 JavaScript tests, Clippy, frontend checks, both builds and all three daemon fixtures. Eight Rust tests were ignored and one JavaScript test was skipped.
+- Added browser coverage for continuing in the original session. macOS denied Chromium permission to register its Mach port before assertions ran.
+- **First incomplete milestone:** account for agent processes that survive a restart and safely restore interactive queue tickets. Provider-scoped cooldowns and opt-in job fallbacks also remain open. The recurrence stays scheduled.
+
+### Run #24 · 2026-12-14 17:17
+
+- Added per-pool file locks in `admission.rs`. Unix agents inherit them at launch. The restart guarantee depends on the process keeping the descriptor open. Windows holds it only in the daemon.
+- The isolated admission fixture killed and restarted its daemon, verified the capacity wait, and observed the next launch after the agent exited. Qwen discovery, server-owned options and preservation of legacy settings also passed.
+- Passed 194 Rust and 125 JavaScript tests, Clippy, frontend checks, both builds and all three daemon fixtures. Eight Rust tests were ignored and one JavaScript test was skipped.
+- Browser assertions remain unverified. The Playwright executable was missing and installed Chrome aborted at launch. Both live services were left alone.
+- **First incomplete milestone:** recover waiting interactive chats safely across restarts. Processes that close inherited descriptors, provider-scoped cooldowns and opt-in job fallbacks also remain open. The recurrence stays scheduled.
+
+### Run #26 · 2026-12-15 03:14
+
+- Updated `engine.rs` and `scheduler.rs` to save waiting chats, restore their selected model and session, and clear the saved request before launch or confirmed cancellation.
+- The isolated admission fixture restored a chat through a normal shutdown and recovered another after a forced restart while its model was still busy. Qwen discovery, server-owned options and preservation of saved practice settings passed.
+- Passed 194 Rust and 125 JavaScript tests, Clippy, both builds, frontend checks and all three daemon fixtures. Eight Rust tests were ignored and one JavaScript test was skipped.
+- Browser assertions remain unverified. Installed Chrome aborted and macOS denied the cached Playwright browser permission to register its Mach port.
+- **First incomplete milestone:** apply cooldowns at the scope reported by the provider. Opt-in cross-provider job handoffs and surviving agents that close inherited descriptors also need work. The recurrence stays scheduled.
+
+### Run #27 · 2026-12-15 08:14
+
+- Fixed early release of a timed Wait in `rate_gate.rs` and documented how a successful chat and manual Go affect the wait.
+- The daemon fixture in `test/admission-smoke.mjs` checked the exact reset after a successful chat. It also verified Qwen discovery, server-owned options and preservation of legacy settings.
+- Passed 194 Rust and 125 JavaScript tests, Clippy, frontend checks, both builds and all three native fixtures. Eight Rust tests were ignored and one JavaScript test was skipped. Rust documentation tests passed on a separate rerun.
+- Browser assertions remain unverified. Installed Chrome aborted, and macOS denied the downloaded Playwright browser permission to register its Mach port.
+- **First incomplete milestone:** limit cooldowns to the model or account identified by the provider. Opt-in cross-provider handoffs and restart handling for agents that close inherited descriptors also remain open. The recurrence stays scheduled.
+
+### Run #28 · 2026-12-15 13:14
+
+- Updated `engine.rs`, `rate_gate.rs` and `docs/admission.md` for timed failures that explicitly say “quota on this model.” Manual Go clears the model wait, and automatic chat retries now check the gate.
+- The admission fixture held the affected job and launched the other model. A Rust test checked restart, expiry and manual controls.
+- All three isolated daemon fixtures passed, including Qwen discovery, server-owned options and preservation of saved settings. Neither live service was changed.
+- Passed 195 Rust and 125 JavaScript tests, Clippy, frontend checks and both builds. Eight Rust tests were ignored and one JavaScript test was skipped. Chrome aborted and macOS denied Playwright Chromium permission to register its Mach port before browser assertions ran.
+- **First incomplete milestone:** apply verified account and structured provider scope to cooldowns. Opt-in cross-provider handoffs and lease recovery for agents that close inherited descriptors also remain open. The recurrence stays scheduled.
+
+### Run #29 · 2026-12-15 18:14
+
+- Updated the Antigravity harness, shared cooldown handling and `docs/admission.md`. A provider message naming the selected model can now hold that model until its reset. Tests covered mismatched model names and account wording.
+- All three isolated daemon fixtures passed. The admission fixture checked Qwen discovery, server-owned options, local capacity errors and preservation of saved practice settings.
+- Passed frontend checks, 125 JavaScript tests, 195 Rust tests, Clippy and both builds. One JavaScript test was skipped and eight Rust tests were ignored.
+- Browser assertions remain unverified because macOS denied Chromium permission to register its Mach port.
+- **First incomplete milestone:** carry verified account identity and structured provider scope into cooldown decisions. Opt-in cross-provider handoffs and restart handling for agents that close inherited lease descriptors remain open. The recurrence stays scheduled.

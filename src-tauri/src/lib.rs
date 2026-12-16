@@ -1,9 +1,9 @@
 mod adapters;
+mod admission;
 mod chat_windows;
 mod control;
 mod daemon;
 mod digest;
-mod admission;
 mod engine;
 mod harness;
 mod ipc;
@@ -19,6 +19,7 @@ mod scheduled_tasks;
 mod scheduler;
 mod storage;
 mod summaries;
+mod tour;
 mod updater;
 mod worktrees;
 
@@ -127,6 +128,9 @@ pub fn run() {
             runtime::set_scheduled_task_auto_resume,
             providers::get_provider_usage,
             providers::get_harness_models,
+            tour::get_tour,
+            tour::set_tour,
+            tour::reset_tour,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Noai")

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, writeFile, readFile, stat, rm, rmdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, realpath, stat, rm, rmdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 const exec = promisify(execFile);
@@ -31,7 +31,10 @@ else if (process.argv.includes('app-server')) {
   } else if (prompt.includes('WAIT_FOR_CONNECTION') && !process.argv.includes('resume')) {
     console.log(JSON.stringify({type:'turn.failed',error:{message:'Network error: connection reset'}})); process.exitCode=1;
   } else {
-    if (process.argv.includes('resume') && fs.existsSync('connection-fixture')) fs.writeFileSync('review.txt', 'Recovered worktree output.\\n');
+    if (process.argv.includes('resume') && fs.existsSync('connection-fixture')) {
+      if (!prompt.includes('Continue the request interrupted by a lost connection')) throw new Error('Incorrect continuation cause');
+      fs.writeFileSync('review.txt', 'Recovered worktree output.\\n');
+    }
     console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Native fixture completed safely.'}}));
     console.log(JSON.stringify({type:'item.completed',item:{id:'tool-1',type:'command_execution',command:'echo fixture'}}));
     console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output_tokens:20,cached_input_tokens:30}}));
@@ -54,7 +57,7 @@ const poolsFile = path.join(dataDir, 'admission-pools.json');
 await writeFile(poolsFile, JSON.stringify([
   {name:'Recovery fixture', harnesses:['codex'], model:'recovery', spacingSeconds:3600},
 ]));
-const env = {...process.env, NOAI_DATA_DIR:dataDir, PATH:`${fixtures}:${process.env.PATH}`, NOAI_FIXTURE_ARGS:path.join(root,'argv.jsonl')};
+const env = {...process.env, HOME:root, NOAI_DATA_DIR:dataDir, PATH:`${fixtures}:${process.env.PATH}`, NOAI_FIXTURE_ARGS:path.join(root,'argv.jsonl')};
 delete env.OPENROUTER_API_KEY;
 delete env.DISPLAY;
 delete env.WAYLAND_DISPLAY;
@@ -86,7 +89,7 @@ try {
   await until(async()=>Array.isArray(await command('jobs','list')));
   const future=await command('jobs','create','--title','Future fixture','--prompt','No work yet','--at',new Date(Date.now()+86400000).toISOString(),'--every','2h');
   generated=future.projectPath;
-  assert.equal(path.dirname(generated), path.join(os.homedir(),'.noai'));
+  assert.equal(path.dirname(generated), await realpath(path.join(root,'.noai')));
   assert.match(path.basename(generated),/^[0-9a-f-]{36}$/);
   assert.equal((await stat(generated)).isDirectory(),true);
   assert.equal(future.intervalSeconds,7200);
@@ -119,7 +122,9 @@ try {
     const response = await sendRequest(socket, {command:'resume_jobs'});
     return response.ok && response.data.find(job => job.status === 'waiting');
   });
-  assert.equal((await sendRequest(socket, {command:'retry_resume_job',job_id:sandboxedWaiting.id})).ok,true);
+  const earlyRetry = await sendRequest(socket, {command:'retry_resume_job',job_id:sandboxedWaiting.id});
+  assert.equal(earlyRetry.ok, false);
+  assert.match(earlyRetry.error, /scheduled reset time/);
   await until(async()=> (await command('jobs','list')).some(item=>item.id===sandboxed.id && item.status==='completed'));
   const sandboxedRuns=await command('jobs','runs',sandboxed.id);
   assert.equal(sandboxedRuns[0].permissions,'workspace-write');
@@ -197,7 +202,11 @@ try {
   });
   assert.equal(pending.retryAt, disconnected.retryAt);
   async function setReserve(reservePercent) {
-    const result = await sendRequest(socket, {command:'set_automation', input:{reservePercent}});
+    const request = {command:'set_automation', input:{reservePercent}};
+    let result = await sendRequest(socket, request);
+    if (result.error?.startsWith('Cannot read request: Resource temporarily unavailable')) {
+      result = await sendRequest(socket, request);
+    }
     assert.ok(result.ok, result.error);
   }
   await setReserve(20);

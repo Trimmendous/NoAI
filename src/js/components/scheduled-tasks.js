@@ -1,4 +1,5 @@
 import { parseLocalTime } from '../core/schedule-time.js';
+import { toolInputNode, toolPreview } from './code.js';
 import { summaryCard, runFolders } from './summary.js';
 import { workdirRow } from './workdir.js';
 import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel } from '../core/catalog.js';
@@ -105,7 +106,7 @@ function jobTile(kind, status) {
   return tile;
 }
 
-export function initScheduledTasks({ list, create, edit, retry, cancel, pause, resume, getRuns, getResumeJobs, fetchMetrics, findSession = async () => null, onInsight = () => {}, ensureProject, getModels, native, getProjectPath, getAutoResume, getCustomModels, getRuntime = () => null, toast, navigate }) {
+export function initScheduledTasks({ list, create, edit, retry, cancel, pause, resume, getRuns, getResumeJobs, fetchMetrics, findSession = async () => null, onInsight = () => {}, ensureProject, getModels, native, getProjectPath, getAutoResume, getCustomModels, getRuntime = () => null, toast, navigate, seen = null, onTasks = () => {} }) {
   const form = $('#scheduled-form');
   const listNode = $('#scheduled-list');
   const harnessNode = $('#scheduled-harness');
@@ -480,12 +481,14 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     });
   }
 
-  function openJob(task, run = null) {
+  function openJob(task) {
     listScroll = $('#view-jobs').parentElement.scrollTop;
     detailSignature = '';
     if (selectedJob !== task.id) runPage = 0;
-    selectedJob = task.id; selectedRun = run?.runId || null; conversationOpen = false;
-    runView = !!run || !task.intervalSeconds;
+    selectedJob = task.id; selectedRun = null; conversationOpen = false;
+    // Opening a job clears its "new" dot here and in the sidebar.
+    if (seen?.markSeen(task)) { renderedSignature = ''; onTasks(tasks); }
+    runView = !task.intervalSeconds;
     renderDetail(); navigate('job'); $('#view-job').parentElement.scrollTop=0;
     $('#job-heading').focus();
   }
@@ -719,14 +722,14 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     function toolStep(text) {
       const [name, ...rest] = text.split('\n');
       const input = rest.join('\n').trim();
-      const preview = input.split('\n')[0];
+      const preview = toolPreview(input);
       const bubble = element('article', 'job-message is-agent job-tool-step');
       const details = element('details');
       details.open = expanded[collapseIndex++] || false;
       const summary = element('summary');
-      summary.append(element('span', 'job-tool-name', name), ...(preview ? [element('code', 'job-tool-preview', preview.length > 90 ? `${preview.slice(0, 89)}…` : preview)] : []));
+      summary.append(element('span', 'job-tool-name', name), ...(preview ? [element('code', 'job-tool-preview', preview)] : []));
       details.append(summary);
-      if (input) details.append(element('pre', 'job-tool-io', input));
+      if (input) details.append(toolInputNode(name, input));
       bubble.append(details);
       fragment.append(bubble);
       step = { bubble, details };
@@ -771,7 +774,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   $('#job-refresh').addEventListener('click', () => void refresh());
 
   // The jobs table: one line per job with its last runs as bars, so a job that
-  // keeps failing stands out. In Completed, one line per finished run.
+  // keeps failing stands out. Completed summarizes the latest finished run.
   const HISTORY = 12;
   const median = values => { if (!values.length) return null; const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1; return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2; };
   const seconds = value => value == null ? '—' : value < 60 ? `${Math.round(value)}s` : value < 3600 ? `${Math.round(value / 60)} min` : `${Math.floor(value / 3600)}h ${Math.round(value % 3600 / 60)}m`;
@@ -816,15 +819,23 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const status = completedRun || task.status === 'running' && latest ? runStatus(latest) : task.status;
     const finished = !!completedRun || task.status === 'cancelled' || !task.intervalSeconds && ['completed', 'failed'].includes(task.status);
     const row = element('tr', `job-table-row is-${status}`);
-    row.addEventListener('click', event => { if (!event.target.closest('.job-table-actions button, .job-row-open')) openJob(task, completedRun); });
+    row.addEventListener('click', event => { if (!event.target.closest('.job-table-actions button, .job-row-open')) openJob(task); });
     const open = element('button', 'job-row-open');
     open.type = 'button';
-    open.addEventListener('click', () => openJob(task, completedRun));
+    open.addEventListener('click', () => openJob(task));
     const copy = element('span', 'job-row-copy');
     const agent = getHarness(task.harness)?.label || task.harness;
     const where = task.projectPath ? basename(task.projectPath) : '';
-    const number = completedRun ? stats.runs.findIndex(run => run.runId === completedRun.runId) + 1 : 0;
-    copy.append(element('span', 'job-row-title', task.title), element('span', 'job-row-subtitle', [completedRun && task.intervalSeconds ? `Run #${number}` : '', formatScheduledInterval(task.intervalSeconds), agent, where].filter(Boolean).join(' · ')));
+    const count = stats.runs.length;
+    const runCount = filter === 'completed' && task.intervalSeconds && runCache.has(task.id)
+      ? `${count} ${count === 1 ? 'run' : 'runs'}` : '';
+    const title = element('span', 'job-row-title', task.title);
+    if (seen?.isUnseen(task) && (!completedRun || completedRun.runId === task.lastRunId)) {
+      const dot = element('span', 'job-unseen-dot');
+      dot.title = 'New result since you last opened this job';
+      title.prepend(dot, element('span', 'sr-only', 'New result: '));
+    }
+    copy.append(title, element('span', 'job-row-subtitle', [runCount, task.status === 'cancelled' && completedRun ? 'Cancelled' : '', formatScheduledInterval(task.intervalSeconds), agent, where].filter(Boolean).join(' · ')));
     open.append(jobTile(finished ? 'done' : task.intervalSeconds ? 'repeat' : 'clock', status), copy);
     const name = cell(open, 'job-cell-name');
     if (task.dangerouslyBypassPermissions && !finished) name.append(element('span', 'job-row-flag', 'Bypass'));
@@ -836,12 +847,16 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       if (latest && NEEDS_YOU.has(runStatus(latest))) state.append(badge(runStatus(latest)));
     }
     const rate = element('span', stats.rate == null ? '' : stats.rate >= .95 ? 'is-good' : stats.rate >= .8 ? 'is-warn' : 'is-bad', stats.rate == null ? '—' : `${Math.round(stats.rate * 100)}%`);
-    const cells = completedRun
-      ? [name, cell(historyBars(stats, task)), cell(state), cell(duration(completedRun) || '—', 'is-number'), cell(runTokens(completedRun) ? compactNumber(runTokens(completedRun)) : '—', 'is-number'), cell(formatShortTime(completedRun.finishedAt || completedRun.startedAt))]
+    const lastTokens = completedRun && runTokens(completedRun);
+    const cells = filter === 'completed'
+      ? [name, cell(historyBars(stats, task)), cell(state),
+        cell(completedRun && duration(completedRun) || '—', 'is-number'),
+        cell(lastTokens ? compactNumber(lastTokens) : '—', 'is-number'),
+        cell(completedRun?.finishedAt ? formatShortTime(completedRun.finishedAt) : '—')]
       : [name, cell(historyBars(stats, task)), cell(rate, 'is-number'), cell(seconds(stats.typical), 'is-number'), cell(stats.tokens ? compactNumber(stats.tokens) : '—', 'is-number'), cell(state)];
     row.append(...cells);
     const actions = element('td', 'job-table-actions');
-    if (!completedRun && native) {
+    if (native && (!completedRun || ENDED.has(task.status) || !task.intervalSeconds)) {
       const group = element('div', 'job-row-tools');
       group.append(...rowActions(task));
       actions.append(group);
@@ -869,13 +884,17 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   function filtered() {
     const ended = task => task.status === 'cancelled' || !task.intervalSeconds && ['completed', 'failed'].includes(task.status);
     const active = tasks.filter(task => !ended(task));
-    const completed = tasks.filter(ended).map(task => ({ task, run: null }));
-    for (const task of tasks.filter(task => task.intervalSeconds)) {
+    const completed = [];
+    const finishTime = run => run?.finishedAt || run?.startedAt || 0;
+    for (const task of tasks) {
+      let latest = null;
       for (const run of runCache.get(task.id) || []) {
-        if (['completed', 'failed'].includes(runStatus(run))) completed.push({ task, run });
+        if (!['completed', 'failed', 'cancelled'].includes(runStatus(run))) continue;
+        if (!latest || finishTime(run) > finishTime(latest)) latest = run;
       }
+      if (ended(task) || (task.intervalSeconds && latest)) completed.push({ task, run: latest });
     }
-    completed.sort((a, b) => (b.run?.finishedAt || b.task.createdAt || 0) - (a.run?.finishedAt || a.task.createdAt || 0));
+    completed.sort((a, b) => (finishTime(b.run) || b.task.createdAt || 0) - (finishTime(a.run) || a.task.createdAt || 0));
     return {
       scheduled: active.filter(task => task.status !== 'paused').map(task => ({ task })),
       attention: tasks.filter(task => {
@@ -896,7 +915,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   }
 
   function renderList() {
-    const signature = JSON.stringify([tasks, filter, query, page, sort, [...runCache], [...runErrors]]);
+    const signature = JSON.stringify([tasks, filter, query, page, sort, [...runCache], [...runErrors], seen?.version()]);
     if (signature === renderedSignature) return;
     renderedSignature = signature;
     const lists = filtered();
@@ -931,12 +950,23 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const sortSelect = $('#job-sort');
     sortSelect.replaceChildren(...Object.entries(SORTS).map(([id, item]) => new Option(filter === 'completed' && item.completedLabel ? item.completedLabel : item.label, id)));
     sortSelect.value = sort;
+    // "Mark all as seen" beside the sort, only while some jobs have new results.
+    const unseenCount = seen ? seen.unseen(tasks).length : 0;
+    let markAll = $('#job-mark-seen');
+    if (!markAll) {
+      markAll = element('button', 'text-button job-mark-seen', '');
+      markAll.id = 'job-mark-seen'; markAll.type = 'button';
+      markAll.addEventListener('click', () => { if (seen?.markAll(tasks)) { renderedSignature = ''; renderList(); onTasks(tasks); } });
+      $('#job-tools').append(markAll);
+    }
+    markAll.hidden = !unseenCount;
+    markAll.textContent = `Mark ${unseenCount} as seen`;
     if (shown.length) {
       const wrap = element('div', 'job-table-wrap');
       const table = element('table', 'job-table');
       const caption = element('caption', 'sr-only', `${FILTERS.find(item => item.id === filter).label} jobs`);
       const head = element('thead'), headRow = element('tr');
-      const columns = filter === 'completed' ? ['Job', 'Last 12 runs', 'Result', 'Took', 'Tokens', 'Finished', ''] : ['Job', 'Last 12 runs', 'Success', 'Typical run', 'Tokens / run', 'Next', ''];
+      const columns = filter === 'completed' ? ['Job', 'Last 12 runs', 'Last result', 'Took', 'Tokens', 'Finished', ''] : ['Job', 'Last 12 runs', 'Success', 'Typical run', 'Tokens / run', 'Next', ''];
       for (const [index, label] of columns.entries()) {
         const th = element('th', [2, 3, 4].includes(index) && !(filter === 'completed' && index === 2) ? 'is-number' : '', label);
         th.scope = 'col';
@@ -952,7 +982,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     }
     if (!items.length) {
       const none = element('div', 'job-list job-list-empty');
-      none.append(element('p', '', query ? `No jobs match “${query}”.` : filter === 'attention' ? 'Nothing needs you. Nice.' : filter === 'running' ? 'Nothing is running right now.' : filter === 'paused' ? 'No paused jobs. Pause a scheduled job to hold it here until you resume it.' : filter === 'completed' ? 'Finished jobs and runs will show up here.' : 'No upcoming jobs.'));
+      none.append(element('p', '', query ? `No jobs match “${query}”.` : filter === 'attention' ? 'Nothing needs you. Nice.' : filter === 'running' ? 'Nothing is running right now.' : filter === 'paused' ? 'No paused jobs. Pause a scheduled job to hold it here until you resume it.' : filter === 'completed' ? 'Jobs with finished runs will show up here.' : 'No upcoming jobs.'));
       fragment.append(none);
     }
     if (pages > 1) {
@@ -997,6 +1027,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
           return task.status === 'needs_attention' && latest && runStatus(latest) === 'failed' ? { ...task, status: 'failed' } : task;
         });
         lockEditor();
+        onTasks(tasks);
         renderList();
         renderDetail();
       } catch (error) { toast(`Could not load jobs: ${String(error)}`, 'error'); }

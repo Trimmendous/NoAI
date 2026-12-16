@@ -2,6 +2,15 @@
 // (the agent CLI always gives a fresh session a new ID). For metrics, they're
 // one session under the chat's first ID: its "root".
 
+export const SUMMARY_LIMIT = 60000;
+
+export function compactionIssue(summary, truncated) {
+  if (truncated) return 'The agent cut its summary short. This chat will continue in its original session.';
+  if (summary.length > SUMMARY_LIMIT) return 'The summary is too long to carry into a fresh session. This chat will continue in its original session.';
+  if (!summary) return 'Compaction didn’t produce a summary, so the context was kept.';
+  return null;
+}
+
 const key = (harness, id) => `${harness}:${id}`;
 
 /** The chat's agent sessions, oldest first, the current one last. */

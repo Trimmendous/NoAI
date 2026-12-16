@@ -36,10 +36,19 @@ const PERMISSIONS: &[Permission] = &[
 /// Grok's text deltas arrive as many small events; they're joined into one
 /// text event per run of deltas by the parser state below.
 fn parse_grok(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
-    let text = |key: &str| value[key].as_str().filter(|t| !t.is_empty()).map(str::to_owned);
+    let text = |key: &str| {
+        value[key]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
     match value["type"].as_str().unwrap_or("") {
-        "text" => text("data").map(|t| vec![delta(request, "text", t)]).unwrap_or_default(),
-        "thought" => text("data").map(|t| vec![delta(request, "reasoning", t)]).unwrap_or_default(),
+        "text" => text("data")
+            .map(|t| vec![delta(request, "text", t)])
+            .unwrap_or_default(),
+        "thought" => text("data")
+            .map(|t| vec![delta(request, "reasoning", t)])
+            .unwrap_or_default(),
         "error" => vec![RunEvent::new(
             request,
             "error",
@@ -53,7 +62,10 @@ fn parse_grok(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
                 events.push(event);
             }
             let usage = &value["usage"];
-            if let (Some(fresh), Some(output)) = (usage["input_tokens"].as_u64(), usage["output_tokens"].as_u64()) {
+            if let (Some(fresh), Some(output)) = (
+                usage["input_tokens"].as_u64(),
+                usage["output_tokens"].as_u64(),
+            ) {
                 let cached = usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
                 let mut event = RunEvent::new(request, "usage", None);
                 event.usage = Some(json!({
@@ -70,15 +82,26 @@ fn parse_grok(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
                 });
                 events.push(event);
             }
-            if value["stopReason"].as_str().is_some_and(|reason| reason.eq_ignore_ascii_case("maxturns")) {
-                events.push(RunEvent::new(request, "notice", Some("Grok Build stopped at its turn limit.".into())));
+            if value["stopReason"]
+                .as_str()
+                .is_some_and(|reason| reason.eq_ignore_ascii_case("maxturns"))
+            {
+                events.push(RunEvent::new(
+                    request,
+                    "notice",
+                    Some("Grok Build stopped at its turn limit.".into()),
+                ));
             }
             events
         }
         other if other.contains("tool") => {
             // Not documented: show the tool's name when there is one.
-            let name = value["name"].as_str().or(value["tool"].as_str()).or(value["toolName"].as_str());
-            name.map(|name| vec![RunEvent::new(request, "activity", Some(name.to_owned()))]).unwrap_or_default()
+            let name = value["name"]
+                .as_str()
+                .or(value["tool"].as_str())
+                .or(value["toolName"].as_str());
+            name.map(|name| vec![RunEvent::new(request, "activity", Some(name.to_owned()))])
+                .unwrap_or_default()
         }
         _ => Vec::new(),
     }
@@ -106,12 +129,19 @@ impl Harness for Grok {
         "Approve every Grok Build tool without asking (--yolo). Your deny rules still apply."
     }
     fn args(&self, request: &RunRequest) -> Vec<String> {
-        let mut args: Vec<String> = ["--output-format", "streaming-json", "--no-auto-update"].map(str::to_owned).into();
-        let permissions = request.permissions.unwrap_or(JobPermissions::ProviderDefault);
+        let mut args: Vec<String> = ["--output-format", "streaming-json", "--no-auto-update"]
+            .map(str::to_owned)
+            .into();
+        let permissions = request
+            .permissions
+            .unwrap_or(JobPermissions::ProviderDefault);
         if request.dangerously_bypass_permissions {
             args.push("--yolo".into());
         } else if permissions == JobPermissions::ReadOnly {
-            args.extend(["--disallowed-tools".into(), "run_terminal_cmd,edit_file,write_file".into()]);
+            args.extend([
+                "--disallowed-tools".into(),
+                "run_terminal_cmd,edit_file,write_file".into(),
+            ]);
         }
         if let Some(resume_id) = &request.resume_id {
             args.extend(["-r".into(), resume_id.clone()]);
@@ -137,7 +167,9 @@ impl Harness for Grok {
     }
     fn configured_models(&self, home: &Path) -> Vec<String> {
         // `model = "…"` in ~/.grok/config.toml (GROK_HOME to move it).
-        let dir = std::env::var_os("GROK_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".grok"));
+        let dir = std::env::var_os("GROK_HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join(".grok"));
         std::fs::read_to_string(dir.join("config.toml"))
             .ok()
             .and_then(|text| {
@@ -204,7 +236,9 @@ mod tests {
     #[test]
     fn args_resume_choose_a_model_and_end_with_the_prompt() {
         let args = Grok.args(&request());
-        assert!(args.windows(2).any(|pair| pair == ["--output-format", "streaming-json"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--output-format", "streaming-json"]));
         assert!(args.windows(2).any(|pair| pair == ["-r", "s1"]));
         assert!(args.windows(2).any(|pair| pair == ["-m", "grok-build"]));
         assert_eq!(&args[args.len() - 2..], ["-p", "fix it"]);
@@ -216,14 +250,38 @@ mod tests {
     #[test]
     fn documented_events_become_run_events() {
         let r = request();
-        assert_eq!(parse_grok(&r, &json!({"type":"text","data":"Here's"}))[0].text.as_deref(), Some("Here's"));
-        assert_eq!(parse_grok(&r, &json!({"type":"thought","data":"hmm"}))[0].kind, "reasoning");
-        assert_eq!(parse_grok(&r, &json!({"type":"error","message":"Couldn't start session: x"}))[0].kind, "error");
-        let end = parse_grok(&r, &json!({"type":"end","stopReason":"EndTurn","sessionId":"abc","usage":{"input_tokens":100,"cache_read_input_tokens":400,"output_tokens":20},
-            "modelUsage":{"grok-build":{"outputTokens":20}}}));
+        assert_eq!(
+            parse_grok(&r, &json!({"type":"text","data":"Here's"}))[0]
+                .text
+                .as_deref(),
+            Some("Here's")
+        );
+        assert_eq!(
+            parse_grok(&r, &json!({"type":"thought","data":"hmm"}))[0].kind,
+            "reasoning"
+        );
+        assert_eq!(
+            parse_grok(
+                &r,
+                &json!({"type":"error","message":"Couldn't start session: x"})
+            )[0]
+            .kind,
+            "error"
+        );
+        let end = parse_grok(
+            &r,
+            &json!({"type":"end","stopReason":"EndTurn","sessionId":"abc","usage":{"input_tokens":100,"cache_read_input_tokens":400,"output_tokens":20},
+            "modelUsage":{"grok-build":{"outputTokens":20}}}),
+        );
         assert_eq!(end[0].resume_id.as_deref(), Some("abc"));
         let usage = end[1].usage.as_ref().unwrap();
-        assert_eq!((usage["inputTokens"].as_u64(), usage["cacheReadTokens"].as_u64()), (Some(500), Some(400)));
+        assert_eq!(
+            (
+                usage["inputTokens"].as_u64(),
+                usage["cacheReadTokens"].as_u64()
+            ),
+            (Some(500), Some(400))
+        );
         assert_eq!(end[1].model.as_deref(), Some("grok-build"));
         assert!(parse_grok(&r, &json!({"type":"auto_compact_start"})).is_empty());
     }

@@ -1,0 +1,6 @@
+main { max-width: 32rem; margin: auto; }
+label { display: block; margin-bottom: .25rem; font-weight: 600; }
+input { width: 100%; padding: .5rem; font: inherit; color: var(--noai-ink); background: var(--noai-canvas); border: 1px solid var(--noai-line); border-radius: .4rem; }
+input + label { margin-top: 1rem; }
+input:focus-visible { outline: 2px solid var(--noai-accent); }
+output { overflow-wrap: anywhere; }

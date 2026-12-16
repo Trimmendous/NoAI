@@ -1,0 +1,8 @@
+{
+  "id": "agenda-clock",
+  "name": "Agenda Clock",
+  "version": "1.0.0",
+  "description": "Turn a meeting start time and a list of durations into a timed agenda.",
+  "permissions": [],
+  "pages": [{ "id": "main", "title": "Agenda Clock", "icon": "A", "entry": "page.html" }]
+}
