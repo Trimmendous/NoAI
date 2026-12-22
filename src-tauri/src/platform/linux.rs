@@ -75,6 +75,18 @@ pub fn managed_by_service() -> bool {
     std::env::var_os("INVOCATION_ID").is_some()
 }
 
+/// Desktops don't report whether notifications are shown.
+pub fn notification_state() -> super::NotifyState {
+    super::NotifyState::Unknown
+}
+
+pub fn open_notification_settings() -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Open your desktop's notification settings",
+    ))
+}
+
 /// Opens a web link in the user's default browser.
 pub fn open_url(url: &str) -> std::io::Result<()> {
     Command::new("xdg-open")
@@ -212,9 +224,7 @@ pub fn installer_rank(name: &str) -> Option<u8> {
     let has = |tool: &str| Path::new("/usr/bin").join(tool).exists();
     if name.ends_with(".appimage") {
         Some(3)
-    } else if name.ends_with(".deb") && has("dpkg") {
-        Some(2)
-    } else if name.ends_with(".rpm") && has("rpm") {
+    } else if (name.ends_with(".deb") && has("dpkg")) || (name.ends_with(".rpm") && has("rpm")) {
         Some(2)
     } else {
         None

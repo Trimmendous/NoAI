@@ -86,6 +86,8 @@ export async function providerUsage(provider = null) {
   return live('get_provider_usage') ? invoke('get_provider_usage', provider ? { provider } : {}) : [];
 }
 
+/** The agent's own slash commands for the composer's "/" menu: { commands, askingOnly } or null. */
+export async function agentCommands(harness, project) { return isNative() ? invoke('get_agent_commands', { harness, project: project || null }) : null; }
 export async function harnessModels(harness) {
   return live('get_harness_models') ? invoke('get_harness_models', { harness }) : [];
 }
@@ -188,6 +190,10 @@ export async function installUpdate(assetId) { return invoke('install_update', {
 export async function listReleases() { return live('list_releases') ? invoke('list_releases') : []; }
 /** A desktop notification (Notification Center, notify-send, a Windows toast). Clicking it opens `target` (`chat:<id>`, `job:<id>`, `jobs`, `digest`, `accounts`). */
 export async function notifyUser(title, body, target = '') { if (isNative()) await invoke('notify_user', {title, body, target}); }
+/** Whether the system shows Noai's notifications: 'on', 'quiet' (no banners), 'off', 'asking' or 'unknown'. */
+export async function notificationState() { return isNative() ? invoke('notification_state') : 'unknown'; }
+/** The system's notification settings, open at Noai where possible. */
+export async function openNotificationSettings() { return invoke('open_notification_settings'); }
 /** Calls back with the target of each notification from this app that you click (macOS). */
 export async function listenNotificationClicks(callback) {
   if (isNative()) await tauri().event.listen('noai:notification-click', event => callback(String(event.payload || '')));

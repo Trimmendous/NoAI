@@ -12,6 +12,7 @@ mod claude;
 mod codebuddy;
 mod codex;
 mod codex_app;
+pub mod commands;
 mod copilot;
 mod copilot_usage;
 mod gemini;
@@ -221,6 +222,12 @@ pub trait Harness: Send + Sync {
         false
     }
 
+    /// How to ask the CLI for its own slash commands (built-in, custom and
+    /// skills), for the chat composer's `/` menu. `None`: it can't say.
+    /// Never a hardcoded list: see `commands.rs`.
+    fn command_probe(&self) -> Option<commands::Probe> {
+        None
+    }
     /// Models the CLI itself reports. Never a hardcoded list.
     fn models(&self) -> BoxFuture<Vec<HarnessModel>>;
     /// Model IDs the user configured for this CLI (settings files, env vars),

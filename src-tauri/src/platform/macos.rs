@@ -342,6 +342,61 @@ pub fn notify(title: &str, body: &str, target: &str) {
         });
 }
 
+/// Whether macOS will show Noai's notifications. Only the app bundle can ask
+/// (the notification centre refuses a bare binary), so dev builds and the
+/// daemon answer `Unknown`. When the user hasn't been asked yet, this asks.
+pub fn notification_state() -> super::NotifyState {
+    use super::NotifyState;
+    use objc2_user_notifications::{
+        UNAlertStyle, UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSetting,
+        UNNotificationSettings, UNUserNotificationCenter,
+    };
+    let ours = objc2_foundation::NSBundle::mainBundle()
+        .bundleIdentifier()
+        .is_some_and(|id| id.to_string() == BUNDLE_ID);
+    if !ours {
+        return NotifyState::Unknown;
+    }
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    let (send, receive) = std::sync::mpsc::channel();
+    let block = block2::RcBlock::new(move |settings: std::ptr::NonNull<UNNotificationSettings>| {
+        // SAFETY: the system passes a valid settings object for the call.
+        let settings = unsafe { settings.as_ref() };
+        let _ = send.send((
+            settings.authorizationStatus(),
+            settings.alertStyle(),
+            settings.alertSetting(),
+        ));
+    });
+    center.getNotificationSettingsWithCompletionHandler(&block);
+    let Ok((status, style, alerts)) = receive.recv_timeout(std::time::Duration::from_secs(3))
+    else {
+        return NotifyState::Unknown;
+    };
+    if status == UNAuthorizationStatus::NotDetermined {
+        let asked =
+            block2::RcBlock::new(|_: objc2::runtime::Bool, _: *mut objc2_foundation::NSError| {});
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            &asked,
+        );
+        NotifyState::Asking
+    } else if status == UNAuthorizationStatus::Denied {
+        NotifyState::Off
+    } else if style == UNAlertStyle::None || alerts == UNNotificationSetting::Disabled {
+        NotifyState::Quiet
+    } else {
+        NotifyState::On
+    }
+}
+
+/// System Settings › Notifications, open at Noai.
+pub fn open_notification_settings() -> std::io::Result<()> {
+    open_url(&format!(
+        "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={BUNDLE_ID}"
+    ))
+}
+
 fn notify_with_applescript(title: &str, body: &str) {
     let quote = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
     let _ = Command::new("/usr/bin/osascript")

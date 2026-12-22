@@ -260,6 +260,21 @@ pub fn notify_user(title: String, body: String, target: Option<String>) {
     );
 }
 
+/// Whether the system will show Noai's notifications (`on`, `quiet`, `off`,
+/// `asking`, `unknown`). Asks for permission if the user never answered.
+#[tauri::command]
+pub async fn notification_state() -> crate::platform::NotifyState {
+    tokio::task::spawn_blocking(crate::platform::notification_state)
+        .await
+        .unwrap_or(crate::platform::NotifyState::Unknown)
+}
+
+/// The system's notification settings, open at Noai where possible.
+#[tauri::command]
+pub fn open_notification_settings() -> Result<(), String> {
+    crate::platform::open_notification_settings()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

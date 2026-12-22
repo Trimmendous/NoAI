@@ -12,7 +12,16 @@ a { color: inherit; text-decoration: none; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-::selection { background: var(--accent-soft); color: var(--ink); }
+/* Selected text, readable in every theme (plugin themes too): a pale tint
+   of the accent under the normal text on light themes, a deepened accent under
+   white text on dark ones. On things drawn in the accent (your chat bubbles,
+   the active nav item, primary buttons) it's the text colour instead. */
+::selection { background: color-mix(in srgb, var(--accent) 28%, #ffffff); color: #1d1d1f; }
+:root[data-theme='dark'] ::selection { background: color-mix(in srgb, var(--accent) 45%, #000000); color: #ffffff; }
+:is(.message.role-user .message-content, .session-message.is-user, .job-message.is-user, .nav-item.is-active, .primary-button) ::selection,
+:is(.message.role-user .message-content, .session-message.is-user, .job-message.is-user, .nav-item.is-active, .primary-button)::selection { background: #1d1d1f; color: #ffffff; }
+:root[data-theme='dark'] :is(.message.role-user .message-content, .session-message.is-user, .job-message.is-user, .nav-item.is-active, .primary-button) ::selection,
+:root[data-theme='dark'] :is(.message.role-user .message-content, .session-message.is-user, .job-message.is-user, .nav-item.is-active, .primary-button)::selection { background: #ffffff; color: #000000; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 /* Thin, overlay-style scrollbars like macOS. */
 * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }

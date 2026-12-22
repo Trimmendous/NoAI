@@ -83,6 +83,16 @@ pub fn managed_by_service() -> bool {
     false
 }
 
+/// Windows doesn't report whether toasts are shown to a plain app.
+pub fn notification_state() -> super::NotifyState {
+    super::NotifyState::Unknown
+}
+
+/// Settings › System › Notifications.
+pub fn open_notification_settings() -> std::io::Result<()> {
+    open_url("ms-settings:notifications")
+}
+
 /// Opens a web link in the user's default browser without going through a shell.
 pub fn open_url(url: &str) -> std::io::Result<()> {
     Command::new("rundll32")

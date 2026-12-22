@@ -173,6 +173,17 @@ impl Harness for Claude {
         Some(json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":response}}).to_string())
     }
 
+    fn command_probe(&self) -> Option<super::commands::Probe> {
+        Some(super::commands::Probe::ClaudeControl(&[
+            "--print",
+            "--no-session-persistence",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ]))
+    }
     fn models(&self) -> BoxFuture<Vec<HarnessModel>> {
         Box::pin(claude_models())
     }

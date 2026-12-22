@@ -20,7 +20,7 @@ try {
     stopped.then(([code]) => { throw new Error(`Preview server exited with code ${code}`); }),
   ]);
   const env = { ...process.env, NOAI_TEST_URL: url, NOAI_PREVIEW: url };
-  const results = await Promise.all(['test/browser.mjs', 'test/browser/jobs.mjs', 'test/browser/tour.mjs', 'test/browser/dangerous.mjs', 'test/browser/limits.mjs', 'test/browser/queue.mjs', 'test/browser/session-switch.mjs', 'test/browser/dashboard-pages.mjs', 'test/browser/chat-select.mjs'].map(
+  const results = await Promise.all(['test/browser.mjs', 'test/browser/jobs.mjs', 'test/browser/tour.mjs', 'test/browser/dangerous.mjs', 'test/browser/limits.mjs', 'test/browser/queue.mjs', 'test/browser/session-switch.mjs', 'test/browser/dashboard-pages.mjs', 'test/browser/chat-select.mjs', 'test/browser/slash.mjs', 'test/browser/off-hours.mjs'].map(
     script => once(spawn(process.execPath, [script], { env, stdio: 'inherit' }), 'exit'),
   ));
   if (results.some(([code]) => code !== 0)) process.exitCode = 1;

@@ -18,7 +18,7 @@
 //!
 //! Checked against Gemini CLI 0.70 and Antigravity 1.5 (`agy acp`).
 
-use super::{approval_event, token_event, tool_call_text, ApprovalOption, TokenKeys};
+use super::{approval_event, commands, token_event, tool_call_text, ApprovalOption, TokenKeys};
 use crate::adapters::{RunEvent, RunRequest};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Mutex};
@@ -309,10 +309,18 @@ pub fn parse(agent: &AcpAgent, request: &RunRequest, value: &Value) -> Vec<RunEv
     };
     match value["method"].as_str() {
         Some("session/update") => {
+            let update = &value["params"]["update"];
+            // The agent's slash commands, for the composer's `/` menu (also
+            // sent while a loaded session replays).
+            if update["sessionUpdate"] == "available_commands_update" {
+                if let Some(list) = commands::from_acp(&update["availableCommands"]) {
+                    events.push(RunEvent::new(request, "commands", Some(list)));
+                }
+                return events;
+            }
             if turn.loading {
                 return events;
             }
-            let update = &value["params"]["update"];
             let text = update["content"]["text"].as_str().unwrap_or("");
             match update["sessionUpdate"].as_str().unwrap_or("") {
                 "agent_message_chunk" => turn.text.push_str(text),

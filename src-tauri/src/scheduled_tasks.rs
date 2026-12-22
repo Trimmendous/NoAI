@@ -278,6 +278,9 @@ impl Default for AutomationSettings {
 
 /// A daily window in local time, minutes after midnight. `start > end` wraps
 /// past midnight (22:00–07:00); `start == end` is the whole day.
+/// `days`, when set, replaces it with a window per weekday (Sunday first); a
+/// window that runs past midnight carries into the next morning.
+/// `us_holidays` makes US federal holidays off hours all day.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct OffHours {
@@ -287,6 +290,37 @@ pub struct OffHours {
     pub start_minute: u16,
     #[serde(default = "default_off_end")]
     pub end_minute: u16,
+    #[serde(default)]
+    pub days: Option<[DayHours; 7]>,
+    #[serde(default)]
+    pub us_holidays: bool,
+}
+
+/// One weekday's off hours. `on: false` means none start that day.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DayHours {
+    #[serde(default)]
+    pub on: bool,
+    #[serde(default = "default_off_start")]
+    pub start_minute: u16,
+    #[serde(default = "default_off_end")]
+    pub end_minute: u16,
+}
+
+const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/// Where a minute of the day falls against one window: in its first day, in
+/// the morning after (windows that wrap), or neither.
+fn window_has(start: u16, end: u16, minute: u16, next_morning: bool) -> bool {
+    let (start, end) = (start.min(1439), end.min(1439));
+    match (next_morning, start.cmp(&end)) {
+        (false, std::cmp::Ordering::Equal) => true,
+        (false, std::cmp::Ordering::Less) => (start..end).contains(&minute),
+        (false, std::cmp::Ordering::Greater) => minute >= start,
+        (true, std::cmp::Ordering::Greater) => minute < end,
+        (true, _) => false,
+    }
 }
 
 fn default_off_start() -> u16 {
@@ -302,6 +336,8 @@ impl Default for OffHours {
             enabled: false,
             start_minute: default_off_start(),
             end_minute: default_off_end(),
+            days: None,
+            us_holidays: false,
         }
     }
 }
@@ -331,17 +367,42 @@ impl OffHours {
         }
     }
 
-    fn local_minute(at: u64) -> u16 {
-        use chrono::Timelike;
+    /// The local weekday (0 = Sunday), minute after midnight and date at `at`.
+    fn local(at: u64) -> (usize, u16, chrono::NaiveDate) {
+        use chrono::{Datelike, Timelike};
         let local = chrono::DateTime::from_timestamp(at as i64, 0)
             .unwrap_or_default()
             .with_timezone(&chrono::Local);
-        (local.hour() * 60 + local.minute()) as u16
+        (
+            local.weekday().num_days_from_sunday() as usize,
+            (local.hour() * 60 + local.minute()) as u16,
+            local.date_naive(),
+        )
+    }
+
+    /// Whether the window is open at `minute` of `weekday` (0 = Sunday) on `date`.
+    pub fn contains(self, weekday: usize, minute: u16, date: chrono::NaiveDate) -> bool {
+        if self.us_holidays && crate::holidays::us_federal_on(date).is_some() {
+            return true;
+        }
+        let Some(days) = self.days else {
+            return self.contains_minute(minute);
+        };
+        let today = days[weekday % 7];
+        let yesterday = days[(weekday + 6) % 7];
+        (today.on && window_has(today.start_minute, today.end_minute, minute, false))
+            || (yesterday.on
+                && window_has(yesterday.start_minute, yesterday.end_minute, minute, true))
+    }
+
+    fn open_at(self, at: u64) -> bool {
+        let (weekday, minute, date) = Self::local(at);
+        self.contains(weekday, minute, date)
     }
 
     /// Whether jobs that only run in off hours may run at `at` (always, when the setting is off).
     pub fn allows(self, at: u64) -> bool {
-        !self.enabled || self.contains_minute(Self::local_minute(at))
+        !self.enabled || self.open_at(at)
     }
 
     /// The next moment the window opens at or after `at` (`at` itself when it's open).
@@ -349,10 +410,10 @@ impl OffHours {
         if self.allows(at) {
             return at;
         }
-        // Step minute by minute in local time, so DST changes are handled; at most a day.
+        // Step minute by minute in local time, so DST changes are handled; at most eight days.
         let mut moment = at - at % 60 + 60;
-        for _ in 0..=1500 {
-            if self.contains_minute(Self::local_minute(moment)) {
+        for _ in 0..=8 * 1440 {
+            if self.open_at(moment) {
                 return moment;
             }
             moment += 60;
@@ -360,15 +421,63 @@ impl OffHours {
         at + 86_400
     }
 
-    /// "22:00–07:00"
+    /// "22:00–07:00", or per day: "Mon–Fri 22:00–07:00, Sat–Sun all day, US federal holidays".
     pub fn describe(self) -> String {
         let clock = |minute: u16| format!("{:02}:{:02}", minute / 60, minute % 60);
-        let window = self.clamp();
-        format!(
-            "{}–{}",
-            clock(window.start_minute),
-            clock(window.end_minute)
-        )
+        let span = |start: u16, end: u16| {
+            let (start, end) = (start.min(1439), end.min(1439));
+            if start == end {
+                "all day".to_owned()
+            } else {
+                format!("{}–{}", clock(start), clock(end))
+            }
+        };
+        let mut parts = Vec::new();
+        match self.days {
+            None => {
+                let window = self.clamp();
+                parts.push(if window.start_minute == window.end_minute {
+                    "all day".to_owned()
+                } else {
+                    format!(
+                        "{}–{}",
+                        clock(window.start_minute),
+                        clock(window.end_minute)
+                    )
+                });
+            }
+            Some(days) => {
+                // Monday first; neighbouring days with the same hours are joined.
+                let order = [1, 2, 3, 4, 5, 6, 0];
+                let mut index = 0;
+                while index < order.len() {
+                    let day = days[order[index]];
+                    let mut last = index;
+                    while last + 1 < order.len() && days[order[last + 1]] == day {
+                        last += 1;
+                    }
+                    if day.on {
+                        let names = if last == index {
+                            WEEKDAYS[order[index]].to_owned()
+                        } else {
+                            format!("{}–{}", WEEKDAYS[order[index]], WEEKDAYS[order[last]])
+                        };
+                        parts.push(format!(
+                            "{names} {}",
+                            span(day.start_minute, day.end_minute)
+                        ));
+                    }
+                    index = last + 1;
+                }
+                if parts.is_empty() && !self.us_holidays {
+                    parts.push("no days chosen".to_owned());
+                }
+            }
+        }
+        if self.us_holidays {
+            parts.push("US federal holidays".to_owned());
+        }
+        parts.join(", ")
     }
 }
 
@@ -1652,7 +1761,71 @@ mod off_hours_tests {
             enabled: true,
             start_minute: start,
             end_minute: end,
+            days: None,
+            us_holidays: false,
         }
+    }
+
+    #[test]
+    fn days_of_the_week_have_their_own_hours_and_holidays_are_all_day() {
+        use super::DayHours;
+        let date = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let night = DayHours {
+            on: true,
+            start_minute: 22 * 60,
+            end_minute: 7 * 60,
+        };
+        let all_day = DayHours {
+            on: true,
+            start_minute: 0,
+            end_minute: 0,
+        };
+        let none = DayHours { on: false, ..night };
+        // Weekdays at night, weekends all day; Friday's night carries into Saturday.
+        let mut days = [night; 7];
+        days[0] = all_day;
+        days[6] = all_day;
+        let week = OffHours {
+            days: Some(days),
+            ..window(0, 0)
+        };
+        let (mon, tue, sat) = (date(2026, 12, 14), date(2026, 12, 15), date(2026, 12, 19));
+        assert!(!week.contains(1, 12 * 60, mon));
+        assert!(week.contains(1, 23 * 60, mon));
+        assert!(
+            week.contains(2, 6 * 60, tue),
+            "Monday night runs into Tuesday"
+        );
+        assert!(week.contains(6, 12 * 60, sat));
+        assert_eq!(week.describe(), "Mon–Fri 22:00–07:00, Sat–Sun all day");
+        // Only Wednesday, from 13:00 to 15:00.
+        let mut only = [none; 7];
+        only[3] = DayHours {
+            on: true,
+            start_minute: 13 * 60,
+            end_minute: 15 * 60,
+        };
+        let wednesday = OffHours {
+            days: Some(only),
+            ..window(0, 0)
+        };
+        assert!(wednesday.contains(3, 14 * 60, date(2026, 12, 16)));
+        assert!(!wednesday.contains(4, 14 * 60, date(2026, 12, 17)));
+        assert!(!wednesday.contains(3, 16 * 60, date(2026, 12, 16)));
+        assert_eq!(wednesday.describe(), "Wed 13:00–15:00");
+        // Christmas (a Friday) counts all day once holidays are on.
+        let christmas = date(2026, 12, 25);
+        assert!(!wednesday.contains(5, 12 * 60, christmas));
+        let holidays = OffHours {
+            us_holidays: true,
+            ..wednesday
+        };
+        assert!(holidays.contains(5, 12 * 60, christmas));
+        assert_eq!(holidays.describe(), "Wed 13:00–15:00, US federal holidays");
+        // Settings saved before days existed still read.
+        let old: OffHours =
+            serde_json::from_str(r#"{"enabled":true,"startMinute":1320,"endMinute":420}"#).unwrap();
+        assert_eq!(old, window(22 * 60, 7 * 60));
     }
 
     #[test]

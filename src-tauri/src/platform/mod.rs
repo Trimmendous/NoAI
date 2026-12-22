@@ -111,6 +111,31 @@ pub fn notify_to(title: &str, body: &str, target: &str) {
     }
 }
 
+/// Whether the system will show Noai's notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyState {
+    /// Banners or alerts appear.
+    On,
+    /// Allowed, but set to no banners: they only collect in the notification list.
+    Quiet,
+    /// Turned off for Noai.
+    Off,
+    /// The system is asking the user right now.
+    Asking,
+    /// The system doesn't say (or this isn't the app bundle).
+    Unknown,
+}
+
+pub fn notification_state() -> NotifyState {
+    os::notification_state()
+}
+
+/// Opens the system's notification settings (at Noai, on macOS).
+pub fn open_notification_settings() -> Result<(), String> {
+    os::open_notification_settings().map_err(|error| error.to_string())
+}
+
 type ClickHandler = Box<dyn Fn(String) + Send + Sync>;
 static CLICK_HANDLER: std::sync::OnceLock<ClickHandler> = std::sync::OnceLock::new();
 

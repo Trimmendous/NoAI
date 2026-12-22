@@ -15,19 +15,21 @@ import { limitHistory, limitHistoryPlans, limitTracking, setLimitTracking } from
 import { compactionIssue, extendChain, foldRecords } from './core/session-chain.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { initInsights } from './components/insights.js';
-import { checkForUpdate, installUpdate, listReleases, notifyUser, listenNotificationClicks, respondApproval, printPage, privacyFootprint, eraseNoaiData, openWorkingDirectory as revealFolder } from './services/bridge.js';
+import { checkForUpdate, installUpdate, listReleases, notifyUser, notificationState, openNotificationSettings, listenNotificationClicks, respondApproval, printPage, privacyFootprint, eraseNoaiData, openWorkingDirectory as revealFolder } from './services/bridge.js';
 import { initPrivacy } from './components/privacy.js';
 import { initChatList } from './components/chat-list.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
 import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT } from './core/state.js';
 import { getHarness, preferredHarness, harnessOptionLabel, setHarnesses, pickableHarnesses } from './core/catalog.js';
 import { initTheme } from './core/theme.js';
-import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate, getCustomLimits, setCustomLimits, resetCustomLimit } from './services/bridge.js';
+import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate, getCustomLimits, setCustomLimits, resetCustomLimit, agentCommands } from './services/bridge.js';
 import { loadInitialWorkspace, createWorkspacePersistence } from './services/workspace.js';
 import { basename, element, toast } from './components/dom.js';
 import { createMessageRenderer, setApprovalHandler, setRetryHandler } from './components/messages.js';
 import { renderAccounts } from './components/panels.js';
 import { initCustomLimits } from './components/custom-limits.js';
+import { initOffHours, weekFrom } from './components/off-hours.js';
+import { initSlashCommands } from './components/slash-commands.js';
 import { buildProviderCards } from './services/providers.js';
 import { countdown } from './components/jobs.js';
 import { initScheduledTasks } from './components/scheduled-tasks.js';
@@ -754,6 +756,11 @@ function onRunEvent(event) {
   let run = runs.get(event.runId);
   const conversation = store.getState().conversations.find(item => item.id === event.conversationId);
   const message = conversation?.messages.find(item => item.runId === event.runId && item.role === 'assistant');
+  // The agent's commands as it reported them in a chat (its project's own included).
+  if (event.type === 'commands') {
+    try { if (conversation && event.text) slashCommands.remember(event.harness || conversation.harness, conversation.projectPath, JSON.parse(event.text)); } catch { /* not a list */ }
+    return;
+  }
   if (event.eventId && event.eventId <= (message?.lastEventId || 0)) return;
   if (!run && message) {
     run = {runId:event.runId, conversationId:conversation.id, messageId:message.id, harness:conversation.harness};
@@ -1066,6 +1073,16 @@ async function stopConversation(conversationId, sendNowId) {
 }
 
 $('#stop-button').addEventListener('click', () => void stopConversation(active()?.id));
+// "/" in the message offers the agent's own commands, as its CLI does.
+const slashCommands = initSlashCommands({
+  input: $('#prompt-input'), host: $('#composer-form'), fetchCommands: agentCommands,
+  context: () => {
+    const conversation = active();
+    const harness = conversation?.harness || defaultHarness;
+    return harness ? { harness, label: agentLabelOf(harness), project: conversation?.projectPath || store.getState().projectPath || '', bypass: !!(conversation?.dangerouslyBypassPermissions ?? defaultBypassPermissions) } : null;
+  },
+});
+$('#prompt-input').addEventListener('focus', () => slashCommands.warm());
 $('#prompt-input').addEventListener('input', event => setDraft(event.target.value));
 autoGrow($('#prompt-input'));
 $('#prompt-input').addEventListener('keydown', event => {
@@ -1222,6 +1239,7 @@ function showSettingsSection(name) {
   if (name === 'plugins') renderPluginSettings();
   if (name === 'appearance') showThemePage(true);
   if (name === 'privacy') void privacyPanel.load();
+  if (name === 'notifications' && native) void showNotifyState(false);
 }
 const privacyPanel = initPrivacy({ native, footprint: privacyFootprint, erase: eraseNoaiData, openFolder: revealFolder, toast });
 document.querySelectorAll('.settings-nav-item').forEach(item => item.addEventListener('click', () => showSettingsSection(item.dataset.settingsSection)));
@@ -1461,6 +1479,7 @@ $('#wake-setting').addEventListener('change', async event => {
 
 // Notifications and the usage budget, kept by the background service.
 let automation = null;
+const offHoursDays = initOffHours({ host: $('#off-hours-days'), save: saveOffHours });
 function showAutomation() {
   if (!automation) return;
   $('#notify-finished').checked = automation.notifyFinished;
@@ -1470,7 +1489,13 @@ function showAutomation() {
   const off = automation.offHours || { enabled: false, startMinute: 1320, endMinute: 420 };
   const clock = minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
   $('#off-hours-enabled').checked = off.enabled;
-  $('#off-hours-times').hidden = !off.enabled;
+  $('#off-hours-times').hidden = !off.enabled || !!off.days;
+  $('#off-hours-per-day-row').hidden = !off.enabled;
+  $('#off-hours-per-day').checked = !!off.days;
+  $('#off-hours-days').hidden = !off.enabled || !off.days;
+  $('#off-hours-holidays-row').hidden = !off.enabled;
+  $('#off-hours-holidays').checked = !!off.usHolidays;
+  offHoursDays.show(off.days || null);
   if (document.activeElement !== $('#off-hours-start')) $('#off-hours-start').value = clock(off.startMinute);
   if (document.activeElement !== $('#off-hours-end')) $('#off-hours-end').value = clock(off.endMinute);
   const on = automation.reservePercent != null;
@@ -1503,17 +1528,39 @@ function saveOffHours(change) {
   void saveAutomation({ offHours: { ...current, ...change } });
 }
 $('#off-hours-enabled').addEventListener('change', event => saveOffHours({ enabled: event.target.checked }));
+$('#off-hours-per-day').addEventListener('change', event => {
+  const off = automation?.offHours || { startMinute: 1320, endMinute: 420 };
+  saveOffHours({ days: event.target.checked ? weekFrom(off) : null });
+});
+$('#off-hours-holidays').addEventListener('change', event => saveOffHours({ usHolidays: event.target.checked }));
 $('#off-hours-start').addEventListener('change', event => { const minute = minutesOf(event.target.value); if (minute !== null) saveOffHours({ startMinute: minute }); });
 $('#off-hours-end').addEventListener('change', event => { const minute = minutesOf(event.target.value); if (minute !== null) saveOffHours({ endMinute: minute }); });
 $('#notify-problems').addEventListener('change', event => void saveAutomation({ notifyProblems: event.target.checked }));
 $('#notify-limits').addEventListener('change', event => void saveAutomation({ notifyLimits: event.target.checked }));
 $('#notify-chats').checked = store.getState().preferences.chatNotifications;
 $('#notify-chats').addEventListener('change', event => savePreferences({ chatNotifications: event.target.checked }));
+const NOTIFY_STATES = {
+  on: 'Sent. It should appear in the corner of the screen. Click it to come back here.',
+  quiet: 'Sent, but your system is set to show Noai’s notifications without a banner, so they only collect in Notification Center. Open system settings and choose Banners or Alerts for Noai.',
+  off: 'Notifications are turned off for Noai. Open system settings and allow them for Noai, then send another test.',
+  asking: 'Your system is asking whether Noai may send notifications. Choose Allow, then send another test.',
+  unknown: 'Sent. If nothing appeared, allow notifications for Noai in your system settings, and check Focus or Do Not Disturb.',
+};
+async function showNotifyState(sent) {
+  const state = await notificationState().catch(() => 'unknown');
+  $('#notify-settings').hidden = !['quiet', 'off'].includes(state);
+  if (sent || state === 'quiet' || state === 'off') $('#notify-test-status').textContent = NOTIFY_STATES[state] || NOTIFY_STATES.unknown;
+  return state;
+}
 $('#notify-test').addEventListener('click', () => {
   if (!native) { $('#notify-test-status').textContent = 'Notifications only work in the desktop app.'; return; }
+  $('#notify-test-status').textContent = 'Sending…';
   void notifyUser('Noai test notification', 'Notifications work. Click here to go back to Settings.', 'settings:notifications')
-    .then(() => { $('#notify-test-status').textContent = 'Sent. If nothing appeared, allow notifications for Noai in your system settings, and check Focus or Do Not Disturb.'; })
+    .then(() => showNotifyState(true))
     .catch(error => { $('#notify-test-status').textContent = `Could not send: ${String(error)}`; });
+});
+$('#notify-settings').addEventListener('click', () => {
+  void openNotificationSettings().catch(error => { $('#notify-test-status').textContent = `Could not open settings: ${String(error)}`; });
 });
 $('#budget-setting').addEventListener('change', event => void saveAutomation({ reservePercent: event.target.checked ? Number($('#budget-reserve').value) : null }));
 $('#budget-reserve').addEventListener('input', event => { $('#budget-value').textContent = `${event.target.value}%`; });

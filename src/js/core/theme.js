@@ -92,7 +92,15 @@ function guardStatus(root, dark) {
   const fixed = readableStatus(Object.fromEntries(STATUS_COLOURS.map(name => [name, read(name)])), {
     surface: parseColour(read('--surface')), canvas: parseColour(read('--canvas')), dark,
   });
+  // Selected text and buttons use the accent with --accent-ink on it: keep that pair readable too.
+  const accent = parseColour(read('--accent')), ink = parseColour(read('--accent-ink'));
+  if (accent && ink && contrast(accent, ink) < 4.5) fixed['--accent-ink'] = accentInk(accent);
   for (const [name, value] of Object.entries(fixed)) { root.style.setProperty(name, value); statusVars.push(name); }
+}
+
+/** Near-black or white, whichever reads better on `accent`. */
+export function accentInk(accent) {
+  return contrast(accent, [20, 20, 20, 1]) >= contrast(accent, [255, 255, 255, 1]) ? '#141414' : '#ffffff';
 }
 const SAFE_BACKGROUND = /^(noaiplugin:\/\/localhost|http:\/\/noaiplugin\.localhost)\/[a-z0-9-]{1,40}\/[\w./-]{1,200}$/;
 

@@ -30,6 +30,8 @@ Usage is counted from the agent's history on this computer, so chats, jobs and t
 
 Noai tells you, through your system's notifications, when a job finishes, needs you, waits for a reset, or is held by your budget. Each can be turned off in **Settings → Notifications**, and clicking one opens the chat or job it's about.
 
+**Send test** there checks they reach you. On macOS it also tells you if notifications are turned off for Noai, or set to collect in Notification Center without a banner, and **Open system settings** takes you straight to Noai's notification settings.
+
 ## Sleep
 
 Your computer stays awake while a job runs. **Wake the computer for scheduled jobs** (Settings → Automation) also wakes it a minute before the next job; on macOS and Linux this asks for your password once.

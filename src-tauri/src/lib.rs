@@ -7,6 +7,7 @@ mod daemon;
 mod digest;
 mod engine;
 mod harness;
+mod holidays;
 mod ipc;
 mod local_metrics;
 mod local_sessions;
@@ -109,6 +110,8 @@ pub fn run() {
             updater::install_update,
             updater::list_releases,
             updater::notify_user,
+            updater::notification_state,
+            updater::open_notification_settings,
             runtime::get_job_instructions,
             runtime::set_job_instructions,
             runtime::list_scheduled_tasks,
@@ -149,6 +152,7 @@ pub fn run() {
             runtime::set_scheduled_task_auto_resume,
             providers::get_provider_usage,
             providers::get_harness_models,
+            harness::commands::get_agent_commands,
             tour::get_tour,
             tour::set_tour,
             tour::reset_tour,

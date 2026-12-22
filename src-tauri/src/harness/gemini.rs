@@ -152,6 +152,9 @@ impl Harness for Gemini {
         parse_gemini(request, value)
     }
 
+    fn command_probe(&self) -> Option<super::commands::Probe> {
+        Some(super::commands::Probe::Acp(&["--acp"]))
+    }
     fn models(&self) -> BoxFuture<Vec<HarnessModel>> {
         Box::pin(gemini_models())
     }

@@ -233,6 +233,9 @@ impl Harness for Antigravity {
         exhausted_window_reset(&fresh_usage_blocking(now)?, now)
     }
 
+    fn command_probe(&self) -> Option<super::commands::Probe> {
+        Some(super::commands::Probe::Acp(&["acp"]))
+    }
     fn models(&self) -> BoxFuture<Vec<HarnessModel>> {
         Box::pin(agy_models())
     }

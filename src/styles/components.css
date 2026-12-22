@@ -523,3 +523,23 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 .account-custom-limits { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .account-custom-heading { display: flex; align-items: center; justify-content: space-between; }
 .account-custom-heading .account-bars-heading { margin: 0; }
+
+/* Composer › "/" menu of the agent's own commands. */
+#composer-form { position: relative; }
+.slash-menu { position: absolute; z-index: 30; right: 0; bottom: calc(100% + 8px); left: 0; max-height: min(320px, 46vh); overflow-y: auto; padding: 6px; border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--raised-shadow), 0 12px 32px var(--shadow-strong); }
+.slash-menu[hidden] { display: none; }
+.slash-menu-item { display: grid; gap: 1px; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.slash-menu-item.is-active, .slash-menu-item:hover { background: var(--accent-soft); }
+.slash-menu-name { color: var(--ink); font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; }
+.slash-menu-hint { color: var(--ink-muted); font-weight: 400; }
+.slash-menu-description { overflow: hidden; color: var(--ink-soft); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.slash-menu-note { margin: 4px 8px 6px; color: var(--ink-muted); font-size: 12px; line-height: 1.4; }
+/* Off hours › Different hours per day */
+.off-hours-days[hidden] { display: none; }
+.off-hours-day .ui-row-trailing { display: flex; align-items: center; gap: 12px; color: var(--ink-muted); font-size: 12.5px; }
+.off-hours-day-name, .off-hours-all-day { display: inline-flex; align-items: center; gap: 8px; }
+.off-hours-day-name { color: var(--ink); font-weight: 500; }
+.off-hours-day.is-off .off-hours-day-name { color: var(--ink-muted); font-weight: 400; }
+.off-hours-all-day[hidden], .off-hours-day-times[hidden] { display: none; }
+.off-hours-day-times { display: inline-flex; align-items: center; gap: 8px; }
+.off-hours-day .text-field { width: auto; padding: 5px 8px; }

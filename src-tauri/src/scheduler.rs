@@ -191,9 +191,17 @@ impl Scheduler {
             .truncate(false)
             .open(dir.join("resume-jobs.lock"))
             .map_err(|error| format!("Cannot open scheduler lock: {error}"))?;
-        lock_file.try_lock().map_err(|_| {
-            "Noai is already running or the scheduler lock is unavailable".to_string()
-        })?;
+        // A lock released a moment ago can still be held briefly: a process
+        // being started elsewhere shares this file until it finishes starting.
+        // So a closed scheduler reopened at once (a quick restart) waits a little.
+        let mut tries = 0;
+        while lock_file.try_lock().is_err() {
+            tries += 1;
+            if tries == 20 {
+                return Err("Noai is already running or the scheduler lock is unavailable".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
         let path = dir.join("resume-jobs.json");
         let mut journal = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice::<Journal>(&bytes)
