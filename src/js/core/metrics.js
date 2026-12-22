@@ -1,3 +1,5 @@
+import { rowCost } from './pricing.js';
+
 // Normalize recorded CLI usage before filtering: session counters must be differenced
 // across all observed history, including observations outside the selected range.
 export function normalizeMetrics(records = []) {
@@ -11,10 +13,10 @@ export function normalizeMetrics(records = []) {
     const context = {harness:record.harness || previousContext.harness || 'unknown', model:record.model ?? previousContext.model ?? ''};
     contexts.set(record.runId, context);
     if (record.sessionId) sessions.set(record.runId, record.sessionId);
-    const row = {...record, ...context, sessionId:record.sessionId || sessions.get(record.runId), inputTokens:0, outputTokens:0, cacheReadTokens:0, reported:false, baselineOnly:false};
+    const row = {...record, ...context, sessionId:record.sessionId || sessions.get(record.runId), inputTokens:0, outputTokens:0, cacheReadTokens:0, cacheWriteTokens:0, reported:false, baselineOnly:false};
     if (record.usage?.kind === 'tokens') {
       const usage = record.usage;
-      const values = [usage.inputTokens,usage.outputTokens,usage.cacheReadTokens ?? 0];
+      const values = [usage.inputTokens,usage.outputTokens,usage.cacheReadTokens ?? 0,usage.cacheWriteTokens ?? 0];
       if (values.every(value => Number.isSafeInteger(value) && value >= 0)) {
         let counts = values;
         if (usage.scope === 'session') {
@@ -22,9 +24,9 @@ export function normalizeMetrics(records = []) {
           const prior = counters.get(key);
           counters.set(key, values);
           if (prior) counts = values.map((value,index) => value >= prior[index] ? value-prior[index] : value);
-          else if (usage.resumed) { counts = [0,0,0]; row.baselineOnly = true; }
+          else if (usage.resumed) { counts = [0,0,0,0]; row.baselineOnly = true; }
         }
-        [row.inputTokens,row.outputTokens,row.cacheReadTokens] = counts;
+        [row.inputTokens,row.outputTokens,row.cacheReadTokens,row.cacheWriteTokens] = counts;
         row.reported = !row.baselineOnly;
       }
     }
@@ -86,7 +88,7 @@ export function sessionOutcomes(rows) {
  * '90d', 'all'); a custom span passes `from` (Unix seconds) and ends at `now`,
  * and is compared with the equally long span before it.
  */
-export function summarizeMetrics(rows, {harness='',model='',range='7d',from:customFrom=null} = {}, now = Date.now()/1000) {
+export function summarizeMetrics(rows, {harness='',model='',range='7d',from:customFrom=null} = {}, now = Date.now()/1000, prices = null) {
   const matches = row => (!harness || row.harness===harness) && (!model || (row.model || '__default__')===model);
   const eligible = rows.filter(row => Number.isFinite(row.at) && row.at > 0 && row.at <= now && matches(row));
   const from = customFrom ?? periodStart(range,now) ?? eligible.reduce((min,row)=>Math.min(min,row.at),now);
@@ -108,7 +110,8 @@ export function summarizeMetrics(rows, {harness='',model='',range='7d',from:cust
     if(step===3600) startDate.setTime(startDate.getTime()+3600000); else startDate.setDate(startDate.getDate()+bucketDays);
   }
   const runs=new Set(), completed=new Set(), failed=new Set(), toolNames=new Map(), groups=new Map(), daily=new Map(), harnesses=new Map(), models=new Map();
-  let input=0,output=0,cached=0,toolCount=0,usageReports=0,baselineOnly=0,cost=0,costReports=0,costTokens=0;
+  let input=0,output=0,cached=0,toolCount=0,usageReports=0,baselineOnly=0,cost=0,costReports=0,costTokens=0,estimated=0;
+  const costKinds={recorded:0,estimated:0,free:0,unpriced:0};
   const outcomes=emptyOutcomes();
   for(const row of filtered) {
     runs.add(`${row.harness}:${row.sessionId || row.runId}`);
@@ -121,17 +124,20 @@ export function summarizeMetrics(rows, {harness='',model='',range='7d',from:cust
     if(!daily.has(day))daily.set(day,empty(day));
     const dayRow=daily.get(day);
     const key=JSON.stringify([row.harness,row.model]);
-    if(!groups.has(key))groups.set(key,{harness:row.harness,model:row.model,tokens:0,tools:0,runs:new Set(),reported:false});
+    if(!groups.has(key))groups.set(key,{harness:row.harness,model:row.model,tokens:0,tools:0,runs:new Set(),reported:false,cost:0,costKinds:{recorded:0,estimated:0,free:0,unpriced:0}});
     const group=groups.get(key);group.runs.add(row.sessionId || row.runId);
     if(row.reported) {
       const parts=tokenParts(row), total=row.inputTokens+row.outputTokens, amount=recordedCost(row);
       usageReports++;input+=row.inputTokens;output+=row.outputTokens;cached+=parts.cached;
-      if(amount!==null){cost+=amount;costReports++;costTokens+=total;}
+      const spent=rowCost(row,prices,amount);costKinds[spent.kind]++;group.costKinds[spent.kind]++;group.cost+=spent.amount;
+      if(amount!==null){costReports++;costTokens+=total;}
+      if(spent.kind==='estimated')estimated+=spent.amount;
+      cost+=spent.amount;
       outcomes.responses++;point.responses++;
       for(const bucket of [point,dayRow]) {
         bucket.input+=row.inputTokens;bucket.total+=total;bucket.usageReports++;
         for(const name of ['uncached','cached','output'])bucket[name]+=parts[name];
-        if(amount!==null){bucket.cost+=amount;bucket.costReports++;}
+        bucket.cost+=spent.amount;if(spent.kind!=='unpriced')bucket.costReports++;
       }
       group.tokens+=total;group.reported=true;
       harnesses.set(row.harness,(harnesses.get(row.harness)||0)+total);
@@ -147,7 +153,8 @@ export function summarizeMetrics(rows, {harness='',model='',range='7d',from:cust
   }
   const shares = map => [...map].map(([name,tokens])=>({name,tokens})).sort((a,b)=>b.tokens-a.tokens);
   return {rows:selected,points,outcomes,daily:[...daily.values()].sort((a,b)=>b.at-a.at),from,step,input,output,cached,tokens:input+output,toolCount,usageReports,baselineOnly,runs:runs.size,completed:completed.size,failed:failed.size,
-    cost:costReports?cost:null,costReports,costTokens,costCoverage:usageReports?costReports/usageReports:null,
+    cost:usageReports&&costKinds.unpriced<usageReports?cost:null,costReports,costTokens,costCoverage:usageReports?costReports/usageReports:null,
+    estimated,costKinds,
     comparison:previous===null?null:comparePeriod(input+output,previous),previous,
     harnesses:shares(harnesses),models:shares(models),cacheRate:input?cached/input:null,
     tools:[...toolNames].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count),

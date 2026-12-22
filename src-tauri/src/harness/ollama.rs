@@ -82,6 +82,9 @@ impl Harness for Ollama {
     fn id(&self) -> &'static str {
         ID
     }
+    fn models_run_locally(&self) -> bool {
+        true
+    }
     fn label(&self) -> &'static str {
         LABEL
     }

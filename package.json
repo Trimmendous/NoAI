@@ -5,6 +5,7 @@
   "description": "A quiet, local workspace for your coding agents.",
   "type": "module",
   "scripts": {
+    "prices:update": "cargo test --manifest-path src-tauri/Cargo.toml --lib pricing::tests::update_bundled_prices -- --ignored",
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
     "desktop": "cargo tauri dev",

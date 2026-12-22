@@ -8,9 +8,18 @@ import { normalizeMetrics, summarizeMetrics, summarizeJobRuns, quotaSummary, per
 import { getHarness } from '../core/catalog.js';
 import { timeFrame } from './insights.js';
 import { pageOf, pager } from './pager.js';
+import { formatCost, priceKey } from '../core/pricing.js';
 const $ = selector=>document.querySelector(selector);
 const number = value=>value.toLocaleString();
-export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsage = () => [], onFilters = () => {}}) {
+export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsage = () => [], onFilters = () => {}, fetchPrices = null}) {
+  // Prices for estimated cost, by `harness/model` (pricing.js); asked for once per model.
+  let prices={},pricesFetched=0;
+  async function loadPrices(list) {
+    if(!fetchPrices)return false;
+    const wanted=[...new Map(list.filter(row=>row.reported).map(row=>[priceKey(row.harness,row.model),{harness:row.harness,model:row.model || ''}])).entries()].filter(([key])=>!(key in prices)).map(([,value])=>value);
+    if(!wanted.length)return false;
+    try{const answer=await fetchPrices(wanted);prices={...prices,...answer.models};pricesFetched=answer.fetched || pricesFetched;return true;}catch{return false;}
+  }
   let rows=[],jobRuns=[],jobError='',loading=false,hasData=!native,updated='',sourceNote='';
   // The two tables at the end page through their rows; a new filter starts them at page 1.
   const DAILY_PAGE=14,BREAKDOWN_PAGE=10;
@@ -55,12 +64,33 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     if(!nav||!wrap)return;
     nav.id=id;nav.classList.add('metrics-pager');wrap.after(nav);
   }
+  // The Cost tile: recorded amounts as reported, the rest estimated at API list prices.
+  function costNote(report) {
+    if(report.cost===null)return report.usageReports?'No prices for these models':'Waiting for CLI usage data';
+    const {estimated,unpriced,free}=report.costKinds;
+    const parts=[estimated?'At API prices · estimated from tokens':`${report.costReports} / ${report.usageReports} reports priced · USD`];
+    if(unpriced)parts.push(`${number(unpriced)} ${unpriced===1?"report":"reports"} without a price`);
+    else if(free&&!estimated)parts.push('local models are free');
+    return parts.join(' · ');
+  }
+  function costTitle(report) {
+    if(!report.costKinds?.estimated)return '';
+    const when=pricesFetched?new Date(pricesFetched*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
+    return `Estimated from the token counts your agents reported, at API list prices from LiteLLM${when?` (updated ${when})`:''}. On a subscription you don't pay this: it's what the same use would cost on the API. Costs your agents report themselves are used as they are. Models on this computer count as free.`;
+  }
+  function groupCost(group) {
+    const kinds=group.costKinds;
+    if(!group.reported)return '—';
+    if(kinds.unpriced&&!kinds.recorded&&!kinds.estimated&&!kinds.free)return 'No price';
+    if(kinds.free&&!group.cost)return 'Free (local)';
+    return `${kinds.estimated?'≈ ':''}${formatCost(group.cost)}`;
+  }
   function render() {
     for(const node of document.querySelectorAll('#view-home .metrics-totals, #view-home .metrics-insights, #view-home .metrics-job-summary, #view-home .metrics-figure, #view-home .metrics-tools-section, #view-home .metrics-subagents, #view-home .metrics-daily-section, #view-home .metrics-table-wrap'))node.hidden=!hasData;
     const span=frame();
     const filters={harness:harness.value,model:model.value,...span.filters};
     onFilters({harness:harness.value,since:span.since,until:span.until});
-    const report=summarizeMetrics(rows,filters,span.until ?? Date.now()/1000);
+    const report=summarizeMetrics(rows,filters,span.until ?? Date.now()/1000,prices);
     const jobs=summarizeJobRuns(jobRuns,filters);
     $('#metrics-job-summary').textContent=jobError || `${jobs.total} Noai occurrences across ${jobs.jobs} jobs · ${jobs.completed} succeeded · ${jobs.failed} failed · ${jobs.waiting} waiting · ${jobs.running} running · ${jobs.other} other. Selected by start time; each occurrence counted once, including its resumes.`;
     // The time frame's tiles, then the streak on its own: it counts days up to today whatever the time frame.
@@ -73,7 +103,7 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     for(const [label,value,note,kind,color,title] of [
       ['Tokens',report.usageReports?compactNumber(report.tokens):'—',report.usageReports?`${compactNumber(report.input)} in · ${compactNumber(report.output)} out`:'Waiting for CLI usage data','bolt','var(--tile-home)',report.usageReports?`${number(report.tokens)} reported tokens`:''],
       ['Cache hits',report.cacheRate===null?'—':`${(report.cacheRate*100).toFixed(1)}%`,'Cached reads ÷ all input','stack','var(--tile-chat)',''],
-      ['Cost',report.cost===null?'—':`$${report.cost.toLocaleString(undefined,{maximumFractionDigits:2})}`,report.cost===null?'Not reported by your agents':`${report.costReports} / ${report.usageReports} reports priced · USD`,'coin','var(--tile-accounts)',''],
+      ['Cost',report.cost===null?'—':`${report.costKinds.estimated?'≈ ':''}${formatCost(report.cost)}`,costNote(report),'coin','var(--tile-accounts)',costTitle(report)],
       ['Sessions',number(report.runs),'Agent sessions and Noai runs','chat','var(--tile-jobs)','']
     ]) {const card=element('div','ui-filter ui-stat metrics-stat');card.style.setProperty('--filter',color);const top=element('span','ui-filter-top'),mark=element('span','ui-filter-icon');mark.append(icon(kind));const strong=element('strong','metrics-stat-value',value);if(title)strong.title=title;top.append(mark,strong);card.append(top,element('span','ui-filter-label metric-label',label),element('small','',note));cards.append(card);}
     streakGroup.setAttribute('aria-label','Streak, not affected by the time frame');
@@ -98,7 +128,7 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     const days=pageOf(report.daily,dailyPage,DAILY_PAGE);dailyPage=days.page;
     for(const day of days.items) {
       const row=element('tr');
-      for(const value of [new Date(day.at*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}),number(day.input),number(day.output),number(day.cached),number(day.total),number(day.tools)])row.append(element('td','',value));
+      for(const value of [new Date(day.at*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}),number(day.input),number(day.output),number(day.cached),number(day.total),number(day.tools),day.costReports?formatCost(day.cost):'—'])row.append(element('td','',value));
       daily.append(row);
     }
     $('#metrics-daily-empty').hidden=report.daily.length>0;
@@ -112,7 +142,7 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     const body=$('#metrics-breakdown');body.replaceChildren();
     const groups=pageOf(report.groups,breakdownPage,BREAKDOWN_PAGE);breakdownPage=groups.page;
     for(const group of groups.items) {
-      const row=element('tr');for(const value of [getHarness(group.harness)?.label||group.harness,group.model||'Harness default / not reported',group.reported?number(group.tokens):'Not reported',number(group.tools),number(group.runs)])row.append(element('td','',value));body.append(row);
+      const row=element('tr');for(const value of [getHarness(group.harness)?.label||group.harness,group.model||'Harness default / not reported',group.reported?number(group.tokens):'Not reported',number(group.tools),number(group.runs),groupCost(group)])row.append(element('td','',value));body.append(row);
     }
     $('#metrics-breakdown-empty').hidden=report.groups.length>0;
     placePager(body.closest('.metrics-table-wrap'),'metrics-breakdown-pager',pager({label:'Harness and model pages',...groups,noun:'rows',go:target=>{breakdownPage=target;render();}}));
@@ -127,9 +157,10 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
       const [data,jobData]=await Promise.all([fetchMetrics(),fetchJobRuns ? fetchJobRuns().then(runs=>({runs})).catch(error=>({error:String(error)})) : Promise.resolve({runs:[]})]);
       jobRuns=jobData.runs || [];jobError=jobData.error ? `Job statistics unavailable: ${jobData.error}` : '';
       const nextRows=normalizeMetrics(data.records||[]);
+      const pricesChanged=await loadPrices(nextRows);
       const changed=!quiet || nextRows.length!==rows.length || nextRows.at(-1)?.id!==rows.at(-1)?.id;
       rows=nextRows;hasData=rows.length>0 || !data.importStatus?.scanning;
-      if(changed){options();render();}
+      if(changed){options();render();}else if(pricesChanged)render();
       const importStatus=data.importStatus;
       updated=importStatus?.scanning?'Scanning local agent history':`Updated ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}`;
       sourceNote=[importStatus?.errors?`${number(importStatus.errors)} history files could not be read`:'',importStatus?.parseErrors?`${number(importStatus.parseErrors)} metric records could not be parsed`:''].filter(Boolean).join(' · ');

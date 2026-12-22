@@ -43,6 +43,9 @@ impl Harness for Qwen {
     fn id(&self) -> &'static str {
         "qwen"
     }
+    fn price_prefixes(&self) -> &'static [&'static str] {
+        &["dashscope/"]
+    }
     fn label(&self) -> &'static str {
         "Qwen Code"
     }

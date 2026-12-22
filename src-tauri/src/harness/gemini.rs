@@ -64,6 +64,9 @@ impl Harness for Gemini {
     fn id(&self) -> &'static str {
         "gemini"
     }
+    fn price_prefixes(&self) -> &'static [&'static str] {
+        &["gemini/"]
+    }
     fn label(&self) -> &'static str {
         "Gemini CLI"
     }

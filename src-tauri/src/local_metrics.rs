@@ -96,7 +96,7 @@ pub fn start(dir: PathBuf, home: PathBuf) {
                     let mut row = row.clone();
                     if id.starts_with("local:claude:") && row["type"] == "usage" {
                         if let Some(old) = unique.get(id) {
-                            for key in ["inputTokens", "outputTokens", "cacheReadTokens"] {
+                            for key in crate::local_metrics::TOKEN_KEYS {
                                 row["usage"][key] =
                                     json!(count(&row["usage"], key).max(count(&old["usage"], key)));
                             }
@@ -247,6 +247,13 @@ pub(crate) fn timestamp(v: &Value) -> Option<i64> {
         .ok()
         .map(|d| d.timestamp())
 }
+/// Token counts a usage row carries; repeated snapshots of one message keep the largest.
+pub(crate) const TOKEN_KEYS: [&str; 4] = [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+];
 pub(crate) fn count(v: &Value, key: &str) -> u64 {
     v[key].as_u64().unwrap_or(0)
 }

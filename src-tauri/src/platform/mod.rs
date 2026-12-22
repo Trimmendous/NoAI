@@ -111,7 +111,9 @@ pub fn notify_to(title: &str, body: &str, target: &str) {
     }
 }
 
-/// Whether the system will show Noai's notifications.
+/// Whether the system will show Noai's notifications. Only macOS says, so
+/// elsewhere every answer is `Unknown`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotifyState {

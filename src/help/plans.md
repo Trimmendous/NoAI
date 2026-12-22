@@ -22,6 +22,14 @@ On **Accounts**, right-click an agent's card (or use its **⋯** menu) and choos
 
 Usage is counted from the agent's history on this computer, so chats, jobs and the agent's own app all count. Your limits show as bars on the card. When one is used up, scheduled jobs wait for it to reset; chats still run but tell you. Jobs with no model chosen aren't held by a limit set for one model.
 
+## What your use costs
+
+The Dashboard's **Cost** shows what your agents' use would cost at API list prices, next to the tokens. Where an agent reports what a request cost, that amount is used; otherwise it's estimated from the tokens it reported: fresh input, cached input, input written to the cache and output, each at its own price, with long-context rates for very large requests. Models on this computer (Ollama and the like) are free. Estimates are marked ≈.
+
+On a subscription (Claude Pro or Max, ChatGPT, a Gemini sign-in) you don't pay these amounts: they show what the same use would cost on the API, which is a good way to see how much a plan is worth to you.
+
+Prices come from [LiteLLM's public price list](https://github.com/BerriAI/litellm), the same one ccusage uses. A copy comes with Noai, so estimates work offline, and Noai downloads a fresh one once a day when it's online. Nothing about you or your use is sent. A model that isn't on the list shows *No price*.
+
 ## Usage budget
 
 **Settings → Automation → Usage budget** keeps part of each limit for you. With "keep 30%", scheduled jobs only start while every limit of their agent is under 70% used; otherwise they wait for the reset. Running jobs are never stopped.

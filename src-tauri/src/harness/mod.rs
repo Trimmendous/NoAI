@@ -228,6 +228,17 @@ pub trait Harness: Send + Sync {
     fn command_probe(&self) -> Option<commands::Probe> {
         None
     }
+
+    /// Prefixes this agent's model names take in the LiteLLM price list
+    /// (`xai/` for `grok-4`), for cost estimates. See `pricing.rs`.
+    fn price_prefixes(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Its models run on this computer, so they cost nothing.
+    fn models_run_locally(&self) -> bool {
+        false
+    }
     /// Models the CLI itself reports. Never a hardcoded list.
     fn models(&self) -> BoxFuture<Vec<HarnessModel>>;
     /// Model IDs the user configured for this CLI (settings files, env vars),
@@ -429,6 +440,7 @@ pub fn token_event(
         "inputTokens": input,
         "outputTokens": output,
         "cacheReadTokens": cached,
+        "cacheWriteTokens": written,
         "scope": if cumulative { "session" } else { "turn" },
         "perModel": per_model,
         "resumed": request.resume_id.is_some(),

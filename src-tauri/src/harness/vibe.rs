@@ -151,6 +151,9 @@ impl Harness for Vibe {
     fn id(&self) -> &'static str {
         "vibe"
     }
+    fn price_prefixes(&self) -> &'static [&'static str] {
+        &["mistral/", "codestral/"]
+    }
     fn label(&self) -> &'static str {
         "Mistral Vibe"
     }

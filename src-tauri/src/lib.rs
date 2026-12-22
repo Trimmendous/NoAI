@@ -14,6 +14,7 @@ mod local_sessions;
 #[cfg(test)]
 mod offline_probe;
 mod platform;
+mod pricing;
 mod plugins;
 mod privacy;
 mod projects;
@@ -153,6 +154,7 @@ pub fn run() {
             providers::get_provider_usage,
             providers::get_harness_models,
             harness::commands::get_agent_commands,
+            pricing::get_model_prices,
             tour::get_tour,
             tour::set_tour,
             tour::reset_tour,

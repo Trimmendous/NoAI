@@ -443,10 +443,10 @@ impl Harness for Claude {
             let cached = count(u, "cache_read_input_tokens");
             let input = count(u, "input_tokens") + cached + count(u, "cache_creation_input_tokens");
             let mut r = row(&id, harness, session, model, at, "usage");
-            r["usage"] = json!({"kind":"tokens","scope":"turn","inputTokens":input,"outputTokens":count(u,"output_tokens"),"cacheReadTokens":cached});
+            r["usage"] = json!({"kind":"tokens","scope":"turn","inputTokens":input,"outputTokens":count(u,"output_tokens"),"cacheReadTokens":cached,"cacheWriteTokens":count(u,"cache_creation_input_tokens")});
             // Multiple content blocks share one message; final snapshots can raise output usage.
             if let Some(old) = s.rows.get(&id) {
-                for key in ["inputTokens", "outputTokens", "cacheReadTokens"] {
+                for key in crate::local_metrics::TOKEN_KEYS {
                     r["usage"][key] = json!(count(&r["usage"], key).max(count(&old["usage"], key)));
                 }
             }

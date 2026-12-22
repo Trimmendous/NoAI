@@ -1,7 +1,8 @@
 import { initPageFind } from './components/page-find.js';
 // A chat torn off into its own window. It owns nothing: the main Noai
 // window sends it the chat (`noai:chat-window-sync`) and does whatever is
-// asked here (`noai:chat-window-action`: ready, send, stop, dock).
+// asked here (`noai:chat-window-action`: ready, send, stop, dock, and the
+// composer's controls: dangerous, model, continue and the queue).
 import { createMessageRenderer, setApprovalHandler } from './components/messages.js';
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
@@ -11,6 +12,7 @@ import { applyTheme } from './core/theme.js';
 import { applyAccessibility } from './core/accessibility.js';
 import { initMatrixRain } from './components/matrix-rain.js';
 import { openWebLink } from './services/bridge.js';
+import { element } from './components/dom.js';
 
 const $ = selector => document.querySelector(selector);
 initPageFind($('.chat-window'));
@@ -33,6 +35,71 @@ function render() {
   $('#chat-window-send').disabled = !chat || !$('#chat-window-input').value.trim();
   $('#chat-window-send').title = chat?.running ? 'Queue message — sent when the agent finishes' : 'Send message';
   $('#chat-window-status').textContent = !chat ? 'This chat is no longer in Noai.' : [chat.status, chat.queued ? `${chat.queued} queued` : ''].filter(Boolean).join(' · ');
+  // Bypass permissions: switchable while the agent works, as in the main window.
+  $('#chat-window-bypass').checked = !!chat?.dangerous;
+  $('#chat-window-bypass').disabled = !chat;
+  $('#chat-window-form').classList.toggle('is-dangerous', !!chat?.dangerous);
+  $('#chat-window-bypass-label').textContent = chat?.bypassLabel || 'Dangerously bypass permissions';
+  $('#chat-window-bypass-description').textContent = chat?.bypassDescription || '';
+  renderModels();
+  $('#chat-window-continue').hidden = !chat?.canContinue;
+  renderQueue();
+}
+
+let modelSignature = '';
+function renderModels() {
+  const select = $('#chat-window-model');
+  const choices = chat?.models || [];
+  const signature = JSON.stringify([choices, chat?.model]);
+  if (signature !== modelSignature) {
+    modelSignature = signature;
+    select.replaceChildren(new Option('Harness default', ''), ...choices.map(item => new Option(item.label || item.id, item.id)));
+  }
+  // What the main window has, even if a change asked for here didn't go through.
+  if (document.activeElement !== select) select.value = chat?.model || '';
+  select.disabled = !chat || !!chat.modelLocked;
+}
+
+/** Queued messages: remove one, send the next when idle, or stop the reply and send one now. */
+let queueSignature = '';
+function renderQueue() {
+  const node = $('#chat-window-queue');
+  const queue = chat?.queue || [];
+  node.hidden = !queue.length;
+  const signature = JSON.stringify([queue, chat?.queuePaused, chat?.running, chat?.sendNowId, chat?.stopping]);
+  if (signature === queueSignature) return;
+  queueSignature = signature;
+  if (!queue.length) { node.replaceChildren(); return; }
+  const head = element('div', 'composer-queue-head');
+  head.append(element('span', '', chat.queuePaused && !chat.running ? `${queue.length} queued · paused after the last run` : `${queue.length} queued · sent in order when the agent finishes`));
+  if (!chat.running) {
+    const next = element('button', 'composer-queue-send', 'Send next');
+    next.type = 'button';
+    next.addEventListener('click', () => send('send-next'));
+    head.append(next);
+  }
+  const list = element('ol', 'composer-queue-list');
+  for (const entry of queue) {
+    const item = element('li', 'composer-queue-item');
+    item.append(element('span', 'composer-queue-text', entry.text));
+    const remove = element('button', 'composer-queue-remove', '×');
+    remove.type = 'button';
+    remove.title = 'Remove from queue';
+    remove.setAttribute('aria-label', 'Remove from queue');
+    remove.disabled = chat.sendNowId === entry.id;
+    remove.addEventListener('click', () => send('unqueue', { entryId: entry.id }));
+    if (chat.running) {
+      const now = element('button', 'composer-queue-send', chat.sendNowId === entry.id ? 'Stopping…' : 'Stop & send');
+      now.type = 'button';
+      now.title = 'Stop the current reply and send this message next';
+      now.disabled = chat.stopping;
+      now.addEventListener('click', () => send('send-now', { entryId: entry.id }));
+      item.append(now);
+    }
+    item.append(remove);
+    list.append(item);
+  }
+  node.replaceChildren(head, list);
 }
 
 applyTheme();
@@ -72,6 +139,9 @@ $('#chat-window-form').addEventListener('submit', event => {
   render();
 });
 $('#chat-window-stop').addEventListener('click', () => send('stop'));
+$('#chat-window-continue').addEventListener('click', () => send('continue'));
+$('#chat-window-bypass').addEventListener('change', event => send('dangerous', { enabled: event.target.checked }));
+$('#chat-window-model').addEventListener('change', event => send('model', { model: event.target.value }));
 // Approval answers go through the main window, which talks to the agent.
 setApprovalHandler(async (runId, requestId, option) => { await send('approve', { runId, requestId, option: { id: option.id, label: option.label } }); });
 // Compact and Clear are done by the main window (Clear asks there first).

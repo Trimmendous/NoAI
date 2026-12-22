@@ -134,6 +134,8 @@ export async function listenScheduledTasks(callback) {
 export async function connectEvents() { if (isNative()) return invoke('connect_events'); }
 export async function activeRuns() { return live('get_active_runs') ? invoke('get_active_runs') : []; }
 
+/** API list prices for `[{ harness, model }]`: { models: { 'harness/model': { kind: 'priced', listed, price } | { kind: 'free' } | { kind: 'unknown' } }, fetched }. */
+export async function modelPrices(models) { return live('get_model_prices') ? invoke('get_model_prices', { models }) : { models: {}, fetched: 0 }; }
 export async function activityMetrics() { return live('get_activity_metrics') ? invoke('get_activity_metrics') : {records:[]}; }
 
 export async function listLocalSessions() { return live('list_local_sessions') ? invoke('list_local_sessions') : {sessions:[]}; }

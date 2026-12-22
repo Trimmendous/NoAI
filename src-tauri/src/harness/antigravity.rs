@@ -97,6 +97,9 @@ impl Harness for Antigravity {
     fn id(&self) -> &'static str {
         ID
     }
+    fn price_prefixes(&self) -> &'static [&'static str] {
+        &["gemini/"]
+    }
     fn label(&self) -> &'static str {
         LABEL
     }

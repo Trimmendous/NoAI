@@ -34,6 +34,9 @@ impl Harness for Kimi {
     fn id(&self) -> &'static str {
         "kimi"
     }
+    fn price_prefixes(&self) -> &'static [&'static str] {
+        &["moonshot/"]
+    }
     fn label(&self) -> &'static str {
         "Kimi"
     }

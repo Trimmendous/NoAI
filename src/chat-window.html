@@ -20,14 +20,16 @@
       </header>
       <div id="chat-window-messages" class="messages" role="log" aria-live="polite"></div>
       <div class="composer-dock">
+        <div id="chat-window-queue" class="composer-queue" aria-live="polite" hidden></div>
         <form id="chat-window-form" class="composer" autocomplete="off">
           <label for="chat-window-input" class="sr-only">Message</label>
           <textarea id="chat-window-input" rows="1" spellcheck="true" placeholder="Reply…" aria-describedby="chat-window-status"></textarea>
+          <label class="permission-control"><input id="chat-window-bypass" type="checkbox" /><span><strong id="chat-window-bypass-label">Dangerously bypass permissions</strong><small id="chat-window-bypass-description"></small></span></label>
           <div class="composer-toolbar">
-            <div class="composer-selects"></div>
+            <div class="composer-selects"><label class="select-wrap model-select-wrap"><span class="sr-only">Model</span><select id="chat-window-model" aria-label="Model"><option value="">Harness default</option></select></label></div>
             <div class="composer-actions">
               <button id="chat-window-context" class="composer-context" type="button" aria-haspopup="menu" hidden></button>
-              <button id="chat-window-stop" class="stop-button" type="button" hidden>Stop</button>
+              <button id="chat-window-continue" class="secondary-button is-compact composer-continue" type="button" hidden title="Run the agent again in this chat without typing a new message">Continue</button><button id="chat-window-stop" class="stop-button" type="button" hidden>Stop</button>
               <button id="chat-window-send" class="send-button" type="submit" aria-label="Send message" title="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg></button>
             </div>
           </div>

@@ -1,5 +1,5 @@
 import { createCliUpdateAlerts } from './core/cli-update-alerts.js';
-import { checkCliReleases, updateInstalledCli } from './services/bridge.js';
+import { checkCliReleases, updateInstalledCli, modelPrices } from './services/bridge.js';
 import { initPageFind } from './components/page-find.js';
 import { initSessions } from './components/sessions.js';
 import { listLocalSessions, getLocalSession, findLocalSession, editScheduledTask, retryScheduledTask } from './services/bridge.js';
@@ -190,7 +190,7 @@ async function loadJobRuns() {
   }));
   return results;
 }
-const metricsPanel = initActivityMetrics({fetchMetrics:chatMetrics, native, fetchJobRuns:loadJobRuns, getUsage:() => usage,
+const metricsPanel = initActivityMetrics({fetchMetrics:chatMetrics, native, fetchJobRuns:loadJobRuns, fetchPrices:modelPrices, getUsage:() => usage,
   // The Dashboard's one period and agent filter drive Limit history too.
   onFilters:({ since, until, harness }) => limitHistoryPanel?.configure({ since, until, harness })});
 let metricsTimer;
@@ -358,6 +358,20 @@ $('#composer-stats').addEventListener('click', () => {
   const chatId = conversation.id;
   void sessionsPanel.openFromChat(id, () => selectConversation(chatId));
 });
+/** What the bypass switch does right now (the main composer and chat windows). */
+function bypassDescription(harness, run, dangerous) {
+  return run && dangerous
+    ? (run.interactive ? 'On: everything this reply asks for is approved for you. The next message starts with permissions bypassed.' : 'On from your next message (or Continue). This reply keeps the permissions it started with.')
+    : run && run.bypassed ? 'Off from your next message. This reply started with permissions bypassed and keeps them.'
+    : run && run.interactive ? 'Off: this reply asks before acting. Turn on to approve everything it asks for.'
+    : getHarness(harness)?.bypassDescription || '';
+}
+/** The model choices for `harness`: what it reports, your custom models, and `model` itself. */
+function modelChoices(harness, model) {
+  const models = [...new Set([...(store.getState().preferences.customModels?.[harness] || []), ...(model ? [model] : [])])];
+  const discovered = modelCatalog.get(harness) || [];
+  return [...discovered, ...models.filter(id => !discovered.some(item => item.id === id)).map(id => ({ id, label: id }))];
+}
 function updateComposer() {
   const conversation = active();
   const run = running();
@@ -379,11 +393,7 @@ function updateComposer() {
   $('#chat-bypass-permissions').checked = dangerous;
   $('#composer-form').classList.toggle('is-dangerous', dangerous);
   $('#chat-bypass-label').textContent = `Dangerously bypass permissions for ${getHarness(harness)?.label || harness}`;
-  $('#chat-bypass-description').textContent = run && dangerous
-    ? (run.interactive ? 'On: everything this reply asks for is approved for you. The next message starts with permissions bypassed.' : 'On from your next message (or Continue). This reply keeps the permissions it started with.')
-    : run && run.bypassed ? 'Off from your next message. This reply started with permissions bypassed and keeps them.'
-    : run && run.interactive ? 'Off: this reply asks before acting. Turn on to approve everything it asks for.'
-    : getHarness(harness)?.bypassDescription || '';
+  $('#chat-bypass-description').textContent = bypassDescription(harness, run, dangerous);
   // Continue: run again without a new message (after an approval was refused,
   // the turn stopped, or you've just switched to bypassing permissions).
   $('#continue-button').hidden = !native || !conversation?.messages.length || !!run || preparingRun || !detected?.installed;
@@ -421,9 +431,7 @@ function renderModelOptions() {
   const conversation = active();
   const harness = conversation?.harness || defaultHarness;
   const model = conversation?.model ?? defaultModel;
-  const models = [...new Set([...(store.getState().preferences.customModels?.[harness] || []), ...(model ? [model] : [])])];
-  const discovered = modelCatalog.get(harness) || [];
-  const choices = [...discovered, ...models.filter(id => !discovered.some(item => item.id === id)).map(id => ({ id, label: id }))];
+  const choices = modelChoices(harness, model);
   const signature = JSON.stringify([harness, model, choices]);
   if (signature !== modelSignature) {
     $('#model-select').replaceChildren(new Option('Harness default', ''), ...choices.map(item => new Option(item.label, item.id)), new Option('Custom model…', '__custom__'));
@@ -439,7 +447,7 @@ async function loadModels(harness) {
   loadingModels.add(harness);
   try { modelCatalog.set(harness, await harnessModels(harness)); }
   catch { modelCatalog.set(harness, []); }
-  finally { loadingModels.delete(harness); renderModelOptions(); }
+  finally { loadingModels.delete(harness); renderModelOptions(); syncChatWindows(); }
 }
 function render() {
   const state = store.getState();
@@ -1203,8 +1211,7 @@ $('#harness-select').addEventListener('change', async event => {
   if (conversation) updateConversation(conversation.id, item => ({ ...item, harness, model: '', resumeId: null, dangerouslyBypassPermissions: false }));
   else { defaultHarness = harness; defaultModel = ''; render(); }
 });
-function setModel(model) {
-  const conversation = active();
+function setModel(model, conversation = active()) {
   if (conversation) updateConversation(conversation.id, item => ({ ...item, model }));
   else { defaultModel = model; render(); }
 }
@@ -1944,6 +1951,12 @@ function chatWindowPayload(conversation) {
     agent: getHarness(conversation.harness)?.label || conversation.harness, model: conversation.model || '',
     project: conversation.projectPath ? basename(conversation.projectPath) : '',
     messages: conversation.messages, running: !!run, queued: conversation.queue?.length || 0, resumeId: conversation.resumeId || '', context: conversation.context || null,
+    // The composer's controls, mirrored: bypass, model, Continue and the queue.
+    dangerous: !!conversation.dangerouslyBypassPermissions, bypassLabel: `Dangerously bypass permissions for ${getHarness(conversation.harness)?.label || conversation.harness}`,
+    bypassDescription: bypassDescription(conversation.harness, run, !!conversation.dangerouslyBypassPermissions),
+    models: modelChoices(conversation.harness, conversation.model || ''), modelLocked: !!run || preparingRun,
+    canContinue: native && conversation.messages.length > 0 && !run && !preparingRun && !!runtime.harnesses.find(item => item.id === conversation.harness)?.installed,
+    queue: (conversation.queue || []).map(entry => ({ id: entry.id, text: entry.text })), queuePaused: !!conversation.queuePaused, sendNowId: run?.sendNowId || null, stopping: !!run?.stopping,
     status: run?.waiting ? waitLine(run) : run ? 'Working in your project · You can stop at any time.' : 'Enter to send · Shift + Enter for a new line',
   };
 }
@@ -1951,6 +1964,7 @@ function syncChatWindows(force = false) {
   for (const [id, last] of detachedChats) {
     const conversation = store.getState().conversations.find(item => item.id === id);
     if (conversation) void refreshContext(conversation);
+    if (conversation && native && !modelCatalog.has(conversation.harness) && !loadingModels.has(conversation.harness)) void loadModels(conversation.harness);
     const payload = conversation ? chatWindowPayload(conversation) : null;
     const signature = JSON.stringify(payload);
     if (!force && signature === last) continue;
@@ -1972,7 +1986,7 @@ function dock(id) {
   void closeChatWindow(id).catch(() => {});
 }
 if (native) {
-  await listenChatWindows(async ({ id, action, prompt, runId, requestId, option, title }) => {
+  await listenChatWindows(async ({ id, action, prompt, runId, requestId, option, title, enabled, model, entryId }) => {
     if (!detachedChats.has(id)) return;
     const conversation = store.getState().conversations.find(item => item.id === id);
     if (action === 'ready') { detachedChats.set(id, ''); syncChatWindows(); }
@@ -1986,6 +2000,12 @@ if (native) {
     else if (action === 'clear' && !running(id)) freshSession(id, 'Context cleared. The agent starts fresh from the next message.'); // confirmed in that window
     else if (action === 'dock') { dock(id); workspace?.splitFocused('right', id); }
     else if (action === 'rename' && conversation && typeof title === 'string' && title.trim()) updateConversation(id, item => ({ ...item, title: title.replace(/\s+/g, ' ').trim().slice(0, 120) }));
+    else if (action === 'dangerous' && conversation && typeof enabled === 'boolean') setDangerous(id, enabled);
+    else if (action === 'model' && conversation && typeof model === 'string' && !running(id) && !preparingRun) setModel(model.slice(0, 200), conversation);
+    else if (action === 'continue' && conversation) await continueChat(id);
+    else if (action === 'unqueue' && typeof entryId === 'string') unqueue(id, entryId);
+    else if (action === 'send-next' && conversation && !running(id)) await sendNextQueued(id);
+    else if (action === 'send-now' && typeof entryId === 'string' && running(id) && !running(id).stopping && conversation?.queue?.some(entry => entry.id === entryId)) await stopConversation(id, entryId);
   }, id => { if (detachedChats.delete(id)) render(); });
 }
 

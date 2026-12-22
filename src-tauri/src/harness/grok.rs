@@ -116,6 +116,9 @@ impl Harness for Grok {
     fn id(&self) -> &'static str {
         "grok"
     }
+    fn price_prefixes(&self) -> &'static [&'static str] {
+        &["xai/"]
+    }
     fn label(&self) -> &'static str {
         "Grok Build"
     }

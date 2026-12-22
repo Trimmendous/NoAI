@@ -14,7 +14,7 @@ A chat stays in the folder it started in. Picking another folder starts a new ch
 
 - **Tabs** above the chat area are your open chats. **+** starts a new one.
 - **Split panes**: the buttons at the top of a pane split it right or down. Drag a tab onto a pane's edge to split there, or onto its middle to swap it in. Drag the line between panes to resize.
-- **Separate windows**: drag a tab outside the window, or use a pane's ↗ button, to open the chat in its own window. Drag that window's **Dock** handle back onto Noai to put it back.
+- **Separate windows**: drag a tab outside the window, or use a pane's ↗ button, to open the chat in its own window. It has the same controls as the main window (bypass permissions, model, Continue and queued messages). Drag that window's **Dock** handle back onto Noai to put it back.
 
 ## Several chats at once in the sidebar
 

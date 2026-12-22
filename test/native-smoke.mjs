@@ -81,8 +81,11 @@ const command = async (...args) => JSON.parse((await exec(cli,args,{env,timeout:
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 async function until(check, seconds=100) {
   const deadline=Date.now()+seconds*1000;
-  while(Date.now()<deadline) { try { const value=await check(); if(value) return value; } catch {} await sleep(300); }
-  throw new Error(`Native check timed out. ${logs}`);
+  let failure='';
+  while(Date.now()<deadline) { try { const value=await check(); if(value) return value; } catch (error) { failure=String(error?.message || error); } await sleep(300); }
+  // What the daemon had, so a timeout on CI says why.
+  const state=await command('jobs','list').then(jobs=>JSON.stringify(jobs.map(job=>({id:job.id,title:job.title,status:job.status,nextRunAt:job.nextRunAt,reason:job.reason||job.statusReason})))).catch(error=>`jobs list failed: ${error}`);
+  throw new Error(`Native check timed out.${failure?` Last error: ${failure}.`:''}\nJobs: ${state}\nDaemon log: ${logs || '(empty)'}`);
 }
 let generated;
 try {
