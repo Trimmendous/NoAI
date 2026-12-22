@@ -60,6 +60,18 @@ try {
   assert.match(sent, /"title": "Fixture job"/);
   assert.match(sent, /"succeeded": 1/);
 
+  // A blocked provider must leave a dated report for the built-in metrics.
+  await call({ command: 'set_rate_gate', harness: 'claude', light: 'stop' });
+  await call({ command: 'run_digest_now' });
+  const partial = await until(async () => {
+    const state = await call({ command: 'get_digest' });
+    return state.runs[0]?.status === 'needs_attention' ? state : null;
+  });
+  assert.notEqual(partial.runs[0].runId, done.runs[0].runId);
+  assert.ok(partial.runs[0].result);
+  assert.equal(partial.task.nextRunAt, now + 3600);
+  assert.equal(await readFile(prompts, 'utf8'), sent, 'blocked agent was not invoked');
+
   const off = await call({ command: 'set_digest', input: { enabled: false, harness: 'claude', model: null, startAt: 0 } });
   assert.equal(off.status, 'disabled');
   console.log('Digest smoke passed: job run → digest prompt with live job data → stored report; schedule kept; disable works.');

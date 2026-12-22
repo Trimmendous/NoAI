@@ -91,6 +91,8 @@ pub struct HarnessStatus {
     pub bypass_description: &'static str,
     /// Whether chats can ask you to approve this agent's actions.
     pub approvals: bool,
+    /// Runs on this computer (a local model server), so it works offline.
+    pub local: bool,
     /// Steps to check, change, configure or sign out of the account.
     pub account: Vec<crate::providers::AccountSection>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,6 +186,7 @@ pub fn status() -> RuntimeStatus {
                 unattended_auto_approves: harness.unattended_auto_approves(),
                 bypass_description: harness.bypass_description(),
                 approvals: harness.approvals(),
+                local: harness.uses_local_server(),
                 account: harness.account_guide(),
                 version,
                 path: path.map(|path| path.to_string_lossy().into_owned()),
@@ -260,7 +263,10 @@ fn safe_option(value: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn spawn(request: &RunRequest, slots: &[std::fs::File]) -> Result<Child, String> {
+pub fn spawn(
+    request: &RunRequest,
+    slots: &[std::fs::File],
+) -> Result<(Child, Vec<String>), String> {
     if request.run_id.trim().is_empty() || request.conversation_id.trim().is_empty() {
         return Err("Run and conversation IDs are required".into());
     }
@@ -304,7 +310,21 @@ pub fn spawn(request: &RunRequest, slots: &[std::fs::File]) -> Result<Child, Str
     // Give the CLI and any tools it launches a process group owned by this run.
     crate::platform::isolate_process_group(command.as_std_mut());
     crate::platform::inherit_admission_slots(command.as_std_mut(), slots);
-    command.args(harness.args(request));
+    let args = harness.args(request);
+    command.args(&args);
+    // Keep option names and explicit policy settings, never the prompt or session ID.
+    let flags = args
+        .into_iter()
+        .filter(|arg| {
+            arg != &request.prompt
+                && !arg.contains(&request.prompt)
+                && request.resume_id.as_ref() != Some(arg)
+                && request.model.as_ref() != Some(arg)
+                && ((arg.starts_with('-') && arg != "-")
+                    || arg.starts_with("sandbox_mode=")
+                    || arg.starts_with("approval_policy="))
+        })
+        .collect();
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -312,6 +332,7 @@ pub fn spawn(request: &RunRequest, slots: &[std::fs::File]) -> Result<Child, Str
     command.kill_on_drop(true);
     command
         .spawn()
+        .map(|child| (child, flags))
         .map_err(|error| format!("Cannot start {}: {error}", request.harness))
 }
 

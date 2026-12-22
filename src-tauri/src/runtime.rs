@@ -242,6 +242,41 @@ pub async fn set_automation(
 }
 
 #[tauri::command]
+pub async fn get_custom_limits(app: AppHandle) -> Result<Value, String> {
+    off_main(move || ipc::request(&app, json!({"command":"get_custom_limits"}))).await
+}
+
+#[tauri::command]
+pub async fn set_custom_limits(
+    app: AppHandle,
+    harness: String,
+    limits: Vec<crate::custom_limits::Limit>,
+) -> Result<Value, String> {
+    off_main(move || {
+        ipc::request(
+            &app,
+            json!({"command":"set_custom_limits", "harness":harness, "limits":limits}),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reset_custom_limit(
+    app: AppHandle,
+    harness: String,
+    id: String,
+) -> Result<Value, String> {
+    off_main(move || {
+        ipc::request(
+            &app,
+            json!({"command":"reset_custom_limit", "harness":harness, "id":id}),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_rate_gates(app: AppHandle) -> Result<Value, String> {
     off_main(move || ipc::request(&app, json!({"command":"get_rate_gates"}))).await
 }

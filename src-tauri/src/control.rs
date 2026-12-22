@@ -1,6 +1,7 @@
 //! Local daemon control socket. One newline-delimited JSON request per connection.
-#[cfg(unix)]
-mod unix {
+mod server {
+    #[cfg(unix)]
+    use std::{io::Read, os::unix::{fs::PermissionsExt, net::UnixListener}};
     use crate::{
         adapters::RunRequest,
         engine::{self, Engine, EngineEvent},
@@ -11,8 +12,7 @@ mod unix {
     use std::{
         collections::{HashMap, VecDeque},
         fs,
-        io::{BufRead, BufReader, Read, Write},
-        os::unix::{fs::PermissionsExt, net::UnixListener},
+        io::{BufRead, BufReader, Write},
         path::Path,
         sync::{Arc, Mutex},
         time::Duration,
@@ -81,6 +81,15 @@ mod unix {
         GetJobInstructions,
         ReloadPlugins,
         GetAutomation,
+        GetCustomLimits,
+        SetCustomLimits {
+            harness: String,
+            limits: Vec<crate::custom_limits::Limit>,
+        },
+        ResetCustomLimit {
+            harness: String,
+            id: String,
+        },
         SetAutomation {
             input: crate::scheduled_tasks::AutomationSettings,
         },
@@ -189,14 +198,14 @@ mod unix {
 
     /// Rewrites the journal from `records`: a new file is written, then swapped in.
     fn rewrite(path: &Path, records: &VecDeque<EventRecord>) -> Result<fs::File, String> {
-        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        crate::platform::restrict_new_file(&mut options);
         let temp = path.with_extension("jsonl.compacting");
         let mut out = std::io::BufWriter::new(
-            fs::OpenOptions::new()
+            options
                 .create(true)
                 .write(true)
                 .truncate(true)
-                .mode(0o600)
                 .open(&temp)
                 .map_err(|e| e.to_string())?,
         );
@@ -211,7 +220,6 @@ mod unix {
         fs::OpenOptions::new()
             .append(true)
             .read(true)
-            .mode(0o600)
             .open(path)
             .map_err(|e| e.to_string())
     }
@@ -229,8 +237,8 @@ mod unix {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             let path = dir.join("daemon-events.jsonl");
             let mut options = fs::OpenOptions::new();
-            use std::os::unix::fs::OpenOptionsExt;
-            options.create(true).append(true).read(true).mode(0o600);
+            crate::platform::restrict_new_file(&mut options);
+            options.create(true).append(true).read(true);
             let mut file = options.open(&path).map_err(|e| e.to_string())?;
             let mut buffer = EventBuffer::default();
             let mut reader = BufReader::new(&mut file);
@@ -365,6 +373,41 @@ mod unix {
         }
     }
 
+    fn process_line(
+        bytes: &[u8],
+        engine: Arc<Engine>,
+        events: Arc<Events>,
+        handle: tokio::runtime::Handle,
+    ) -> Value {
+        if bytes.len() as u64 > MAX_REQUEST_BYTES {
+            return error("Request is too large");
+        }
+        if !bytes.ends_with(b"\n") {
+            return error("Request must end with a newline");
+        }
+        match serde_json::from_slice::<Request>(bytes) {
+            Ok(request) => dispatch(request, engine, events, handle),
+            Err(e) => error(&format!("Invalid request: {e}")),
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn start(
+        engine: Arc<Engine>,
+        events: Arc<Events>,
+        dir: &Path,
+        handle: tokio::runtime::Handle,
+    ) -> Result<(), String> {
+        crate::platform::pipes::listen(dir, MAX_REQUEST_BYTES, move |bytes| {
+            let response = process_line(&bytes, engine.clone(), events.clone(), handle.clone());
+            let mut line = response.to_string().into_bytes();
+            line.push(b'\n');
+            line
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    #[cfg(unix)]
     pub fn start(
         engine: Arc<Engine>,
         events: Arc<Events>,
@@ -414,6 +457,7 @@ mod unix {
         Ok(())
     }
 
+    #[cfg(unix)]
     fn handle_client(
         mut stream: std::os::unix::net::UnixStream,
         engine: Arc<Engine>,
@@ -427,12 +471,7 @@ mod unix {
             .take(MAX_REQUEST_BYTES + 1)
             .read_to_end(&mut bytes)
         {
-            Ok(_) if bytes.len() as u64 > MAX_REQUEST_BYTES => error("Request is too large"),
-            Ok(_) if !bytes.ends_with(b"\n") => error("Request must end with a newline"),
-            Ok(_) => match serde_json::from_slice::<Request>(&bytes) {
-                Ok(request) => dispatch(request, engine, events, handle),
-                Err(e) => error(&format!("Invalid request: {e}")),
-            },
+            Ok(_) => process_line(&bytes, engine, events, handle),
             Err(e) => error(&format!("Cannot read request: {e}")),
         };
         if let Ok(mut line) = serde_json::to_vec(&response) {
@@ -469,6 +508,17 @@ mod unix {
             Request::Runs { id } => result(engine::get_scheduled_task_runs(engine, id)),
             Request::GetDigest => json!({"ok": true, "data": engine::get_digest(engine)}),
             Request::GetAutomation => json!({"ok": true, "data": engine::get_automation(engine)}),
+            Request::GetCustomLimits => {
+                json!({"ok": true, "data": crate::custom_limits::report(&events.metrics(), crate::scheduler::now_epoch())})
+            }
+            Request::SetCustomLimits { harness, limits } => {
+                result(crate::custom_limits::set(&harness, limits))
+            }
+            Request::ResetCustomLimit { harness, id } => result(crate::custom_limits::reset(
+                &harness,
+                &id,
+                crate::scheduler::now_epoch(),
+            )),
             Request::SetAutomation { input } => result(engine::set_automation(engine, input)),
             Request::GetRateGates => json!({"ok": true, "data": engine::rate_gates(engine)}),
             Request::SetRateGate { harness, light } => {
@@ -534,6 +584,9 @@ mod unix {
                 std::thread::spawn(|| {
                     std::thread::sleep(Duration::from_millis(100));
                     // SAFETY: signal only this daemon, whose handler cancels owned children.
+                    #[cfg(windows)]
+                    std::process::exit(0);
+                    #[cfg(unix)]
                     unsafe {
                         libc::kill(std::process::id() as i32, libc::SIGTERM);
                     }
@@ -655,5 +708,4 @@ mod unix {
     }
 }
 
-#[cfg(unix)]
-pub use unix::{start, Events};
+pub use server::{start, Events};

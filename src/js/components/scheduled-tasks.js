@@ -1,8 +1,9 @@
+import { renderRunInsights } from './run-insights.js';
 import { parseLocalTime } from '../core/schedule-time.js';
 import { toolInputNode, toolPreview } from './code.js';
 import { summaryCard, runFolders } from './summary.js';
 import { workdirRow } from './workdir.js';
-import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel } from '../core/catalog.js';
+import { getHarness, preferredHarness, harnessOptionLabel, pickableHarnesses } from '../core/catalog.js';
 import { basename, element } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import { normalizeMetrics } from '../core/metrics.js';
@@ -158,6 +159,13 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   let selectedJob = null;
   let selectedRun = null;
   // Recurring jobs open on an overview with their runs; a run opens on its own.
+  let insightsOpen = false;
+  function toggleRunInsights(open) {
+    insightsOpen = open;
+    renderDetail();
+    $('#view-job').parentElement.scrollTop = 0;
+    $('#job-heading').focus({ preventScroll: true });
+  }
   let runView = false;
   let copying = null;
   // A job's runs are shown in pages, newest first, each led by its run number.
@@ -172,13 +180,10 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
 
   let harnessTouched = false;
   const detected = () => getRuntime()?.harnesses || [];
-  function renderHarnessOptions() {
+  // Only agents installed here, plus the one a job being edited already uses.
+  function renderHarnessOptions(keep = null) {
     const selected = harnessNode.value;
-    harnessNode.replaceChildren(...HARNESSES.map(harness => {
-      const option = new Option(harnessOptionLabel(harness, detected()), harness.id);
-      option.disabled = !harness.available;
-      return option;
-    }));
+    harnessNode.replaceChildren(...pickableHarnesses(detected(), [keep, selected]).map(harness => new Option(harnessOptionLabel(harness, detected()), harness.id)));
     if (selected) harnessNode.value = selected;
   }
   renderHarnessOptions();
@@ -290,6 +295,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     $('#scheduled-title-input').value = task.title;
     $('#scheduled-prompt').value = task.prompt;
     $('#scheduled-project').value = task.projectPath || '';
+    renderHarnessOptions(task.harness);
     harnessNode.value = task.harness;
     $('#scheduled-auto-resume').checked = task.autoResume;
     $('#scheduled-off-hours').checked = !!task.offHoursOnly;
@@ -485,6 +491,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     listScroll = $('#view-jobs').parentElement.scrollTop;
     detailSignature = '';
     if (selectedJob !== task.id) runPage = 0;
+    insightsOpen = false;
     selectedJob = task.id; selectedRun = null; conversationOpen = false;
     // Opening a job clears its "new" dot here and in the sidebar.
     if (seen?.markSeen(task)) { renderedSignature = ''; onTasks(tasks); }
@@ -573,7 +580,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       return uiRow({
         leading: badge,
         title: `Run ${number}`,
-        subtitle: [formatShortTime(run.startedAt), duration(run), tokensUsed ? `${compactNumber(tokensUsed)} tokens` : '', run.result && state !== 'completed' ? run.result : ''].filter(Boolean).join(' · '),
+        subtitle: [formatScheduledTime(run.startedAt), duration(run), tokensUsed ? `${compactNumber(tokensUsed)} tokens` : '', run.result && state !== 'completed' ? run.result : ''].filter(Boolean).join(' · '),
         trailing: [pill(STATUS[state] || state, TONE[state] || 'muted')],
         onClick: () => { selectedRun = run.runId; runView = true; detailSignature = ''; renderDetail(); $('#view-job').parentElement.scrollTop = 0; },
         className: 'job-run-row',
@@ -608,7 +615,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const overview = !!task.intervalSeconds && !runView;
     $('#job-back').textContent = task.intervalSeconds && runView ? `← ${task.title}` : '← Back to Jobs';
     if (overview) {
-      const signature = JSON.stringify(['overview', task, runs, runPage]);
+      const signature = JSON.stringify(['overview', new Date().toDateString(), task, runs, runPage]);
       if (signature === detailSignature) return;
       detailSignature = signature;
       $('#job-heading').textContent = task.title;
@@ -619,13 +626,19 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     // An explicitly selected occurrence must never become a different run.
     const run = selectedRun ? runs.find(run => run.runId === selectedRun) : runs.find(run => run.runId === task.lastRunId) || runs[0];
     if (run) selectedRun = run.runId;
-    const signature = JSON.stringify(['run', task, runs, selectedRun]);
+    const signature = JSON.stringify(['run', task, runs, selectedRun, insightsOpen]);
     if (signature === detailSignature) return;
     detailSignature = signature;
     const promptOpen = $('#job-content .job-prompt')?.open || false;
-    $('#job-heading').textContent = task.intervalSeconds && run ? `${task.title} · ${formatShortTime(run.startedAt)}` : task.title;
+    $('#job-heading').textContent = task.intervalSeconds && run ? `${task.title} · ${formatScheduledTime(run.startedAt)}` : task.title;
     $('#job-id').textContent = [`Job ${task.id}`, run ? `Run ${run.runId}` : ''].filter(Boolean).join(' · ');
     const content = $('#job-content');
+    if (insightsOpen && run) {
+      $('#job-back').textContent = '← Back to run';
+      $('#job-heading').textContent = 'Run insights · ' + $('#job-heading').textContent;
+      renderRunInsights(content, run);
+      return;
+    }
     const meta = element('dl', 'session-stats-grid job-overview');
     const technical=element('details','job-technical');technical.append(element('summary','','Schedule & technical details'));
     const extra=element('dl','session-stats-grid');technical.append(extra);
@@ -677,6 +690,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const actions = element('div', 'job-detail-actions');
     // Inside one run of a recurring job, only run-level actions; the rest are on its overview.
     const retryNode = task.intervalSeconds && (!run || run.runId === task.lastRunId) ? retryButton(task) : null;
+    if (run) actions.append(button('Run insights', () => toggleRunInsights(true)));
     actions.append(conversation, ...(task.intervalSeconds ? [retryNode].filter(Boolean) : jobActions(task, { run })), button('Insight report', () => onInsight(task)));
     content.insertBefore(actions,prompt);
     if (task.status === 'scheduled' && task.pendingResumeId) content.insertBefore(element('p', 'scheduled-card-subtitle', `Retry scheduled: ${formatScheduledTime(task.nextRunAt)} · will continue the saved conversation.`), prompt);
@@ -765,6 +779,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   $('#job-conversation-bottom').addEventListener('click', conversationToBottom);
 
   $('#job-back').addEventListener('click', () => {
+    if (insightsOpen) return toggleRunInsights(false);
     conversationOpen = false;
     const task = tasks.find(item => item.id === selectedJob);
     if (task?.intervalSeconds && runView) { runView = false; selectedRun = null; detailSignature = ''; renderDetail(); $('#view-job').parentElement.scrollTop = 0; return; }
@@ -797,9 +812,9 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const bars = element('span', 'job-history');
     const tone = state => state === 'completed' ? 'good' : ['failed', 'needs_attention'].includes(state) ? 'bad' : ['waiting'].includes(state) ? 'wait' : ['running'].includes(state) ? 'busy' : 'muted';
     for (let index = 0; index < HISTORY - stats.recent.length; index += 1) bars.append(element('span', 'job-history-bar is-empty'));
-    for (const state of stats.recent) {
+    for (const [index, state] of stats.recent.entries()) {
       const bar = element('span', `job-history-bar is-${tone(state)}`);
-      bar.title = STATUS[state] || state;
+      bar.title = formatScheduledTime(stats.runs.at(index - stats.recent.length).startedAt) + ' · ' + (STATUS[state] || state);
       bars.append(bar);
     }
     const ok = stats.recent.filter(state => state === 'completed').length;
@@ -807,6 +822,21 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     bars.setAttribute('role', 'img');
     bars.setAttribute('aria-label', stats.recent.length ? `${task.title}, last ${stats.recent.length} runs: ${ok} worked, ${bad} failed` : `${task.title} hasn’t run yet`);
     return bars;
+  }
+  // What each bar colour means. The swatches are real bars, so they follow the
+  // theme, accent and colour-vision setting just as the table does.
+  const LEGEND = [['good', 'Succeeded'], ['bad', 'Failed or needs you'], ['wait', 'Waiting for a limit'], ['busy', 'Running'], ['muted', 'Cancelled'], ['empty', 'No run yet']];
+  function historyLegend() {
+    const legend = element('div', 'job-history-legend');
+    legend.setAttribute('role', 'note');
+    legend.append(element('span', 'job-history-legend-title', `Last ${HISTORY} runs, oldest to newest:`));
+    for (const [tone, label] of LEGEND) {
+      const item = element('span', 'job-history-legend-item');
+      item.append(element('span', `job-history-bar is-${tone}`), element('span', '', label));
+      item.firstChild.setAttribute('aria-hidden', 'true');
+      legend.append(item);
+    }
+    return legend;
   }
   function cell(content, className = '') {
     const node = element('td', className);
@@ -915,7 +945,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   }
 
   function renderList() {
-    const signature = JSON.stringify([tasks, filter, query, page, sort, [...runCache], [...runErrors], seen?.version()]);
+    const signature = JSON.stringify([new Date().toDateString(), tasks, filter, query, page, sort, [...runCache], [...runErrors], seen?.version()]);
     if (signature === renderedSignature) return;
     renderedSignature = signature;
     const lists = filtered();
@@ -978,7 +1008,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
       for (const item of shown) body.append(renderRow(item.task, item.run || null));
       table.append(caption, head, body);
       wrap.append(table);
-      fragment.append(wrap);
+      fragment.append(wrap, historyLegend());
     }
     if (!items.length) {
       const none = element('div', 'job-list job-list-empty');

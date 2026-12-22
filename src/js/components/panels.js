@@ -1,3 +1,4 @@
+import { customLimitBars } from './custom-limits.js';
 import { element, timeLabel } from './dom.js';
 import { buildProviderCards } from '../services/providers.js';
 import { countdown } from './jobs.js';
@@ -183,7 +184,7 @@ function accountButton(provider, snapshot, openAccount) {
   return button;
 }
 
-export function renderAccounts(container, runtime, native, snapshots = [], manualPlans = {}, editPlan = () => {}, gates = {}, changeGate = () => {}, openSetup = () => {}, openAccount = () => {}, releases = new Map(), openRelease = () => {}, updateCli = () => {}, updatingClis = new Set(), refreshAccount = null, refreshing = new Set()) {
+export function renderAccounts(container, runtime, native, snapshots = [], manualPlans = {}, editPlan = () => {}, gates = {}, changeGate = () => {}, openSetup = () => {}, openAccount = () => {}, releases = new Map(), openRelease = () => {}, updateCli = () => {}, updatingClis = new Set(), refreshAccount = null, refreshing = new Set(), custom = null) {
   const fragment = document.createDocumentFragment();
   const panels = element('div', 'account-panels');
   const others = [];
@@ -219,10 +220,17 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
     const menu = [
       { label: 'Account…', run: () => openAccount(provider, snapshot) },
       ...(native && ready ? [{ label: light === 'go' ? 'Stop jobs' : 'Go now', run: () => changeGate(provider.harness, light === 'go' ? 'stop' : 'go') }] : []),
+      ...(custom && native && ready ? [{ label: 'Set limits…', run: () => custom.open(provider) }] : []),
       { label: 'Change name…', run: () => editPlan(provider.id, provider.label) },
     ];
     header.append(agentTile(provider.id, provider.label, 'is-large'), name, snapshot?.setup ? statusBadge(status, snapshot, provider.label, openSetup) : statusDot(status, native && ready ? light : null, gates[provider.harness]), ...(refreshAccount ? [refreshButton(provider, refreshAccount, refreshing.has(provider.id))] : []), moreMenu(provider.label, menu));
     card.append(header);
+    // Right-click a card for the same menu as its ⋯ button.
+    card.addEventListener('contextmenu', event => {
+      if (event.target.closest('a, input, textarea, .account-more')) return;
+      event.preventDefault();
+      header.querySelector('.account-more-button')?.click();
+    });
     const release = ready && releases.get(provider.harness);
     if (release) {
       const update = element('div', 'account-cli-update');
@@ -251,6 +259,8 @@ export function renderAccounts(container, runtime, native, snapshots = [], manua
       if (first) card.append(element('p', 'account-first-limit', `At this pace your ${first.label.replace(/ limit$/i, '').toLowerCase()} limit runs out first, in about ${duration(first.runsOutIn)}.`));
     }
     card.append(usageBars(snapshot?.windows || [], snapshot?.detail, snapshot));
+    const mine = custom?.limits?.[provider.harness]?.windows || [];
+    if (mine.length) card.append(customLimitBars(mine, () => custom.open(provider)));
     const stale = snapshot?.status === 'stale' || (snapshot?.fetchedAt && Date.now() / 1000 - snapshot.fetchedAt > 600);
     if (stale) card.append(element('p', 'account-checked', `Checked ${timeLabel(snapshot.fetchedAt * 1000)}`));
     panels.append(card);

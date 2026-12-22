@@ -24,6 +24,10 @@ pub fn load() -> Result<Option<Value>, String> {
 }
 
 pub fn save(workspace: Value) -> Result<(), String> {
+    // Settings › Privacy just erased everything; Noai is about to quit.
+    if crate::privacy::erased() {
+        return Ok(());
+    }
     let path = workspace_path()?;
     let parent = path.parent().ok_or("Invalid workspace path")?;
     fs::create_dir_all(parent)

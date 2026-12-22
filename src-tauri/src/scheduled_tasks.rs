@@ -179,6 +179,8 @@ fn next_digest(anchor: u64, at: u64, days: Option<u8>) -> u64 {
 #[serde(rename_all = "camelCase")]
 pub struct TaskRun {
     #[serde(default)]
+    pub launches: Vec<crate::platform::observations::Launch>,
+    #[serde(default)]
     pub prompt: Option<String>,
     #[serde(default)]
     pub project_path: Option<String>,
@@ -609,6 +611,23 @@ impl ScheduledTasks {
             });
             Ok(false)
         })
+    }
+
+    pub fn observe(&self, id: &str, launch: &crate::platform::observations::Launch, first: bool) {
+        if let Err(error) = self.update(|journal| {
+            let run = journal
+                .runs
+                .iter_mut()
+                .find(|run| run.run_id == id)
+                .ok_or("Missing run")?;
+            match run.launches.last_mut() {
+                Some(last) if !first && last.pid == launch.pid => *last = launch.clone(),
+                _ => run.launches.push(launch.clone()),
+            }
+            Ok(())
+        }) {
+            eprintln!("Cannot save run observations: {error}");
+        }
     }
 
     pub fn begin_launch(&self, id: &str) -> Result<(), String> {
@@ -1356,6 +1375,7 @@ impl ScheduledTasks {
                 task.last_result = None;
                 task.next_run_at = None;
                 journal.runs.push(TaskRun {
+                    launches: Vec::new(),
                     prompt: Some(request.prompt.clone()),
                     project_path: Some(task.project_path.clone()),
                     harness: Some(task.harness.clone()),
@@ -1400,6 +1420,36 @@ impl ScheduledTasks {
         append_events(&self.events_path, [(run_id, &entry)])?;
         Arc::make_mut(&mut run.events).push(entry);
         Ok(())
+    }
+
+    // A resume can stop before a child starts (for example, an account
+    // mismatch). No process will deliver a terminal event for that attempt.
+    pub fn stopped_resume(
+        &self,
+        run_id: &str,
+        reason: &str,
+        at: u64,
+    ) -> Result<Option<Task>, String> {
+        self.update(|journal| {
+            let Some(task) = journal.tasks.iter_mut().find(|task| {
+                task.status == "running" && task.last_run_id.as_deref() == Some(run_id)
+            }) else {
+                return Ok(None);
+            };
+            let Some(run) = journal.runs.iter_mut().find(|run| {
+                run.run_id == run_id && run.task_id == task.id && run.status == "waiting"
+            }) else {
+                return Ok(None);
+            };
+            run.status = "failed".into();
+            run.finished_at = Some(at.max(run.started_at));
+            run.result = Some(reason.to_owned());
+            // Keep account review distinct from ordinary recurring failures,
+            // which are automatically rescheduled during startup recovery.
+            task.status = "needs_attention".into();
+            task.last_result = Some(reason.to_owned());
+            Ok(Some(task.clone()))
+        })
     }
 
     pub fn waiting(&self, run_id: &str) -> Result<(), String> {
@@ -1809,7 +1859,7 @@ mod tests {
                 prompt: "p".into(),
                 harness: "codex".into(),
                 model: None,
-                project_path: "/tmp".into(),
+                project_path: std::env::temp_dir().to_string_lossy().into_owned(),
                 start_at: now() + 600,
                 interval_seconds: Some(60),
                 auto_resume: true,
@@ -1948,11 +1998,39 @@ mod tests {
     }
 
     #[test]
+    fn stopped_resume_requires_review_and_allows_one_retry_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        let input = serde_json::from_value(serde_json::json!({
+            "title":"Retry", "prompt":"Check", "harness":"claude", "projectPath":std::env::temp_dir(),
+            "startAt":now(), "intervalSeconds":10800, "autoResume":true
+        })).unwrap();
+        let task = store.create(input).unwrap();
+        let request = store.claim_due(now() + 1).unwrap().remove(0).1;
+        let id = request.run_id;
+        store.waiting(&id).unwrap();
+        assert!(store.retry(&task.id, now(), Some(id.clone())).is_err());
+        let at = now() + 5;
+        store.stopped_resume(&id, "Check account", at).unwrap().unwrap();
+        drop(store);
+        let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        assert_eq!(store.list()[0].status, "needs_attention");
+        let runs = store.runs(&task.id).unwrap();
+        assert_eq!(runs[0].finished_at, Some(at));
+        assert_eq!(runs[0].result.as_deref(), Some("Check account"));
+        assert!(store.retry(&task.id, now(), Some("stale".into())).is_err());
+        let next = store.retry(&task.id, now(), Some(id.clone())).unwrap();
+        assert_eq!(next.status, "scheduled");
+        assert_eq!(next.interval_seconds, Some(10800));
+        assert!(store.retry(&task.id, now(), Some(id)).is_err());
+    }
+
+    #[test]
     fn manual_retry_preserves_history_continues_session_and_honors_reset() {
         let dir = std::env::temp_dir().join(unique_id("noai-retry-test"));
         let store = ScheduledTasks::open_in_dir(&dir).unwrap();
         let input: CreateTaskInput = serde_json::from_value(serde_json::json!({
-            "title":"Retry", "prompt":"Implement changes", "harness":"codex", "projectPath":"/tmp",
+            "title":"Retry", "prompt":"Implement changes", "harness":"codex", "projectPath":std::env::temp_dir(),
             "startAt":now(), "autoResume":true, "permissions":"workspace-network"
         }))
         .unwrap();
@@ -2048,7 +2126,7 @@ mod tests {
             prompt: "Old instructions".into(),
             harness: "codex".into(),
             model: None,
-            project_path: "/tmp".into(),
+            project_path: std::env::temp_dir().to_string_lossy().into_owned(),
             start_at: now() + 3600,
             interval_seconds: Some(3600),
             auto_resume: true,
@@ -2177,7 +2255,7 @@ mod tests {
     fn old_schedule_defaults_to_normal_permissions() {
         let input: CreateTaskInput = serde_json::from_value(serde_json::json!({
             "title": "Old task", "prompt": "Check", "harness": "codex",
-            "model": null, "projectPath": "/tmp", "startAt": 1,
+            "model": null, "projectPath": std::env::temp_dir(), "startAt": 1,
             "intervalSeconds": null, "autoResume": false
         }))
         .unwrap();
@@ -2229,7 +2307,7 @@ mod tests {
                 prompt: "Check".into(),
                 harness: "codex".into(),
                 model: None,
-                project_path: "/tmp".into(),
+                project_path: std::env::temp_dir().to_string_lossy().into_owned(),
                 start_at: now(),
                 interval_seconds: Some(60),
                 auto_resume: false,
@@ -2299,7 +2377,7 @@ mod tests {
         let store = ScheduledTasks::open_in_dir(&dir).unwrap();
         let input: CreateTaskInput = serde_json::from_value(serde_json::json!({
             "title": "Recurring job", "prompt": "Check", "harness": "codex",
-            "projectPath": "/tmp", "startAt": now() + 600, "intervalSeconds": 60
+            "projectPath": std::env::temp_dir(), "startAt": now() + 600, "intervalSeconds": 60
         }))
         .unwrap();
         let task = store.create(input.clone()).unwrap();
@@ -2387,7 +2465,7 @@ mod tests {
                 prompt: "Check".into(),
                 harness: "codex".into(),
                 model: None,
-                project_path: "/tmp".into(),
+                project_path: std::env::temp_dir().to_string_lossy().into_owned(),
                 start_at: now(),
                 interval_seconds: None,
                 auto_resume: false,
@@ -2434,7 +2512,7 @@ mod tests {
             prompt: "Check".into(),
             harness: "codex".into(),
             model: None,
-            project_path: "/tmp".into(),
+            project_path: std::env::temp_dir().to_string_lossy().into_owned(),
             start_at: now() + 30,
             interval_seconds: Some(59),
             auto_resume: false,
@@ -2451,7 +2529,7 @@ mod tests {
                 prompt: "Check".into(),
                 harness: "codex".into(),
                 model: None,
-                project_path: "/tmp".into(),
+                project_path: std::env::temp_dir().to_string_lossy().into_owned(),
                 start_at: now() + 30,
                 interval_seconds: Some(60),
                 auto_resume: false,
@@ -2481,7 +2559,7 @@ mod tests {
                 prompt: "Check".into(),
                 harness: "codex".into(),
                 model: None,
-                project_path: "/tmp".into(),
+                project_path: std::env::temp_dir().to_string_lossy().into_owned(),
                 start_at: now(),
                 interval_seconds: Some(60),
                 auto_resume: true,
@@ -2615,7 +2693,7 @@ mod journal_benchmark {
         let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
         let request: RunRequest = serde_json::from_value(serde_json::json!({
             "runId": "run-99", "conversationId": "fixture", "harness": "codex",
-            "projectPath": "/tmp", "prompt": "fixture"
+            "projectPath": std::env::temp_dir(), "prompt": "fixture"
         }))
         .unwrap();
         let event = RunEvent::new(&request, "text", Some("x".repeat(1024)));

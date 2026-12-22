@@ -7,13 +7,15 @@ const steps = [
 ];
 const root = document.querySelector('#job-guide');
 if (root) {
+  const windows = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
+  if (windows) root.querySelector('legend').textContent = 'Customize a safe CLI preview (PowerShell 7.3+)';
   const fields = Object.fromEntries(['title', 'prompt', 'project'].map(key => [key, root.querySelector(`#job-guide-${key}`)]));
   function updateCommand() {
     const status = root.querySelector('#job-guide-validation');
     const copy = root.querySelector('#job-guide-copy');
     root.querySelector('#job-guide-copy-status').textContent = '';
     try {
-      root.querySelector('pre code').textContent = practiceCommand(Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value])));
+      root.querySelector('pre code').textContent = practiceCommand(Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value])), windows);
       status.textContent = '';
       copy.disabled = false;
     } catch (error) {

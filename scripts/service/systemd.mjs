@@ -1,7 +1,7 @@
 // Linux systemd user service for `noai service`.
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
+import { posix as path } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const serviceName = 'noai.service';

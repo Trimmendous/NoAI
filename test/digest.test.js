@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextLocalOccurrence, localTimeOf, digestText, isEnabled } from '../src/js/components/digest.js';
+import { nextLocalOccurrence, localTimeOf, digestText, partialReason, isEnabled } from '../src/js/components/digest.js';
 
 test('next digest time is the next future local occurrence', () => {
   const now = new Date(2026, 10, 19, 9, 30);
@@ -57,4 +57,13 @@ test('the agent list comes from the backend and is validated', () => {
   assert.equal(getHarness('newagent').permissions[0].id, 'provider-default');
   assert.equal(getHarness('opencode'), null);
   setHarnesses([]);
+});
+
+test('partial digests explain missing summaries without treating live runs as errors', () => {
+  const events = [{type:'text', text:'Incomplete'}, {type:'error', text:'Expired login'}];
+  assert.equal(partialReason({status:'needs_attention', events}), 'Expired login');
+  assert.equal(partialReason({status:'failed', result:'CLI unavailable'}), 'CLI unavailable');
+  assert.match(partialReason({status:'completed', events:[]}), /without returning a summary/);
+  assert.equal(partialReason({status:'completed', events:[{type:'text',text:'Summary'}]}), '');
+  for (const status of ['waiting','running']) assert.equal(partialReason({status,events}), '');
 });

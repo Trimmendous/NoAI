@@ -173,6 +173,10 @@ export async function setAutomation(input) { return invoke('set_automation', { i
 /** Go / Wait / Stop per agent: { [harness]: { light, until?, reason, manual, since } }. */
 export async function getRateGates() { return live('get_rate_gates') ? invoke('get_rate_gates') : {}; }
 export async function setRateGate(harness, light) { return invoke('set_rate_gate', { harness, light }); }
+/** Limits you set per agent: { [harness]: { limits: [...], windows: [{ limitId, label, usedPercent, remaining, limit, resetsAt, ... }] } }. */
+export async function getCustomLimits() { return live('get_custom_limits') ? invoke('get_custom_limits') : {}; }
+export async function setCustomLimits(harness, limits) { return invoke('set_custom_limits', { harness, limits }); }
+export async function resetCustomLimit(harness, id) { return invoke('reset_custom_limit', { harness, id }); }
 export async function openSummaryWindow(dirs, title) { return invoke('open_summary_window', { dirs, title }); }
 export async function readSummary(dirs) { return live('read_summary') ? invoke('read_summary', { dirs }) : null; }
 export async function runDigestNow() { return invoke('run_digest_now'); }
@@ -182,8 +186,16 @@ export async function checkForUpdate() { return live('check_for_update') ? invok
 /** Downloads a release installer to ~/Downloads and opens it; returns the saved path. */
 export async function installUpdate(assetId) { return invoke('install_update', {assetId}); }
 export async function listReleases() { return live('list_releases') ? invoke('list_releases') : []; }
-/** A desktop notification (Notification Center, notify-send, a Windows toast). */
-export async function notifyUser(title, body) { if (isNative()) await invoke('notify_user', {title, body}); }
+/** A desktop notification (Notification Center, notify-send, a Windows toast). Clicking it opens `target` (`chat:<id>`, `job:<id>`, `jobs`, `digest`, `accounts`). */
+export async function notifyUser(title, body, target = '') { if (isNative()) await invoke('notify_user', {title, body, target}); }
+/** Calls back with the target of each notification from this app that you click (macOS). */
+export async function listenNotificationClicks(callback) {
+  if (isNative()) await tauri().event.listen('noai:notification-click', event => callback(String(event.payload || '')));
+}
+/** Settings › Privacy: what Noai keeps on this computer ({ items: [{ id, label, path, folder, bytes, count, optional }], wakeHelper }). */
+export async function privacyFootprint() { return invoke('privacy_footprint'); }
+/** Stops the background service, deletes everything Noai keeps and quits. Resolves with { removed, problems }. */
+export async function eraseNoaiData(includeWorkspaces) { return invoke('erase_noai_data', { includeWorkspaces }); }
 /** Shows a working directory in the file manager (existing folders only). */
 export async function openWorkingDirectory(path) { return invoke('open_working_directory', {path}); }
 /** Answers a chat's approval question with one of its options (Allow, Deny…). */

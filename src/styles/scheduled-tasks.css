@@ -27,7 +27,7 @@
 .scheduled-card-instructions { margin: 0; color: var(--ink-soft); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .scheduled-card-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .scheduled-status { flex: none; padding: 3px 10px; border-radius: var(--radius-pill); color: var(--ink-soft); background: var(--fill); font-size: 12px; font-weight: 500; }
-.scheduled-status.is-running { color: var(--success); background: var(--accent-soft); }
+.scheduled-status.is-running { color: var(--success); background: color-mix(in srgb, var(--success) 13%, transparent); }
 .scheduled-status.is-attention { color: var(--error); }
 .scheduled-card-actions { justify-content: flex-start; flex-wrap: wrap; }
 .scheduled-card-actions .secondary-button { min-height: 28px; }
@@ -49,7 +49,7 @@
 .scheduled-group-description { margin: -5px 0 3px; color: var(--ink-muted); font-size: 12px; }
 .scheduled-empty { padding: 18px 20px; margin: 0; border-radius: var(--radius-md); color: var(--ink-muted); background: var(--surface); box-shadow: var(--card-shadow); font-size: 13px; }
 .scheduled-agent { margin: 0; color: var(--ink); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
-.scheduled-status.is-completed { color: var(--success); background: var(--accent-soft); }
+.scheduled-status.is-completed { color: var(--success); background: color-mix(in srgb, var(--success) 13%, transparent); }
 .scheduled-status.is-failed { color: var(--error); }
 .scheduled-status.is-waiting, .scheduled-waiting { color: var(--ink); background: var(--surface-subtle); }
 .scheduled-status.is-needs_attention, .scheduled-status.is-paused { border: 1px solid var(--line); }
@@ -89,7 +89,7 @@
 .scheduled-group-description { font-size: 12px; }
 .scheduled-status { line-height: 1.4; }
 .scheduled-status::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: middle; }
-.scheduled-status.is-running { color: var(--accent); }
+.scheduled-status.is-running { color: var(--info); }
 .scheduled-status.is-waiting { color: var(--warning); }
 .scheduled-status.is-paused, .scheduled-status.is-needs_attention { border: 0; color: var(--warning); }
 .scheduled-card-meta { padding: 2px 0 5px; }

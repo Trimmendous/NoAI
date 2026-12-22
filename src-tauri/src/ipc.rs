@@ -35,13 +35,15 @@ pub fn daemon_is_stale(stamp: Option<&str>, ours: &str) -> bool {
         }
     }
 }
-#[cfg(unix)]
-mod unix {
+mod client {
+    #[cfg(unix)]
+    use std::os::unix::net::UnixStream;
+    #[cfg(windows)]
+    use crate::platform::pipes::connect;
     use serde::de::DeserializeOwned;
     use serde_json::Value;
     use std::{
         io::{Read, Write},
-        os::unix::net::UnixStream,
         path::{Path, PathBuf},
         process::{Command, Stdio},
         thread,
@@ -60,6 +62,7 @@ mod unix {
         crate::platform::app_data_dir().map(|dir| dir.join("control.sock"))
     }
 
+    #[cfg(unix)]
     fn connect(path: &Path) -> Result<UnixStream, String> {
         let stream =
             UnixStream::connect(path).map_err(|e| format!("Noai daemon is unavailable: {e}"))?;
@@ -145,6 +148,7 @@ mod unix {
         let path = socket_path(app)?;
         let mut stream = connect(&path)?;
         // Publishing changes pushes to the network and can take a while.
+        #[cfg(unix)]
         if command.get("command").and_then(Value::as_str) == Some("review_change") {
             stream
                 .set_read_timeout(Some(Duration::from_secs(180)))
@@ -155,10 +159,16 @@ mod unix {
         stream
             .write_all(&bytes)
             .map_err(|e| format!("Cannot send daemon request: {e}"))?;
+        #[cfg(unix)]
         stream
             .shutdown(std::net::Shutdown::Write)
             .map_err(|e| e.to_string())?;
         let mut response = Vec::new();
+        #[cfg(windows)]
+        std::io::BufRead::read_until(
+            &mut std::io::BufReader::new(stream.take(32 * 1024 * 1024)), b'\n', &mut response,
+        ).map_err(|e| format!("Cannot read daemon response: {e}"))?;
+        #[cfg(unix)]
         Read::by_ref(&mut stream)
             .take(32 * 1024 * 1024)
             .read_to_end(&mut response)
@@ -222,8 +232,7 @@ mod unix {
             .ok();
     }
 }
-#[cfg(unix)]
-pub use unix::{ensure_started, replay_events, request, start_event_relay};
+pub use client::{ensure_started, replay_events, request, start_event_relay};
 
 #[cfg(test)]
 mod tests {

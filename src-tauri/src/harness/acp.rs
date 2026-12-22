@@ -5,7 +5,8 @@
 //! One run is one prompt turn:
 //! `initialize` (1) → `session/new` or `session/load` (2; a failed load falls
 //! back to a new session, 5) → `session/set_model` (3, when a model is chosen)
-//! → `session/prompt` (4). The prompt's response ends the turn, and stdin is
+//! (or `session/set_config_option` with `configId: "model"`, for agents such
+//! as Oh My Pi that offer the model as a config option instead) → `session/prompt` (4). The prompt's response ends the turn, and stdin is
 //! closed so the agent exits.
 //!
 //! Along the way the agent sends `session/update` notifications (message and
@@ -52,6 +53,8 @@ struct Turn {
     loading: bool,
     load_failed: bool,
     retry_noticed: bool,
+    /// Choose the model with `session/set_config_option` rather than `session/set_model`.
+    model_by_config: bool,
     text: String,
     thought: String,
 }
@@ -70,6 +73,16 @@ fn call(id: u64, method: &str, params: Value) -> String {
 
 /// The first line on stdin: `initialize`. Remembers the turn for the rest.
 pub fn start(request: &RunRequest, prompt: &str) -> String {
+    begin(request, prompt, false)
+}
+
+/// Like `start`, for agents whose model is the `model` config option (Oh My Pi:
+/// `session/set_model` is "Unknown ACP ext method" there).
+pub fn start_with_config_model(request: &RunRequest, prompt: &str) -> String {
+    begin(request, prompt, true)
+}
+
+fn begin(request: &RunRequest, prompt: &str, model_by_config: bool) -> String {
     turns().insert(
         request.run_id.clone(),
         Turn {
@@ -81,6 +94,7 @@ pub fn start(request: &RunRequest, prompt: &str) -> String {
                 .filter(|model| !model.trim().is_empty()),
             resume: request.resume_id.clone().filter(|id| !id.trim().is_empty()),
             loading: true,
+            model_by_config,
             ..Turn::default()
         },
     );
@@ -104,6 +118,11 @@ fn response_id(value: &Value) -> Option<u64> {
 fn after_session(turn: &Turn) -> String {
     let session = turn.session.clone().unwrap_or_default();
     match &turn.model {
+        Some(model) if turn.model_by_config => call(
+            SET_MODEL,
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": "model", "value": model}),
+        ),
         Some(model) => call(
             SET_MODEL,
             "session/set_model",
@@ -245,6 +264,18 @@ fn tool_content(content: &Value) -> String {
         .join("\n")
 }
 
+/// Text blocks of a finished tool's `rawOutput.content`, if it has any.
+fn raw_output(raw: &Value) -> Option<String> {
+    let text = raw["content"]
+        .as_array()?
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!text.is_empty()).then_some(text)
+}
+
 /// The tool's name and input, for activity rows and approval questions.
 fn tool_call(call: &Value) -> String {
     let name = call["name"]
@@ -258,7 +289,13 @@ fn tool_call(call: &Value) -> String {
         &call["args"]
     };
     if input.is_object() {
-        tool_call_text(name, input)
+        let text = tool_call_text(name, input);
+        // Oh My Pi titles a call with its own command ("touch a.txt"), so
+        // "title, then input" would show the same line twice.
+        match text.split_once('\n') {
+            Some((first, rest)) if first.trim() == rest.trim() => first.to_owned(),
+            _ => text,
+        }
     } else {
         call["title"].as_str().unwrap_or(name).to_owned()
     }
@@ -297,7 +334,10 @@ pub fn parse(agent: &AcpAgent, request: &RunRequest, value: &Value) -> Vec<RunEv
                 }
                 "tool_call_update" => {
                     let status = update["status"].as_str().unwrap_or("");
-                    let output = tool_content(&update["content"]);
+                    // Oh My Pi's `content` only repeats the command; the tool's
+                    // own result is in `rawOutput.content` when it sends one.
+                    let output = raw_output(&update["rawOutput"])
+                        .unwrap_or_else(|| tool_content(&update["content"]));
                     if matches!(status, "completed" | "failed") && !output.is_empty() {
                         flush(request, turn, &mut events);
                         let kind = if status == "failed" {

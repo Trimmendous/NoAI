@@ -166,7 +166,7 @@ impl Harness for Ollama {
     fn stderr_notice(&self, _request: &RunRequest, line: &str) -> Option<String> {
         let lower = line.to_ascii_lowercase();
         (lower.contains("couldn't connect") || lower.contains("connection refused") || lower.contains("curl: (7)"))
-            .then(|| format!("The Ollama server isn't answering at {}. Start it with `ollama serve` (or `brew services start ollama`, or open the Ollama app), then try again.", base_url()))
+            .then(|| format!("The Ollama server isn't answering at {}. Start it with `ollama serve` or open the Ollama app, then try again.", base_url()))
     }
 
     fn models(&self) -> BoxFuture<Vec<HarnessModel>> {
@@ -201,7 +201,7 @@ impl Harness for Ollama {
                     summary: format!("Noai talks to the Ollama server at {url}. Start it and keep it running while Ollama jobs and chats run. Set OLLAMA_HOST before starting Noai to use another address."),
                     steps: vec![
                         SetupStep::run("Start the server in a terminal (or open the Ollama app).", "ollama serve"),
-                        SetupStep::run("Or, with Homebrew, keep it running in the background.", "brew services start ollama"),
+                        SetupStep::link("Get Ollama for your operating system.", "https://ollama.com/download"),
                         SetupStep::say("Come back here and press Check again."),
                     ],
                 });
@@ -270,7 +270,7 @@ impl Harness for Ollama {
                 "Noai uses http://127.0.0.1:11434, or OLLAMA_HOST when it is set for Noai. Without a chosen model, a run uses the model you pulled most recently.",
                 vec![
                     SetupStep::run("Start the server if it isn't running.", "ollama serve"),
-                    SetupStep::say("To use another server, set OLLAMA_HOST (for example 192.168.1.5:11434) before starting Noai, then reinstall the background service so it picks it up."),
+                    SetupStep::say("To use another server, set OLLAMA_HOST (for example 192.168.1.5:11434) before starting Noai, then restart Noai and any background service using the same environment."),
                 ],
             ),
             AccountSection::new(

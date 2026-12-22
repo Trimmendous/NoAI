@@ -26,6 +26,74 @@ export function pluginThemes() {
   try { return JSON.parse(globalThis.localStorage?.getItem(PLUGIN_THEMES_KEY) || '{}') || {}; } catch { return {}; }
 }
 let appliedVars = [];
+let statusVars = [], statusKey = '';
+
+// ---- Status colours a theme can't spoil ----------------------------------
+// Green, red, amber and blue mean success, problems, waiting and running in
+// every theme. A plugin theme (a red or green flag, say) tints the panels, so
+// each status colour keeps its hue but is lightened or darkened until it reads
+// on them.
+const STATUS_COLOURS = ['--success', '--error', '--warning', '--info'];
+
+/** "#rgb", "#rrggbb", "rgb()" or "rgba()" → [r, g, b, a]; null otherwise. */
+export function parseColour(value) {
+  const text = String(value || '').trim();
+  let match = text.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (match) {
+    const hex = match[1].length === 3 ? [...match[1]].map(c => c + c).join('') : match[1];
+    return [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(1);
+  }
+  match = text.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i);
+  if (!match) return null;
+  const alpha = match[4] === undefined ? 1 : match[4].endsWith('%') ? parseFloat(match[4]) / 100 : parseFloat(match[4]);
+  return [+match[1], +match[2], +match[3], Math.max(0, Math.min(1, alpha))];
+}
+const over = (top, bottom) => top.slice(0, 3).map((v, i) => v * top[3] + bottom[i] * (1 - top[3])).concat(1);
+const toHex = rgb => `#${rgb.slice(0, 3).map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`;
+function luminance(rgb) {
+  const [r, g, b] = rgb.slice(0, 3).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+export function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * Status colours readable on a theme's panels. `colours` maps each status
+ * variable to its colour; `surface` and `canvas` are the theme's (often
+ * see-through) panel and page colours. Returns only the ones that changed.
+ */
+export function readableStatus(colours, { surface, canvas, dark }) {
+  const base = dark ? [0, 0, 0, 1] : [255, 255, 255, 1];
+  const page = canvas ? over(canvas, base) : base;
+  const panel = surface ? over(surface, page) : page;
+  const target = dark ? [255, 255, 255, 1] : [0, 0, 0, 1];
+  const out = {};
+  for (const [name, value] of Object.entries(colours)) {
+    const start = parseColour(value);
+    if (!start) continue;
+    let colour = over(start, panel);
+    let steps = 0;
+    // 4.5:1 on panels and on the page behind them, as for body text.
+    while ((contrast(colour, panel) < 4.5 || contrast(colour, page) < 4.5) && steps < 14) {
+      colour = colour.slice(0, 3).map((v, i) => v + (target[i] - v) * 0.1).concat(1);
+      steps += 1;
+    }
+    if (steps) out[name] = toHex(colour);
+  }
+  return out;
+}
+
+function guardStatus(root, dark) {
+  const style = globalThis.getComputedStyle?.(root);
+  if (!style) return;
+  const read = name => style.getPropertyValue(name).trim();
+  const fixed = readableStatus(Object.fromEntries(STATUS_COLOURS.map(name => [name, read(name)])), {
+    surface: parseColour(read('--surface')), canvas: parseColour(read('--canvas')), dark,
+  });
+  for (const [name, value] of Object.entries(fixed)) { root.style.setProperty(name, value); statusVars.push(name); }
+}
 const SAFE_BACKGROUND = /^(noaiplugin:\/\/localhost|http:\/\/noaiplugin\.localhost)\/[a-z0-9-]{1,40}\/[\w./-]{1,200}$/;
 
 function storedAppearance() {
@@ -63,6 +131,14 @@ export function applyTheme(preferences = {}) {
       appliedVars.push('--theme-backdrop', '--theme-backdrop-opacity');
       root.dataset.backdrop = 'on';
     } else delete root.dataset.backdrop;
+    // Re-checked when the theme or colour-vision mode changes.
+    const key = plugin ? `${theme}|${dark}|${root.dataset.vision || ''}|${JSON.stringify(plugin.colors)}` : '';
+    if (key !== statusKey) {
+      for (const name of statusVars) root.style?.removeProperty?.(name);
+      statusVars = [];
+      statusKey = key;
+      if (plugin) guardStatus(root, dark);
+    }
     root.dataset.themePreference = theme;
     root.dataset.palette = palette;
   }

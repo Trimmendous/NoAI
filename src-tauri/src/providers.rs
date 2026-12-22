@@ -118,6 +118,8 @@ pub struct SetupStep {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 impl SetupStep {
@@ -125,12 +127,17 @@ impl SetupStep {
         Self {
             text: text.into(),
             command: None,
+            url: None,
         }
+    }
+    pub fn link(text: &str, url: &str) -> Self {
+        Self { url: Some(url.into()), ..Self::say(text) }
     }
     pub fn run(text: &str, command: &str) -> Self {
         Self {
             text: text.into(),
             command: Some(command.into()),
+            url: None,
         }
     }
 }
@@ -162,13 +169,98 @@ pub fn account_fingerprint(harness: &str) -> Option<String> {
 }
 
 /// Reads the current signed-in identity. Nothing from a credential store is opened by Noai.
+///
+/// Many agents can only tell who is signed in by asking their service, so with
+/// no internet the answer is `None`. Then the last identity seen for that agent
+/// stands in, so a job that failed for want of a connection can still wait and
+/// retry. A different account still reads as a mismatch; a signed-out one makes
+/// the retry fail and ask for you.
 pub async fn refresh_account_fingerprint(harness: &str) -> Option<String> {
     let identity = match crate::harness::get(harness) {
         Some(agent) => agent.identity().await,
         None => None,
     };
+    let identity = match identity {
+        Some(identity) => {
+            known_identities::remember(harness, &identity);
+            Some(identity)
+        }
+        None => known_identities::last(harness),
+    };
     cache_identity(harness, identity.clone());
     identity
+}
+
+/// The last identity read for each agent, in `<data dir>/known-accounts.json`
+/// (readable by you only), so it survives restarting Noai while offline.
+mod known_identities {
+    use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    fn path() -> Option<PathBuf> {
+        // Tests never touch the real data folder.
+        if cfg!(test) && std::env::var_os("NOAI_DATA_DIR").is_none() {
+            return None;
+        }
+        crate::platform::app_data_dir()
+            .ok()
+            .map(|dir| dir.join("known-accounts.json"))
+    }
+
+    fn read(path: &std::path::Path) -> HashMap<String, String> {
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn last(harness: &str) -> Option<String> {
+        let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        read(&path()?).remove(harness)
+    }
+
+    pub fn remember(harness: &str, identity: &str) {
+        let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(path) = path() else { return };
+        let mut known = read(&path);
+        if known.get(harness).map(String::as_str) == Some(identity) {
+            return;
+        }
+        known.insert(harness.to_owned(), identity.to_owned());
+        let Ok(bytes) = serde_json::to_vec_pretty(&known) else {
+            return;
+        };
+        let Some(parent) = path.parent() else { return };
+        let _ = std::fs::create_dir_all(parent);
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        crate::platform::restrict_new_file(&mut options);
+        let written = options
+            .open(&temp)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, &bytes));
+        if written.is_ok() {
+            let _ = std::fs::rename(&temp, &path);
+        } else {
+            let _ = std::fs::remove_file(&temp);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn the_last_identity_survives_and_follows_account_changes() {
+            let dir = std::env::temp_dir().join(format!("noai-known-{}", uuid::Uuid::new_v4()));
+            let path = dir.join("known-accounts.json");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, r#"{"codex":"a@example.com"}"#).unwrap();
+            let mut known = super::read(&path);
+            assert_eq!(known.remove("codex").as_deref(), Some("a@example.com"));
+            assert!(super::read(&dir.join("missing.json")).is_empty());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
 }
 
 pub(crate) fn unavailable(

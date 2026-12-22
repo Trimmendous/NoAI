@@ -249,10 +249,15 @@ pub async fn install_update(asset_id: u64) -> Result<String, String> {
 }
 
 /// A desktop notification from the app (a chat finished while you were away).
+/// Clicking it opens `target` (e.g. `chat:<id>`) in the main window.
 #[tauri::command]
-pub fn notify_user(title: String, body: String) {
+pub fn notify_user(title: String, body: String, target: Option<String>) {
     let clip = |text: String, max: usize| text.chars().take(max).collect::<String>();
-    crate::platform::notify(&clip(title, 120), &clip(body, 300));
+    crate::platform::notify_to(
+        &clip(title, 120),
+        &clip(body, 300),
+        &target.unwrap_or_default(),
+    );
 }
 
 #[cfg(test)]

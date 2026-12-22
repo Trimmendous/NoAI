@@ -1,0 +1,70 @@
+// Bypassing permissions mid-reply: switching it on approves what the agent is
+// asking and everything after; off makes it ask again. Continue runs the chat
+// again without a new message. All IPC is synthetic.
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser = await chromium.launch({ headless: true, executablePath: process.env.NOAI_CHROMIUM || undefined });
+const output = process.env.NOAI_SCREENSHOTS || '/tmp/noai-dangerous';
+await mkdir(output, { recursive: true });
+const url = process.env.NOAI_PREVIEW || 'http://127.0.0.1:1420';
+function fixture() {
+  const now = new Date().toISOString();
+  window.calls = []; window.listeners = {};
+  window.__TAURI__ = {
+    event: { listen: async (name, cb) => { (window.listeners[name] ||= []).push(cb); return () => {}; }, emitTo: async () => {} },
+    core: { invoke: async (command, args) => {
+      window.calls.push({ command, args });
+      switch (command) {
+        case 'get_tour': return { seen: true };
+        case 'load_workspace': return { conversations: [{ id: 'c1', title: 'Fix the login bug', harness: 'claude', projectPath: '/tmp', resumeId: 'sess-1', messages: [{ id: 'm0', role: 'user', content: 'hi' }, { id: 'm1', role: 'assistant', content: 'hello', status: 'done' }], updatedAt: now, createdAt: now }], activeConversationId: 'c1', preferences: { askApprovals: true } };
+        case 'runtime_status': return { platform: 'macos', harnesses: [{ id: 'claude', label: 'Claude Code', installed: true, approvals: true, permissions: [{ id: 'provider-default', label: 'Existing CLI settings' }] }] };
+        case 'ensure_project': return '/tmp';
+        case 'list_local_sessions': return { sessions: [] };
+        case 'get_activity_metrics': return { records: [] };
+        case 'start_run': case 'respond_approval': case 'save_workspace': return null;
+        default: return [];
+      }
+    } },
+  };
+}
+const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+const errors = []; page.on('pageerror', e => errors.push(e.message));
+await page.addInitScript(fixture);
+await page.goto(url);
+await page.locator('#app:not([inert])').waitFor({ timeout: 15000 });
+await page.locator('[data-view="chat"]').first().evaluate(n => n.click());
+// Continue runs again without a new message.
+await page.locator('#continue-button').waitFor();
+await page.locator('#continue-button').click();
+const start = await page.waitForFunction(() => window.calls.find(c => c.command === 'start_run')?.args);
+const run = await start.jsonValue();
+const request = run.request || run;
+assert.equal(request.prompt, 'Continue where you left off.');
+assert.equal(request.resumeId, 'sess-1');
+assert.equal(request.interactive, true);
+assert.equal(await page.locator('#continue-button').isHidden(), true, 'hidden while running');
+// The agent asks; then you switch to bypassing permissions mid-reply.
+const emit = event => page.evaluate(event => window.listeners['noai:run'].forEach(cb => cb({ payload: event })), event);
+await emit({ runId: request.runId, conversationId: 'c1', eventId: 1, type: 'approval', approval: { requestId: 7, title: 'Run rm -rf build', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Deny', kind: 'reject_once' }] } });
+await page.getByText('Run rm -rf build').first().waitFor();
+await page.screenshot({ path: `${output}/dangerous-1-asking.png` });
+await page.locator('#chat-bypass-permissions').check();
+await page.waitForFunction(() => window.calls.some(c => c.command === 'respond_approval'));
+const answer = await page.evaluate(() => window.calls.find(c => c.command === 'respond_approval').args);
+assert.deepEqual([answer.requestId, answer.optionId], [7, 'allow']);
+// Later questions in the same reply are approved straight away.
+await emit({ runId: request.runId, conversationId: 'c1', eventId: 2, type: 'approval', approval: { requestId: 8, title: 'Edit config.ts', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Deny', kind: 'reject_once' }] } });
+await page.waitForFunction(() => window.calls.filter(c => c.command === 'respond_approval').length === 2);
+await page.screenshot({ path: `${output}/dangerous-2-on.png` });
+// Off again: the next question waits for you.
+await page.locator('#chat-bypass-permissions').uncheck();
+await emit({ runId: request.runId, conversationId: 'c1', eventId: 3, type: 'approval', approval: { requestId: 9, title: 'Push to main', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Deny', kind: 'reject_once' }] } });
+await page.getByText('Push to main').first().waitFor();
+await page.waitForTimeout(300);
+assert.equal(await page.evaluate(() => window.calls.filter(c => c.command === 'respond_approval').length), 2);
+await page.screenshot({ path: `${output}/dangerous-3-off.png` });
+assert.deepEqual(errors, []);
+console.log(`Bypass-mode browser check passed. Screenshots in ${output}`);
+await browser.close();

@@ -14,6 +14,34 @@ const url = process.env.NOAI_TEST_URL || 'http://127.0.0.1:1420';
 await mkdir('/tmp/noai-check', { recursive: true });
 try {
   await page.goto(url);
+  // Sticky dates must hand off without stacking, even when scrolling backwards.
+  assert.equal(await page.evaluate(async () => {
+    const { createMessageRenderer } = await import('/js/components/messages.js');
+    const pane = document.createElement('div');
+    pane.className = 'messages';
+    Object.assign(pane.style, { position: 'fixed', inset: '0', width: '360px', height: '240px' });
+    document.body.append(pane);
+    try {
+      const render = createMessageRenderer(pane);
+      const messages = [3, 1, 0].flatMap(days => {
+        const date = new Date();
+        date.setDate(date.getDate() - days);
+        return Array.from({ length: 6 }, (_, i) => ({
+          id: days + '-' + i, role: 'user', content: 'Test', createdAt: date.toISOString(),
+        }));
+      });
+      render({ id: 'dates', messages });
+      const labels = [...pane.querySelectorAll('.message-day-label')];
+      if (labels.length !== 3 || labels[2].textContent !== 'Today') return false;
+      for (let pos = pane.scrollHeight; pos >= 0; pos -= 8) {
+        pane.scrollTop = pos;
+        const rects = labels.map(label => label.getBoundingClientRect());
+        if (rects.some((rect, i) => i && rect.top < rects[i - 1].bottom)) return false;
+      }
+      return true;
+    } finally { pane.remove(); }
+  }), true, 'chat date labels overlap');
+
   await page.locator('button[data-view="chat"]').click();
   await page.waitForFunction(() => document.body.dataset.runtime === 'preview');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
@@ -135,7 +163,8 @@ try {
   await queueLabel.filter({ hasText: 'Waiting for fixture capacity.' }).waitFor();
   await chat.evaluate(() => window.testEmit({ ...window.testRequests[0], type: 'admitted' }));
   await queueLabel.filter({ hasText: 'Starting' }).waitFor();
-  assert.equal(await chat.locator('#chat-bypass-permissions').isDisabled(), true);
+  // Bypassing permissions can be switched mid-reply (test/browser/dangerous.mjs covers what it does).
+  assert.equal(await chat.locator('#chat-bypass-permissions').isDisabled(), false);
   await chat.evaluate(() => {
     const req = window.testRequests[0];
     window.testEmit({ ...req, type: 'session', resumeId: 'native-session-1', model: 'fixture-model' });

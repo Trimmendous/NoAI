@@ -131,6 +131,11 @@ pub trait Harness: Send + Sync {
     fn uses_local_server(&self) -> bool {
         false
     }
+    /// Whether the session a run reports exists before the agent's first reply.
+    /// When it doesn't, a run that failed to connect is retried without it.
+    fn saves_session_before_reply(&self) -> bool {
+        true
+    }
     /// Command looked up on PATH, in common install folders and via the login shell.
     fn executable(&self) -> &'static str {
         self.id()
@@ -237,6 +242,13 @@ pub trait Harness: Send + Sync {
     /// Latest reset of an exhausted usage window, when the CLI reports one.
     fn exhausted_reset(&self, _now: u64) -> BoxFuture<Option<u64>> {
         Box::pin(async { None })
+    }
+    /// The usage windows that limit a job on `model`, for agents whose `usage`
+    /// reports several providers' windows at once (a full Anthropic limit says
+    /// nothing about a job on Ollama). `None`, the default: every window
+    /// `usage` reports limits this agent's jobs.
+    fn job_usage(&self, _model: Option<String>) -> Option<BoxFuture<ProviderUsageSnapshot>> {
+        None
     }
 
     fn history_roots(&self, _home: &Path) -> Vec<HistoryRoot> {

@@ -20,7 +20,7 @@ export function projectName(path) {
  * them), then the rest by project. Newest activity first within each. A
  * search matches titles, projects, groups and agents.
  */
-export function groupChats(conversations, { query = '', agentLabel = id => id, groups = [] } = {}) {
+export function groupChats(conversations, { query = '', agentLabel = id => id, groups = [], orders = {} } = {}) {
   const q = query.trim().toLowerCase();
   const updated = chat => Date.parse(chat.updatedAt || chat.createdAt || 0) || 0;
   const groupName = new Map(groups.map(group => [group.id, group.name]));
@@ -42,7 +42,35 @@ export function groupChats(conversations, { query = '', agentLabel = id => id, g
     if (!projects.has(key)) projects.set(key, { key, kind: 'project', name: projectName(chat.projectPath), chats: [] });
     projects.get(key).chats.push(chat);
   }
-  return [...sections, ...projects.values()];
+  sections.push(...projects.values());
+  for (const section of sections) {
+    const ids = orders[section.key];
+    if (!Array.isArray(ids)) continue;
+    // New chats appear above the saved order until they are placed.
+    const rank = new Map(ids.map((id, index) => [id, index]));
+    section.chats.sort((a, b) => (rank.get(a.id) ?? -1) - (rank.get(b.id) ?? -1));
+  }
+  return sections;
+}
+
+export function placeChat(ids, moving, anchor, after) {
+  if (anchor === moving) return ids;
+  const result = ids.filter(id => id !== moving);
+  const index = result.indexOf(anchor);
+  result.splice(index < 0 ? 0 : index + Number(after), 0, moving);
+  return result;
+}
+
+/** `placeChat` for several chats at once: they land together, in the order given. */
+export function placeChats(ids, moving, anchor, after) {
+  const set = new Set(moving);
+  const result = ids.filter(id => !set.has(id));
+  // Dropped on one of the chats being moved: they gather where it was.
+  const index = set.has(anchor)
+    ? ids.slice(0, ids.indexOf(anchor)).filter(id => !set.has(id)).length
+    : result.indexOf(anchor) < 0 ? 0 : result.indexOf(anchor) + Number(after);
+  result.splice(index, 0, ...moving);
+  return result;
 }
 
 /** A new chat group's id. */

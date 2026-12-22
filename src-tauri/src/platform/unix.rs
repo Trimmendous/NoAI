@@ -45,6 +45,24 @@ pub fn kill_process_tree(pid: u32) {
     }
 }
 
+/// Deletes these paths a few seconds after Noai quits, from a process of its
+/// own, to catch anything written while the app closed. Callers pass only
+/// paths they have checked are Noai's.
+pub fn remove_after_exit(paths: &[PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", "sleep 3; rm -rf -- \"$@\"", "noai-erase"])
+        .args(paths)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    isolate_process_group(&mut command);
+    let _ = command.spawn();
+}
+
 /// New files holding agent output or job state are readable by the user only.
 pub fn restrict_new_file(options: &mut OpenOptions) {
     options.mode(0o600);

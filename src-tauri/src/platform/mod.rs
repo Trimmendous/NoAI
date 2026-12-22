@@ -11,8 +11,12 @@
 //! runs; `set_wake(at)` asks the OS to wake it for the next job. Waking needs
 //! a one-time admin approval on macOS and Linux (`enable_wake`).
 //!
-//! The local control socket (`control.rs`/`ipc.rs`) is still Unix-only; a named-pipe
-//! transport is required before the Windows build is usable.
+//! Local control uses a Unix socket or an owner-only Windows named pipe.
+
+#[cfg(windows)]
+pub mod pipes;
+
+pub mod observations;
 
 #[cfg(unix)]
 mod unix;
@@ -38,13 +42,27 @@ use unix as family;
 use windows as family;
 
 pub use family::{
-    file_identity, inherit_admission_slots, isolate_process_group, kill_process_tree, restrict_dir,
-    restrict_new_file, sync_parent_dir,
+    file_identity, inherit_admission_slots, isolate_process_group, kill_process_tree,
+    remove_after_exit, restrict_dir, restrict_new_file, sync_parent_dir,
 };
 pub use os::{
     boot_time, disable_wake, enable_spellcheck, enable_wake, installer_rank, keep_awake,
-    managed_by_service, open_installer, set_wake, start_user_service, wake_enabled, KeepAwake,
+    managed_by_service, open_installer, remove_user_service, set_wake, start_user_service,
+    wake_enabled, KeepAwake,
 };
+
+/// Whether this computer has any network to reach the internet with (a
+/// default route), asked of the OS without sending anything. `true` when the
+/// OS can't tell, so nothing is held back by mistake.
+pub fn has_network() -> bool {
+    os::has_network()
+}
+
+/// Files and folders Noai writes outside its data folder and ~/.noai, as
+/// (what it is, where), for Settings › Privacy.
+pub fn footprint() -> Vec<(&'static str, PathBuf)> {
+    home().map(|home| os::footprint(&home)).unwrap_or_default()
+}
 
 pub fn install_find_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
@@ -74,8 +92,11 @@ pub fn wake_status() -> WakeStatus {
 }
 
 /// Shows a system notification (Notification Center, notify-send, a Windows
-/// toast). Best effort: if the OS can't show it, nothing happens.
-pub fn notify(title: &str, body: &str) {
+/// toast). Best effort: if the OS can't show it, nothing happens. `target` is a route the app
+/// understands: `chat:<id>`, `job:<id>`, `jobs`, `accounts`, or empty for just
+/// opening Noai. Clicking only works where the OS reports it (macOS); elsewhere
+/// it behaves like `notify`.
+pub fn notify_to(title: &str, body: &str, target: &str) {
     let clean = |text: &str, max: usize| -> String {
         text.chars()
             .filter(|c| !c.is_control())
@@ -84,9 +105,31 @@ pub fn notify(title: &str, body: &str) {
             .trim()
             .to_owned()
     };
-    let (title, body) = (clean(title, 80), clean(body, 240));
+    let (title, body, target) = (clean(title, 80), clean(body, 240), clean(target, 200));
     if !title.is_empty() {
-        os::notify(&title, &body);
+        os::notify(&title, &body, &target);
+    }
+}
+
+type ClickHandler = Box<dyn Fn(String) + Send + Sync>;
+static CLICK_HANDLER: std::sync::OnceLock<ClickHandler> = std::sync::OnceLock::new();
+
+/// The desktop app opens the clicked page itself. The headless daemon has no
+/// handler: macOS only reports clicks to a process running an AppKit event
+/// loop, so its notifications are shown without waiting for one.
+pub fn on_notification_click(handler: impl Fn(String) + Send + Sync + 'static) {
+    let _ = CLICK_HANDLER.set(Box::new(handler));
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn wants_clicks() -> bool {
+    CLICK_HANDLER.get().is_some()
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn notification_clicked(target: String) {
+    if let Some(handler) = CLICK_HANDLER.get() {
+        handler(target);
     }
 }
 
@@ -138,6 +181,11 @@ pub fn home_dir() -> Result<PathBuf, String> {
     home().ok_or_else(|| "HOME is unavailable".into())
 }
 
+/// Choose a copyable example for the host's default terminal.
+pub fn shell_example<'a>(posix: &'a str, powershell: &'a str) -> &'a str {
+    if cfg!(windows) { powershell } else { posix }
+}
+
 /// Directories where coding-agent CLIs are commonly installed but which a GUI
 /// launch (Finder, Dock, desktop launcher, Start menu) often lacks on PATH.
 pub fn executable_dirs() -> Vec<PathBuf> {
@@ -147,6 +195,7 @@ pub fn executable_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![
         // Claude Code native installer, pipx, uv tool and many curl installers.
         home.join(".local/bin"),
+        home.join("google-cloud-sdk/bin"),
         // Legacy Claude Code local install.
         home.join(".claude/local"),
         home.join(".npm-global/bin"),
@@ -282,7 +331,7 @@ mod tests {
                 dir,
                 home.join("Library/Application Support/dev.noai.desktop")
             );
-        } else if cfg!(unix) {
+        } else {
             assert!(dir.ends_with("dev.noai.desktop"));
         }
     }

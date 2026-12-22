@@ -74,6 +74,18 @@ test('job permissions default to useful non-bypass modes and validate per harnes
   assert.throws(() => parse([...argv, '--harness', 'claude', '--permissions', 'workspace-write']), /must be one of/);
 });
 
+test('Pi and Oh My Pi jobs use their own modes; Pi always needs the automatic-approval opt-in', () => {
+  const argv = ['jobs', 'create', '--title', 'Pi', '--prompt', 'Build'];
+  assert.throws(() => parse([...argv, '--harness', 'pi']), /--allow-automatic-approval/);
+  const pi = parse([...argv, '--harness', 'pi', '--allow-automatic-approval', 'true', '--model', 'ollama/qwen3:0.6b-32k']).request.input;
+  assert.equal(pi.permissions, 'provider-default');
+  assert.equal(pi.model, 'ollama/qwen3:0.6b-32k');
+  assert.equal(parse([...argv, '--harness', 'pi', '--permissions', 'read-only', '--allow-automatic-approval', 'true']).request.input.permissions, 'read-only');
+  assert.equal(parse([...argv, '--harness', 'omp']).request.input.permissions, 'workspace-write');
+  assert.equal(parse([...argv, '--harness', 'omp', '--permissions', 'read-only']).request.input.permissions, 'read-only');
+  assert.throws(() => parse([...argv, '--harness', 'omp', '--permissions', 'workspace-network']), /must be one of/);
+});
+
 test('rejects ambiguous prompts and bad schedule options', () => {
   assert.throws(() => parse(['jobs', 'create', '--title', 'X', '--prompt', 'A', '--prompt-file', 'b']), /exactly one/);
   assert.throws(() => parse(['jobs', 'create', '--title', 'X', '--prompt', 'A', '--every', '15s']), /at least 60/);
@@ -102,7 +114,11 @@ test('parses auto-resume updates and XDG socket location', () => {
     '/Users/test/Library/Application Support/dev.noai.desktop/control.sock');
 });
 
-test('works through a PATH symlink', () => {
+test('Windows resolves the control file from roaming app data', () => {
+  assert.equal(defaultSocketPath({APPDATA:'C:/Data'}, 'C:/User', 'win32'), 'C:\\Data\\dev.noai.desktop\\control.sock');
+});
+
+test('works through a PATH symlink', { skip: process.platform === 'win32' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'noai-cli-link-test-'));
   try {
     const link = path.join(dir, 'noai');
@@ -209,11 +225,12 @@ esac
 
 test('sends one JSON line to the local control socket', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'noai-cli-test-'));
-  const socketPath = path.join(dir, 'control.sock');
+  const socketPath = process.platform === 'win32' ? '\\\\.\\pipe\\noai-test-' + process.pid : path.join(dir, 'control.sock');
   const server = net.createServer({ allowHalfOpen: true }, socket => {
     let body = '';
-    socket.on('data', chunk => { body += chunk; });
-    socket.on('end', () => {
+    socket.on('data', chunk => {
+      body += chunk;
+      if (!body.endsWith('\n')) return;
       assert.deepEqual(JSON.parse(body), { command: 'list' });
       socket.end('{"ok":true,"data":[]}\n');
     });

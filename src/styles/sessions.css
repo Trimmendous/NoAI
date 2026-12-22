@@ -53,7 +53,7 @@
 .context-label { display: flex; align-items: center; gap: 8px; }
 .context-label strong, .session-tokens strong { color: var(--ink); font-weight: 600; }
 .context-meter { position: relative; display: block; width: 64px; height: 6px; overflow: hidden; border-radius: var(--radius-pill); background: var(--fill); }
-.context-meter > span { position: absolute; inset: 0 auto 0 0; border-radius: var(--radius-pill); background: var(--accent); }
+.context-meter > span { position: absolute; inset: 0 auto 0 0; border-radius: var(--radius-pill); background: var(--info); }
 .context-meter.is-high > span { background: var(--warning); }
 .session-none { color: var(--ink-muted); }
 .session-project { min-width: 110px; }

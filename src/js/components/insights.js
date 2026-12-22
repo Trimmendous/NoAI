@@ -15,6 +15,15 @@ import { getHarness } from '../core/catalog.js';
 
 const $ = selector => document.querySelector(selector);
 const DAY = 86400;
+export function localInputDate(date, offset = 0) {
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset);
+  return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
+}
+
+export function reportStart(metricStart, runs, agent) {
+  return runs.reduce((start, run) => (!agent || run.harness === agent) && run.startedAt > 0
+    ? Math.min(start, run.startedAt) : start, metricStart);
+}
 const PRESETS = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
 const compact = value => Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 const number = value => Math.round(value).toLocaleString();
@@ -186,9 +195,10 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
   function syncControls() {
     for (const input of document.querySelectorAll('input[name="insight-range"]')) input.checked = input.value === range;
     $('#insight-custom').hidden = range !== 'custom';
-    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const today = localInputDate(now);
     $('#insight-to').value = custom.to || today;
-    $('#insight-from').value = custom.from || new Date(Date.now() - 7 * DAY * 1000).toISOString().slice(0, 10);
+    $('#insight-from').value = custom.from || localInputDate(now, -7);
     $('#insight-scope').hidden = scope.kind === 'all';
     $('#insight-scope-label').textContent = scope.kind === 'session' ? `Session: ${scope.title}` : scope.kind === 'job' ? `Job: ${scope.title}` : '';
   }
@@ -235,7 +245,7 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
 
     const report = summarizeMetrics(rows, { harness: agent, range: range === 'custom' ? 'all' : range, from: range === 'custom' ? from : null }, to);
     const inFrame = report.rows;
-    const start = from ?? report.from;
+    const start = from ?? reportStart(report.from, runs, agent);
     const runsInFrame = runs.filter(run => run.startedAt >= start && run.startedAt <= to && (!agent || run.harness === agent));
     const outcomes = outcomeTotals(report.outcomes);
     const activeDays = new Set(inFrame.map(row => new Date(row.at * 1000).toDateString()));

@@ -16,6 +16,7 @@ pub fn extra_executable_dirs(home: &Path) -> Vec<PathBuf> {
     vec![
         PathBuf::from("/usr/local/bin"),
         PathBuf::from("/usr/bin"),
+        PathBuf::from("/usr/lib/google-cloud-sdk/bin"),
         home.join(".local/share/pnpm"),
         PathBuf::from("/home/linuxbrew/.linuxbrew/bin"),
         home.join(".linuxbrew/bin"),
@@ -37,6 +38,36 @@ pub fn start_user_service() {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// Stops and disables the systemd user service. Its unit file is removed
+/// with the rest of `footprint`.
+pub fn remove_user_service() {
+    let _ = Command::new("systemctl")
+        .args(["--user", "disable", "--now", "noai.service"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// What Noai leaves on Linux besides its data folder and ~/.noai.
+pub fn footprint(home: &Path) -> Vec<(&'static str, PathBuf)> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".cache"));
+    vec![
+        (
+            "Background service",
+            config.join("systemd/user/noai.service"),
+        ),
+        ("Caches", cache.join("dev.noai.desktop")),
+    ]
 }
 
 /// systemd sets INVOCATION_ID for every unit it starts.
@@ -218,13 +249,36 @@ pub fn open_installer(path: &Path) -> std::io::Result<()> {
 pub fn enable_spellcheck() {}
 
 /// The desktop's notification service, through notify-send (libnotify).
-pub fn notify(title: &str, body: &str) {
+pub fn notify(title: &str, body: &str, _target: &str) {
     let _ = Command::new("notify-send")
         .args(["--app-name=Noai", title, body])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+/// A default route in /proc/net/route or /proc/net/ipv6_route.
+pub fn has_network() -> bool {
+    let v4 = std::fs::read_to_string("/proc/net/route");
+    let v6 = std::fs::read_to_string("/proc/net/ipv6_route");
+    if v4.is_err() && v6.is_err() {
+        return true;
+    }
+    let v4_default = v4.is_ok_and(|text| {
+        text.lines()
+            .skip(1)
+            .any(|line| line.split_whitespace().nth(1) == Some("00000000"))
+    });
+    let v6_default = v6.is_ok_and(|text| {
+        text.lines().any(|line| {
+            let mut fields = line.split_whitespace();
+            fields.next() == Some("00000000000000000000000000000000")
+                && fields.next() == Some("00")
+                && !line.ends_with(" lo")
+        })
+    });
+    v4_default || v6_default
 }
 
 /// When the computer last started (Unix seconds), from `btime` in /proc/stat.

@@ -1,5 +1,4 @@
 //! Windows: %APPDATA% data, taskkill process trees, npm/winget locations.
-//! Not yet built in CI; the control socket still needs a named-pipe transport.
 use std::{
     fs::{self, OpenOptions},
     path::{Path, PathBuf},
@@ -24,6 +23,9 @@ pub fn extra_executable_dirs(home: &Path) -> Vec<PathBuf> {
         appdata.join("npm"),
         local.join("Microsoft/WinGet/Links"),
         local.join("Programs/claude"),
+        local.join("Programs/Ollama"),
+        local.join("Google/Cloud SDK/google-cloud-sdk/bin"),
+        local.join("Volta/bin"),
         local.join("pnpm"),
         home.join("scoop/shims"),
     ]
@@ -48,6 +50,9 @@ pub fn login_shell_lookup(_name: &str) -> Option<PathBuf> {
 pub fn inherit_admission_slots(_command: &mut Command, _slots: &[std::fs::File]) {}
 
 pub fn isolate_process_group(_command: &mut Command) {}
+
+/// Not done on Windows yet: whatever the window writes as it closes stays.
+pub fn remove_after_exit(_paths: &[PathBuf]) {}
 
 pub fn kill_process_tree(pid: u32) {
     let _ = Command::new("taskkill")
@@ -255,7 +260,7 @@ pub fn open_installer(path: &Path) -> std::io::Result<()> {
 pub fn enable_spellcheck() {}
 
 /// A Windows toast, shown through PowerShell's registered app identity.
-pub fn notify(title: &str, body: &str) {
+pub fn notify(title: &str, body: &str, _target: &str) {
     let xml = |text: &str| {
         text.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -287,8 +292,51 @@ pub fn notify(title: &str, body: &str) {
         .spawn();
 }
 
+/// Remove only Noai's per-user startup entry during an explicit data erase.
+pub fn remove_user_service() {
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let _ = Command::new(PathBuf::from(root).join("System32/reg.exe"))
+            .args([
+                "delete",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "dev.noai.daemon",
+                "/f",
+            ])
+            .output();
+    }
+}
+
+/// What Noai leaves on Windows besides its data folder and ~/.noai: the
+/// WebView2 profile.
+pub fn footprint(_home: &Path) -> Vec<(&'static str, PathBuf)> {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .map(|dir| {
+            vec![(
+                "Window storage (WebView2)",
+                PathBuf::from(dir).join("dev.noai.desktop"),
+            )]
+        })
+        .unwrap_or_default()
+}
+
+/// Not checked on Windows yet.
+pub fn has_network() -> bool {
+    true
+}
+
 /// When the computer last started. Not read on Windows yet, so an interrupted
 /// run is described without telling a restart from Noai stopping.
 pub fn boot_time() -> Option<u64> {
     None
+}
+
+#[test]
+fn discovers_windows_cli_locations_and_shims() {
+    let dirs = extra_executable_dirs(Path::new(r"C:\Users\example"));
+    for suffix in ["Programs/Ollama", "Google/Cloud SDK/google-cloud-sdk/bin", "npm", "Microsoft/WinGet/Links"] {
+        assert!(dirs.iter().any(|dir| dir.ends_with(suffix)));
+    }
+    assert_eq!(executable_names("gcloud"), ["gcloud.exe", "gcloud.cmd", "gcloud.bat"]);
 }

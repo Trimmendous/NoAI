@@ -1,7 +1,7 @@
 // The first-run tour (styles/tour.css): a page at a time through the real app,
 // filled with sample data, with a big arrow at what to look at and the guide
 // text in the middle. Skip ends it at any step, the dots jump between steps,
-// and Settings › Appearance › Replay tour starts it again.
+// and Help › Take the tour starts it again.
 import { element } from './dom.js';
 
 export const TOUR_STEPS = [
@@ -16,7 +16,7 @@ export const TOUR_STEPS = [
   { id: 'sessions', view: 'sessions', target: '#sessions-body', scroll: true, title: 'Sessions', body: 'Every conversation with your agents, in Noai or in their own apps. Search, filter and scroll through them.' },
   { id: 'digest', view: 'digest', target: '#view-digest .page-heading', title: 'A daily digest', body: 'Each morning an agent can sum up what happened yesterday: what changed, what ran and what needs you.' },
   { id: 'accounts', view: 'accounts', target: '#account-list .account-panel', fallback: '#account-list', title: 'Accounts and limits', body: 'Each agent gets a card like this one: your plan, how much of each limit is left and when it resets. Every agent you install shows up here.' },
-  { id: 'replay', view: 'settings', section: 'appearance', target: '#tour-replay', title: 'Replay any time', body: 'This tour won’t open by itself again. Find it here in Settings › Appearance whenever you want a refresher.' },
+  { id: 'replay', view: 'help', target: '#tour-replay', title: 'Replay any time', body: 'This tour won’t open by itself again. Take it again from Help whenever you want a refresher.' },
   { id: 'done', title: 'You’re all set', body: 'Your own data is back. Start with a chat, or set up your first job.' },
 ];
 

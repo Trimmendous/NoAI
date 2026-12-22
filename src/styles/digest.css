@@ -77,3 +77,17 @@ input.digest-token-select[type='time'] { width: auto; font-variant-numeric: tabu
 .digest-facts-note { margin: 8px 2px 0; color: var(--ink-muted); font-size: 11.5px; }
 .digest-now-note { margin: 0; color: var(--ink-soft); font-size: 14px; }
 @media (max-width: 860px) { .digest-facts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .digest-pinned { margin-inline: -16px; padding-inline: 16px; } }
+.digest-day-tile.is-gap {
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed var(--line);
+  color: var(--ink-muted);
+  cursor: default;
+}
+.digest-day-tile.is-gap small:last-child { font-size: 9px; text-transform: none; }
+
+.digest-day-tile.is-partial .digest-partial-label { color: var(--warning); text-transform: none; }
+.digest-day-tile.is-partial.is-selected .digest-partial-label { color: inherit; }
+.digest-partial { border-left: 3px solid var(--warning); padding: 4px 14px; overflow-wrap: anywhere; }
+.digest-partial h3, .digest-partial p { margin: 0 0 6px; }
+.digest-partial .digest-reason { color: var(--ink-muted); white-space: pre-wrap; }

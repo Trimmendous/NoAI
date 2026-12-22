@@ -90,8 +90,8 @@ try {
     await page.waitForTimeout(900);
     assert.equal(await tour.count(), 0);
 
-    // Replay from Settings, then Skip (and Escape) end it at once and save "skipped".
-    await page.locator('[data-view="settings"]').first().evaluate(node => node.click());
+    // Replay from Help, then Skip (and Escape) end it at once and save "skipped".
+    await page.locator('#header-help').evaluate(node => node.click());
     await page.locator('#tour-replay').click();
     await tour.waitFor();
     await page.locator('.tour-next').click();
@@ -99,7 +99,7 @@ try {
     await page.locator('.tour-skip').click();
     await tour.waitFor({ state: 'detached' });
     assert.deepEqual(await page.evaluate(() => window.tourCalls.at(-1)), { outcome: 'skipped', step: 2 });
-    assert.equal(await page.locator('#view-settings').isVisible(), true, 'returns to where it was replayed from');
+    assert.equal(await page.locator('#view-help').isVisible(), true, 'returns to where it was replayed from');
     await page.locator('#tour-replay').click();
     await tour.waitFor();
     await page.keyboard.press('Escape');

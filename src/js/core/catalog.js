@@ -19,6 +19,8 @@ export function setHarnesses(list = []) {
     permissions: Object.freeze(Array.isArray(item.permissions) && item.permissions.length ? item.permissions.filter(mode => mode && typeof mode.id === 'string') : FALLBACK_PERMISSIONS),
     // Whether chats can ask you to approve this agent's actions.
     approvals: item.approvals === true,
+    // Runs on this computer (Ollama), so it works offline.
+    local: item.local === true,
     unattendedAutoApproves: item.unattendedAutoApproves === true,
     bypassDescription: typeof item.bypassDescription === 'string' && item.bypassDescription ? item.bypassDescription : `Skip ${item.label || item.id} permission checks.`,
   })));
@@ -35,6 +37,19 @@ export function preferredHarness(detected = [], current = '') {
   const usable = HARNESSES.filter(item => item.available);
   if (current && installed.has(current)) return current;
   return usable.find(item => installed.has(item.id))?.id || (current && usable.some(item => item.id === current) ? current : usable[0]?.id || '');
+}
+
+/**
+ * Agents to offer in a picker: the ones installed on this computer, plus
+ * `keep` (what a chat or job already uses) even if it's gone, so it still
+ * shows. Before agents are detected (or in the browser preview), all of them.
+ */
+export function pickableHarnesses(detected = [], keep = []) {
+  const usable = HARNESSES.filter(item => item.available);
+  if (!detected.length) return usable;
+  const installed = new Set(detected.filter(item => item.installed).map(item => item.id));
+  const kept = new Set([keep].flat().filter(Boolean));
+  return usable.filter(item => installed.has(item.id) || kept.has(item.id));
 }
 
 export function harnessOptionLabel(harness, detected = []) {

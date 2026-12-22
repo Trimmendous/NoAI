@@ -163,7 +163,7 @@ impl Harness for Copilot {
                 "Copilot jobs stop with a sign-in error until you sign in again.",
                 vec![
                     SetupStep::run("Start Copilot CLI and type /logout.", "copilot"),
-                    SetupStep::say("Using a token? Also remove COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN from your shell profile."),
+                    SetupStep::say("Using a token? Also remove COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN from your user environment."),
                 ],
             ),
         ]

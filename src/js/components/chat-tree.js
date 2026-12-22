@@ -1,23 +1,29 @@
 // Chat → the chat tree beside the conversation: Pinned chats, your own groups,
 // then the rest by project. Each chat shows its state, agent, what it's doing
 // now and live sub-agents; "⇠ from …" marks hand-offs. Pin a chat or file it
-// in a group from its 📌 / ⋯ buttons or by dragging it onto a group. Folds to
-// a slim rail.
+// in a group from its 📌 / ⋯ buttons or by dragging it onto a group; ⋯ also
+// renames or deletes it. ⌘/Ctrl-click and Shift-click select several chats:
+// a bar then moves, pins or deletes them all, and dragging one drags them all.
+// Folds to a slim rail.
 import { element } from './dom.js';
 import { agentTile, relativeTime } from './ui.js';
 import { workingLabel } from './messages.js';
-import { groupChats, liveSubagents } from '../core/chat-tree.js';
+import { groupChats, liveSubagents, placeChats, isAutomaticWorkspace } from '../core/chat-tree.js';
 
 const FOLD_KEY = 'noai.chatTree';
 const DRAG_TYPE = 'application/x-noai-chat';
 
 export function initChatTree(container, {
   conversations, activeId, stateOf, runningMessage, agentLabel, open, newChat, onToggle = () => {},
-  groups = () => [], onPin = () => {}, onMove = () => {}, onCreateGroup = () => null, onRenameGroup = () => {}, onDeleteGroup = () => {}, onRenameChat = () => {},
+  groups = () => [], onPin = () => {}, onMove = () => {}, onCreateGroup = () => null, onRenameGroup = () => {}, onDeleteGroup = () => {}, onRenameChat = () => {}, onDeleteChat = null, onDeleteChats = null,
 }) {
   let prefs = { hidden: false, folded: [] };
   try { prefs = { ...prefs, ...JSON.parse(localStorage.getItem(FOLD_KEY) || '{}') }; } catch { /* defaults */ }
   const save = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify(prefs)); } catch { /* not kept */ } };
+  let dragging = null; // the chats being dragged (several when they're selected)
+  // Chats picked with ⌘/Ctrl-click or Shift-click; `anchor` is where a Shift range starts.
+  let selected = new Set(), anchor = null;
+  let marker = null;
   let query = '';
   // Naming a group in place: the tree doesn't redraw underneath the text field.
   let naming = null; // { groupId | null (new), chatId? } or { renameChat: chatId }
@@ -42,7 +48,15 @@ export function initChatTree(container, {
   search.addEventListener('input', () => { query = search.value; draw(); });
   const list = element('nav', 'chat-tree-list');
   list.setAttribute('aria-label', 'Chats');
-  container.replaceChildren(head, search, list);
+  // The bar for selected chats: count, Move, Pin, Delete, Clear.
+  const bar = element('div', 'chat-tree-selection');
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Selected chats');
+  bar.hidden = true;
+  container.replaceChildren(head, search, bar, list);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && selected.size && !document.querySelector('dialog[open]') && !menu) clearSelection();
+  });
 
   function setHidden(hidden) {
     prefs.hidden = hidden; save();
@@ -74,6 +88,7 @@ export function initChatTree(container, {
       if (item.heading) { menu.append(element('div', 'chat-tree-menu-heading', item.heading)); continue; }
       const button = element('button', `chat-tree-menu-item${item.danger ? ' is-danger' : ''}${item.checked ? ' is-checked' : ''}`, item.label);
       button.type = 'button'; button.setAttribute('role', 'menuitem');
+      if (item.disabled) { button.disabled = true; if (item.hint) button.title = item.hint; }
       button.addEventListener('click', () => { closeMenu(); item.run(); });
       menu.append(button);
     }
@@ -85,17 +100,77 @@ export function initChatTree(container, {
     menu.querySelector('button')?.focus();
   }
   function chatMenu(anchor, chat) {
+    if (selected.size > 1 && selected.has(chat.id)) { bulkMenu(anchor); return; }
     const own = groups();
     openMenu(anchor, [
       { label: 'Rename…', run: () => startRenameChat(chat.id) },
+      { label: 'Select', run: () => toggleSelect(chat.id) },
       { label: chat.pinned ? 'Unpin' : 'Pin to the top', run: () => onPin(chat.id, !chat.pinned) },
       '-',
       { heading: 'Move to group' },
       ...own.map(group => ({ label: group.name, checked: chat.groupId === group.id, run: () => onMove(chat.id, group.id) })),
-      { label: 'New group…', run: () => startNaming(null, chat.id) },
+      { label: 'New group…', run: () => startNaming(null, [chat.id]) },
       ...(chat.groupId && own.some(group => group.id === chat.groupId) ? [{ label: 'Remove from group', run: () => onMove(chat.id, null) }] : []),
+      ...(onDeleteChat ? ['-', { label: 'Delete chat…', danger: true, disabled: !!stateOf(chat.id), hint: 'Stop the chat before deleting it', run: () => onDeleteChat(chat.id) }] : []),
     ]);
   }
+  // ---- Several chats at once ----
+  const chosen = () => order().filter(id => selected.has(id)).map(id => conversations().find(chat => chat.id === id)).filter(Boolean);
+  // Chats as they're shown, top to bottom (a Shift range follows this).
+  const order = () => [...list.querySelectorAll('.chat-tree-chat')].map(node => node.dataset.chatId);
+  function clearSelection() { selected = new Set(); anchor = null; draw(true); }
+  function toggleSelect(id) {
+    // The open chat counts as picked when you start, as in Finder.
+    const current = activeId();
+    if (!selected.size && current && current !== id && order().includes(current)) selected.add(current);
+    if (selected.has(id)) selected.delete(id); else selected.add(id);
+    anchor = id;
+    draw(true);
+  }
+  function selectRange(id) {
+    const ids = order();
+    const from = ids.indexOf(anchor || activeId()), to = ids.indexOf(id);
+    if (from < 0 || to < 0) { toggleSelect(id); return; }
+    selected = new Set(ids.slice(Math.min(from, to), Math.max(from, to) + 1));
+    draw(true);
+  }
+  function bulkItems() {
+    const chats = chosen(), own = groups();
+    const ids = chats.map(chat => chat.id);
+    const allPinned = chats.every(chat => chat.pinned);
+    const idle = chats.filter(chat => !stateOf(chat.id));
+    return [
+      { label: allPinned ? 'Unpin' : 'Pin to the top', run: () => chats.forEach(chat => { if (!!chat.pinned === allPinned) onPin(chat.id, !allPinned); }) },
+      '-',
+      { heading: 'Move to group' },
+      ...own.map(group => ({ label: group.name, checked: chats.every(chat => chat.groupId === group.id), run: () => ids.forEach(id => onMove(id, group.id)) })),
+      { label: 'New group…', run: () => startNaming(null, ids) },
+      ...(chats.some(chat => chat.groupId && own.some(group => group.id === chat.groupId)) ? [{ label: 'Remove from group', run: () => ids.forEach(id => onMove(id, null)) }] : []),
+      ...(onDeleteChats ? ['-', { label: `Delete ${idle.length === 1 ? 'chat' : `${idle.length} chats`}…`, danger: true, disabled: !idle.length, hint: 'Stop the chats before deleting them', run: () => onDeleteChats(idle.map(chat => chat.id)) }] : []),
+    ];
+  }
+  function bulkMenu(anchorNode) { openMenu(anchorNode, bulkItems()); }
+  function drawBar() {
+    const chats = chosen();
+    bar.hidden = chats.length < 1;
+    if (bar.hidden) { bar.replaceChildren(); return; }
+    const make = (text, label, run, className = '') => {
+      const button = element('button', `chat-tree-selection-button${className}`, text);
+      button.type = 'button'; button.title = label; button.setAttribute('aria-label', label);
+      button.addEventListener('click', event => { event.stopPropagation(); run(button); });
+      return button;
+    };
+    const idle = chats.filter(chat => !stateOf(chat.id));
+    const remove = make('Delete', `Delete ${idle.length} selected chat${idle.length === 1 ? '' : 's'}`, () => onDeleteChats?.(idle.map(chat => chat.id)), ' is-danger');
+    remove.disabled = !idle.length || !onDeleteChats;
+    bar.replaceChildren(
+      element('span', 'chat-tree-selection-count', `${chats.length} selected`),
+      make('Move ▾', 'Move or pin the selected chats', button => bulkMenu(button)),
+      remove,
+      make('✕', 'Clear the selection (Esc)', clearSelection, ' is-clear'),
+    );
+  }
+
   function groupMenu(anchor, section) {
     openMenu(anchor, [
       { label: 'Rename group', run: () => startNaming(section.id) },
@@ -109,8 +184,8 @@ export function initChatTree(container, {
     if (prefs.hidden) setHidden(false);
     draw(true);
   }
-  function startNaming(groupId, chatId = null) {
-    naming = { groupId, chatId };
+  function startNaming(groupId, chatIds = null) {
+    naming = { groupId, chatIds };
     if (prefs.hidden) setHidden(false);
     draw(true);
   }
@@ -124,14 +199,14 @@ export function initChatTree(container, {
     const finish = keep => {
       if (done) return; done = true;
       const name = field.value.replace(/\s+/g, ' ').trim();
-      const { groupId, chatId, renameChat } = naming || {};
+      const { groupId, chatIds, renameChat } = naming || {};
       naming = null;
       if (keep && name) {
         if (renameChat) { if (name !== current) onRenameChat(renameChat, name); }
         else if (groupId) onRenameGroup(groupId, name);
         else {
           const id = onCreateGroup(name);
-          if (id && chatId) onMove(chatId, id);
+          if (id && chatIds) chatIds.forEach(chatId => onMove(chatId, id));
         }
       }
       draw(true);
@@ -150,8 +225,10 @@ export function initChatTree(container, {
   // ---- Rows ----
   function chatRow(chat, current) {
     const state = stateOf(chat.id);
-    const row = element('button', `chat-tree-row${chat.id === current ? ' is-active' : ''}`);
+    const picked = selected.has(chat.id);
+    const row = element('button', `chat-tree-row${chat.id === current ? ' is-active' : ''}${picked ? ' is-selected' : ''}`);
     row.type = 'button';
+    if (selected.size) row.setAttribute('aria-pressed', String(picked));
     if (chat.id === current) row.setAttribute('aria-current', 'page');
     const dot = element('span', `chat-tree-dot${state === 'working' ? ' is-working' : state === 'needs-you' ? ' is-waiting' : ''}`);
     dot.title = state === 'working' ? 'Working' : state === 'needs-you' ? 'Needs you' : 'Idle';
@@ -164,17 +241,39 @@ export function initChatTree(container, {
     if (from) copy.append(element('span', 'chat-tree-link', from.kind === 'takeover' ? `⇠ taken over from ${from.agent || 'another agent'}` : `⇠ from “${from.title}”`));
     row.title = `${chat.title || 'Untitled chat'}\n${agentLabel(chat.harness)}${chat.projectPath ? ` · ${chat.projectPath}` : ''}`;
     row.append(dot, agentTile(chat.harness, agentLabel(chat.harness), 'is-small'), copy);
-    row.addEventListener('click', () => open(chat.id));
+    row.addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey) { toggleSelect(chat.id); return; }
+      if (event.shiftKey) { selectRange(chat.id); return; }
+      const had = selected.size;
+      selected = new Set();
+      anchor = chat.id;
+      open(chat.id);
+      if (had) draw(true);
+    });
     row.addEventListener('dblclick', event => { event.preventDefault(); startRenameChat(chat.id); });
     row.addEventListener('contextmenu', event => { event.preventDefault(); chatMenu(row, chat); });
-    // Drag onto a group (or Pinned) to file it there.
+    row.querySelectorAll('img').forEach(image => { image.draggable = false; });
     row.draggable = true;
     row.addEventListener('dragstart', event => {
-      event.dataTransfer.setData(DRAG_TYPE, chat.id);
+      pointerDown = false;
+      // Dragging a selected chat drags every selected one.
+      dragging = selected.has(chat.id) && selected.size > 1 ? chosen() : [chat];
+      event.dataTransfer.setData(DRAG_TYPE, dragging.map(item => item.id).join(','));
       event.dataTransfer.effectAllowed = 'move';
-      row.classList.add('is-dragging');
+      for (const item of dragging) list.querySelector(`.chat-tree-chat[data-chat-id="${CSS.escape(item.id)}"] .chat-tree-row`)?.classList.add('is-dragging');
+      if (dragging.length > 1) {
+        const ghost = element('div', 'chat-tree-drag-count', `${dragging.length} chats`);
+        document.body.append(ghost);
+        event.dataTransfer.setDragImage(ghost, 12, 12);
+        setTimeout(() => ghost.remove());
+      }
     });
-    row.addEventListener('dragend', () => row.classList.remove('is-dragging'));
+    row.addEventListener('dragend', () => {
+      list.querySelectorAll('.chat-tree-row.is-dragging').forEach(node => node.classList.remove('is-dragging'));
+      dragging = null;
+      clearMarker();
+      draw();
+    });
 
     const actions = element('span', 'chat-tree-actions');
     const pin = element('button', `chat-tree-action chat-tree-pin${chat.pinned ? ' is-on' : ''}`);
@@ -193,6 +292,7 @@ export function initChatTree(container, {
     actions.append(pin, more);
 
     const node = element('div', 'chat-tree-chat');
+    node.dataset.chatId = chat.id;
     const line = element('div', 'chat-tree-line');
     if (naming?.renameChat === chat.id) {
       line.classList.add('is-renaming');
@@ -213,38 +313,75 @@ export function initChatTree(container, {
     return node;
   }
 
+  function clearMarker() {
+    marker?.classList.remove('is-drop-before', 'is-drop-after', 'is-drop-target');
+    marker = null;
+  }
+
   function acceptDrops(target, section) {
-    if (section.kind === 'project') return;
+    function placement(event) {
+      if (!dragging) return null;
+      // Project sections reflect working directories, never change one on drop.
+      const project = chat => (isAutomaticWorkspace(chat.projectPath) ? 'automatic' : chat.projectPath || '');
+      if (section.kind === 'project' && dragging.some(chat => project(chat) !== section.key)) return null;
+      const item = event.target.closest('.chat-tree-chat');
+      const rect = item?.getBoundingClientRect();
+      return { item, after: !!rect && event.clientY >= rect.top + rect.height / 2 };
+    }
     target.addEventListener('dragover', event => {
-      if (!event.dataTransfer.types.includes(DRAG_TYPE)) return;
+      const slot = placement(event);
+      if (!slot) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
-      target.classList.add('is-drop-target');
+      clearMarker();
+      marker = slot.item || target;
+      marker.classList.add(!slot.item ? 'is-drop-target' : slot.after ? 'is-drop-after' : 'is-drop-before');
     });
-    target.addEventListener('dragleave', event => { if (!target.contains(event.relatedTarget)) target.classList.remove('is-drop-target'); });
+    target.addEventListener('dragleave', event => {
+      if (!target.contains(event.relatedTarget) && target.contains(marker)) clearMarker();
+    });
     target.addEventListener('drop', event => {
-      const chatId = event.dataTransfer.getData(DRAG_TYPE);
-      target.classList.remove('is-drop-target');
-      if (!chatId) return;
+      const slot = placement(event);
+      if (!slot) return;
       event.preventDefault();
-      if (section.kind === 'pinned') onPin(chatId, true);
-      else { onPin(chatId, false); onMove(chatId, section.id); }
+      clearMarker();
+      const chats = dragging;
+      const target = slot.item?.dataset.chatId;
+      if (chats.length === 1 && target === chats[0].id) return;
+      // Use the full section so a filtered drag preserves hidden chats.
+      const full = groupChats(conversations(), { groups: groups(), orders: prefs.orders })
+        .find(item => item.key === section.key);
+      if (!full) return;
+      const ids = full.chats.map(item => item.id);
+      prefs.orders = { ...prefs.orders, [section.key]: placeChats(ids, chats.map(chat => chat.id), target, slot.after) };
+      save();
+      for (const chat of chats) {
+        if (section.kind === 'pinned') {
+          if (!chat.pinned) onPin(chat.id, true);
+        } else {
+          if (chat.pinned) onPin(chat.id, false);
+          if ((chat.groupId || null) !== (section.id || null)) onMove(chat.id, section.id || null);
+        }
+      }
     });
   }
 
   function draw(force = false) {
-    if (naming && !force) return;
+    if (dragging || (naming && !force)) return;
     container.classList.toggle('is-hidden', prefs.hidden);
     fold.textContent = prefs.hidden ? '›' : '‹';
     fold.title = prefs.hidden ? 'Show the chat tree' : 'Hide the chat tree';
     fold.setAttribute('aria-label', fold.title);
     fold.setAttribute('aria-expanded', String(!prefs.hidden));
-    if (prefs.hidden) { list.replaceChildren(); return; }
+    if (prefs.hidden) { list.replaceChildren(); bar.hidden = true; return; }
     const current = activeId();
-    const sections = groupChats(conversations(), { query, agentLabel, groups: groups() });
+    // Deleted chats drop out of the selection.
+    const existing = new Set(conversations().map(chat => chat.id));
+    for (const id of selected) if (!existing.has(id)) selected.delete(id);
+    const sections = groupChats(conversations(), { query, agentLabel, groups: groups(), orders: prefs.orders });
     // Rebuild only when something shown changed: a rebuild under the pointer
     // swallows the click in progress (and the tree is drawn on every app update).
-    const signature = JSON.stringify([current, query, prefs.folded, naming, sections.map(section => [section.key, section.name, section.chats.map(chat => {
+    const signature = JSON.stringify([current, query, prefs.folded, naming, [...selected], sections.map(section => [section.key, section.name, section.chats.map(chat => {
       const state = stateOf(chat.id);
       const reply = state ? runningMessage(chat.id) : null;
       return [chat.id, chat.title, chat.harness, chat.pinned, chat.groupId, chat.updatedAt, state, reply ? workingLabel(reply) : '', liveSubagents(reply).map(sub => [sub.description, sub.done]), (chat.links || []).length];
@@ -300,8 +437,9 @@ export function initChatTree(container, {
     // A group being named takes the keyboard straight away.
     const field = list.querySelector('.chat-tree-name');
     if (field && document.activeElement !== field) { field.focus(); field.select(); }
+    drawBar();
   }
 
   draw();
-  return { render: () => draw(), isHidden: () => prefs.hidden, setHidden };
+  return { render: () => draw(), isHidden: () => prefs.hidden, setHidden, selected: () => [...selected], clearSelection };
 }

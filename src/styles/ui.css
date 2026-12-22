@@ -94,7 +94,7 @@
 .account-bar-label { min-width: 0; font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
 .account-bar-number { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .account-bar-track { position: relative; grid-column: 1 / -1; height: 6px; overflow: hidden; border-radius: var(--radius-pill); background: var(--fill); }
-.account-bar-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s var(--ease); }
+.account-bar-track i { display: block; height: 100%; border-radius: inherit; background: var(--info); transition: width .4s var(--ease); }
 .account-bar.is-low .account-bar-track i { background: var(--warning); }
 .account-bar.is-bad .account-bar-track i, .account-bar.is-empty .account-bar-track i { background: var(--error); }
 .account-bar-time { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink-soft); opacity: .55; }

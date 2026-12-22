@@ -2,7 +2,7 @@
 import net from 'node:net';
 import { parseOffsetTime } from '../src/js/core/schedule-time.js';
 import os from 'node:os';
-import path from 'node:path';
+import path, { win32, posix } from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { manageService, defaultBinary } from '../scripts/service/index.mjs';
@@ -29,7 +29,7 @@ Usage:
   noai service install [--binary /absolute/path/to/noai]
   noai service start|stop|status|uninstall
 
-Jobs require Noai running in the desktop app or user service (systemd on Linux, launchd on macOS). Job output is JSON for scripting.
+Jobs require Noai running in the desktop app or user service (systemd on Linux, launchd on macOS, startup at Windows sign-in). Job output is JSON for scripting.
 The daemon runs jobs through your selected agent. Remote providers may receive job prompts and context.
 New Codex jobs default to sandboxed project writes and network access.
 Claude uses configured permissions and refuses actions that would need prompting.
@@ -157,6 +157,8 @@ export function parse(argv) {
     qwen: ['workspace-write', 'read-only', 'provider-default'],
     kimi: ['provider-default'],
     bedrock: ['provider-default'],
+    pi: ['provider-default', 'read-only'],
+    omp: ['workspace-write', 'provider-default', 'read-only'],
   };
   if (!Object.hasOwn(modes, harness)) fail(`--harness must be one of: ${Object.keys(modes).join(', ')}`);
   const supported = modes[harness];
@@ -164,7 +166,8 @@ export function parse(argv) {
   if (!supported.includes(permissions)) fail(`--permissions for ${harness} must be one of: ${supported.join(', ')}`);
   const allowAutomaticApproval = options['--allow-automatic-approval'] === undefined ? false : parseBoolean(options['--allow-automatic-approval'], '--allow-automatic-approval');
   const dangerouslyBypassPermissions = options['--dangerously-bypass-permissions'] === undefined ? false : parseBoolean(options['--dangerously-bypass-permissions'], '--dangerously-bypass-permissions');
-  if ((harness === 'kimi' || permissions === 'auto-review') && !allowAutomaticApproval && !dangerouslyBypassPermissions) {
+  // Kimi and Pi act without asking in every mode.
+  if ((harness === 'kimi' || harness === 'pi' || permissions === 'auto-review') && !allowAutomaticApproval && !dangerouslyBypassPermissions) {
     fail('This mode approves actions without asking. Pass --allow-automatic-approval true to use it for this job.');
   }
   const input = {
@@ -206,7 +209,9 @@ export function formatPreview(input) {
 
 // Must match crate::daemon::app_data_dir in src-tauri/src/daemon.rs.
 export function defaultSocketPath(env = process.env, home = os.homedir(), platform = process.platform) {
+  const path = platform === 'win32' ? win32 : posix;
   if (env.NOAI_DATA_DIR) return path.join(env.NOAI_DATA_DIR, 'control.sock');
+  if (platform === 'win32') return path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'dev.noai.desktop', 'control.sock');
   if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'dev.noai.desktop', 'control.sock');
   const data = env.XDG_DATA_HOME || path.join(home, '.local', 'share');
   return path.join(data, 'dev.noai.desktop', 'control.sock');
@@ -214,6 +219,12 @@ export function defaultSocketPath(env = process.env, home = os.homedir(), platfo
 
 export function sendRequest(socketPath, request) {
   return new Promise((resolve, reject) => {
+    const windows = process.platform === 'win32';
+    if (windows && !socketPath.startsWith('\\\\.\\pipe\\')) {
+      const id = fs.readFileSync(socketPath, 'utf8');
+      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) throw new Error('Invalid Noai pipe identifier');
+      socketPath = '\\\\.\\pipe\\noai-' + id;
+    }
     const socket = net.createConnection(socketPath);
     let output = '';
     let settled = false;
@@ -224,7 +235,11 @@ export function sendRequest(socketPath, request) {
       error ? reject(error) : resolve(value);
     };
     socket.setTimeout(15000, () => done(new Error('Noai did not respond in 15 seconds')));
-    socket.on('connect', () => socket.end(JSON.stringify(request) + '\n'));
+    socket.on('connect', () => {
+      const line = JSON.stringify(request) + '\n';
+      if (windows) socket.write(line);
+      else socket.end(line);
+    });
     socket.on('data', chunk => {
       output += chunk;
       if (output.length > 16 * 1024 * 1024) return done(new Error('Noai response is too large'));
@@ -256,7 +271,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
       console.log(JSON.stringify(result.data));
     }
     else if (parsed.service) {
-      if (parsed.service === 'start') {
+      if (parsed.service === 'start' && process.platform !== 'win32') {
         const socket = defaultSocketPath();
         let ping;
         try { ping = await sendRequest(socket, {command:'ping'}); } catch { /* No daemon to hand off. */ }
@@ -266,7 +281,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
           const stopped = await sendRequest(socket, {command:'shutdown'});
           if (!stopped.ok) {
             // One-time migration for earlier Noai daemons without a shutdown command.
-            if (!String(stopped.error).includes('unknown variant')) fail(stopped.error || 'Cannot stop daemon');
+            if (process.platform !== 'linux' || !String(stopped.error).includes('unknown variant')) fail(stopped.error || 'Cannot stop daemon');
             const info = await sendRequest(socket, {command:'poll_events',since:0});
             const pid = info.data?.instance;
             if (!Number.isSafeInteger(pid) || pid <= 1) fail('Cannot identify the older daemon safely');
@@ -281,7 +296,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
           }
         }
       }
-      console.log(manageService(parsed.service, parsed.binary));
+      console.log(await manageService(parsed.service, parsed.binary, process.env, os.homedir(), process.platform,
+        request => sendRequest(defaultSocketPath(), request)));
     }
     else {
       const response = await sendRequest(parsed.socketPath ?? defaultSocketPath(), parsed.request);

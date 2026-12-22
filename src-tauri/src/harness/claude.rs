@@ -673,6 +673,24 @@ pub(super) fn parse_claude(request: &RunRequest, value: &Value) -> Vec<RunEvent>
         // Claude's own error notes ("API Error: Can't reach the API server…",
         // "You've hit your limit…") arrive as synthetic assistant messages. They
         // aren't the agent's reply: the run's error or wait notice reports them.
+        // `/clear` and `/compact` reply with nothing; say what happened. The
+        // new session's id arrives with the result.
+        "conversation_reset" => events.push(RunEvent::new(
+            request,
+            "text",
+            Some("Conversation cleared. Your next message starts a fresh session.".into()),
+        )),
+        "system"
+            if value["subtype"] == "compact_boundary"
+                && (value["compact_metadata"]["trigger"] == "manual"
+                    || value["compactMetadata"]["trigger"] == "manual") =>
+        {
+            events.push(RunEvent::new(
+                request,
+                "text",
+                Some("Conversation compacted.".into()),
+            ))
+        }
         "assistant" if is_synthetic_error(value) => {}
         "assistant" => {
             if let Some(blocks) = value["message"]["content"].as_array() {
@@ -732,15 +750,20 @@ pub(super) fn parse_claude(request: &RunRequest, value: &Value) -> Vec<RunEvent>
             events.push(RunEvent::new(
                 request,
                 "error",
-                value["result"].as_str().map(str::to_owned).or_else(|| {
-                    value["errors"].as_array().map(|errors| {
-                        errors
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })
-                }),
+                value["result"]
+                    .as_str()
+                    // Qwen Code and other forks put it in `error.message`.
+                    .or_else(|| value["error"]["message"].as_str())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        value["errors"].as_array().map(|errors| {
+                            errors
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        })
+                    }),
             ));
         }
         _ => {}
@@ -1124,6 +1147,50 @@ fn is_synthetic_error(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_and_compact_say_what_they_did() {
+        let r = RunRequest {
+            run_id: "r".into(),
+            conversation_id: "c".into(),
+            harness: "claude".into(),
+            model: None,
+            project_path: "/p".into(),
+            prompt: "/clear".into(),
+            resume_id: Some("old".into()),
+            auto_resume: false,
+            dangerously_bypass_permissions: false,
+            permissions: None,
+            interactive: false,
+        };
+        let text = |value: Value| {
+            parse_claude(&r, &value)
+                .into_iter()
+                .filter(|event| event.kind == "text")
+                .filter_map(|event| event.text)
+                .collect::<Vec<_>>()
+        };
+        // Real lines from Claude Code 2.1: `/clear`, `/compact`, auto-compaction.
+        assert_eq!(
+            text(
+                json!({"type":"conversation_reset","new_conversation_id":"b2","trigger":"clear","session_id":"old"})
+            ),
+            ["Conversation cleared. Your next message starts a fresh session."]
+        );
+        assert_eq!(
+            text(
+                json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":21074}})
+            ),
+            ["Conversation compacted."]
+        );
+        assert!(text(json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto"}})).is_empty());
+        // The fresh session is what the chat continues.
+        let result = parse_claude(
+            &r,
+            &json!({"type":"result","subtype":"success","result":"","local_command":"clear","session_id":"new","is_error":false}),
+        );
+        assert_eq!(result[0].resume_id.as_deref(), Some("new"));
+    }
 
     #[test]
     fn tool_calls_keep_their_command_output_and_safety_stops() {

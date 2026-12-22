@@ -2,6 +2,7 @@ mod adapters;
 mod admission;
 mod chat_windows;
 mod control;
+mod custom_limits;
 mod daemon;
 mod digest;
 mod engine;
@@ -9,8 +10,11 @@ mod harness;
 mod ipc;
 mod local_metrics;
 mod local_sessions;
+#[cfg(test)]
+mod offline_probe;
 mod platform;
 mod plugins;
+mod privacy;
 mod projects;
 mod providers;
 mod rate_gate;
@@ -40,6 +44,20 @@ pub fn run() {
         .setup(|app| {
             crate::platform::install_find_menu(app.handle())?;
             ipc::ensure_started(app.handle()).map_err(std::io::Error::other)?;
+            // Clicking a notification brings the main window forward on its page.
+            let handle = app.handle().clone();
+            crate::platform::on_notification_click(move |target| {
+                use tauri::Emitter;
+                let app = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                        let _ = window.emit("noai:notification-click", target);
+                    }
+                });
+            });
             let show = MenuItem::with_id(app, "show", "Show Noai", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Noai", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -102,6 +120,9 @@ pub fn run() {
             runtime::retry_scheduled_task,
             runtime::open_web_link,
             runtime::get_automation,
+            runtime::get_custom_limits,
+            runtime::set_custom_limits,
+            runtime::reset_custom_limit,
             runtime::set_automation,
             runtime::get_rate_gates,
             runtime::set_rate_gate,
@@ -131,6 +152,8 @@ pub fn run() {
             tour::get_tour,
             tour::set_tour,
             tour::reset_tour,
+            privacy::privacy_footprint,
+            privacy::erase_noai_data,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Noai")

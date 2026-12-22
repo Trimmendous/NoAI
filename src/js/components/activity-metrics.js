@@ -7,10 +7,14 @@ import { renderSubagents } from './subagents.js';
 import { normalizeMetrics, summarizeMetrics, summarizeJobRuns, quotaSummary, periodStart } from '../core/metrics.js';
 import { getHarness } from '../core/catalog.js';
 import { timeFrame } from './insights.js';
+import { pageOf, pager } from './pager.js';
 const $ = selector=>document.querySelector(selector);
 const number = value=>value.toLocaleString();
 export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsage = () => [], onFilters = () => {}}) {
   let rows=[],jobRuns=[],jobError='',loading=false,hasData=!native,updated='',sourceNote='';
+  // The two tables at the end page through their rows; a new filter starts them at page 1.
+  const DAILY_PAGE=14,BREAKDOWN_PAGE=10;
+  let dailyPage=0,breakdownPage=0,pageKey='';
   const harness=$('#metrics-harness'),model=$('#metrics-model'),metric=$('#metrics-value'),style=$('#metrics-style');
   // The one period for the whole Dashboard: a segmented control at the top.
   const periodInputs=[...document.querySelectorAll('input[name="metrics-range"]')];
@@ -44,6 +48,12 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     const models=[...new Set(rows.filter(row=>!harness.value || row.harness===harness.value).map(row=>row.model || '__default__'))].sort();
     model.replaceChildren(new Option('All models',''),...models.map(id=>new Option(id==='__default__'?'Harness default / not reported':id,id)));
     model.value=models.includes(selectedModel)?selectedModel:'';
+  }
+  // A table's pager sits right after it; replaced (or removed) on each render.
+  function placePager(wrap,id,nav){
+    document.getElementById(id)?.remove();
+    if(!nav||!wrap)return;
+    nav.id=id;nav.classList.add('metrics-pager');wrap.after(nav);
   }
   function render() {
     for(const node of document.querySelectorAll('#view-home .metrics-totals, #view-home .metrics-insights, #view-home .metrics-job-summary, #view-home .metrics-figure, #view-home .metrics-tools-section, #view-home .metrics-subagents, #view-home .metrics-daily-section, #view-home .metrics-table-wrap'))node.hidden=!hasData;
@@ -82,13 +92,17 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     const change=report.comparison, card=element('div','insight-card');
     card.append(element('span','metric-label','Compared with preceding period'),element('strong','',!change?'All-time view':`${change.absolute>=0?'+':''}${number(change.absolute)} tokens`),element('p','',!change?'Choose a shorter period to compare.':change.percent===null?'No recorded baseline; percentage unavailable.':`${change.percent>=0?'+':''}${change.percent.toFixed(1)}% · previous ${number(report.previous)} tokens`));insights.append(card);
     $('#metrics-chart-caption').textContent=`${usageReport.step===3600?'Hourly':usageReport.step===86400?'Daily':`${usageReport.step/86400}-day`} totals in your local timezone · Partial first/last buckets. Input without cache reads includes cache writes when not separately recorded.${usageReport.baselineOnly?' Resumed sessions without a prior reading establish a baseline first.':''}`;
+    const key=JSON.stringify([filters,span.choice]);
+    if(key!==pageKey){pageKey=key;dailyPage=0;breakdownPage=0;}
     const daily=$('#metrics-daily');daily.replaceChildren();
-    for(const day of report.daily) {
+    const days=pageOf(report.daily,dailyPage,DAILY_PAGE);dailyPage=days.page;
+    for(const day of days.items) {
       const row=element('tr');
       for(const value of [new Date(day.at*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}),number(day.input),number(day.output),number(day.cached),number(day.total),number(day.tools)])row.append(element('td','',value));
       daily.append(row);
     }
     $('#metrics-daily-empty').hidden=report.daily.length>0;
+    placePager(daily.closest('.metrics-table-wrap'),'metrics-daily-pager',pager({label:'Daily totals pages',...days,noun:'days',go:target=>{dailyPage=target;render();}}));
     const tools=$('#metrics-tools');tools.replaceChildren();
     if(!report.tools.length) tools.append(element('p','metrics-empty','No tool events in this selection.'));
     for(const tool of report.tools.slice(0,12)) {
@@ -96,10 +110,12 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
       const bar=element('meter','metrics-tool-meter');bar.min=0;bar.max=Math.max(1,report.toolCount);bar.value=tool.count;bar.setAttribute('aria-label',`${tool.name}: ${tool.count} events`);row.append(label,bar);tools.append(row);
     }
     const body=$('#metrics-breakdown');body.replaceChildren();
-    for(const group of report.groups) {
+    const groups=pageOf(report.groups,breakdownPage,BREAKDOWN_PAGE);breakdownPage=groups.page;
+    for(const group of groups.items) {
       const row=element('tr');for(const value of [getHarness(group.harness)?.label||group.harness,group.model||'Harness default / not reported',group.reported?number(group.tokens):'Not reported',number(group.tools),number(group.runs)])row.append(element('td','',value));body.append(row);
     }
     $('#metrics-breakdown-empty').hidden=report.groups.length>0;
+    placePager(body.closest('.metrics-table-wrap'),'metrics-breakdown-pager',pager({label:'Harness and model pages',...groups,noun:'rows',go:target=>{breakdownPage=target;render();}}));
   }
   // `quiet` (the 30-second background refresh) keeps the button and status line still.
   async function refresh({quiet=false}={}) {

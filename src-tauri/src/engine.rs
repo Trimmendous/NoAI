@@ -172,6 +172,17 @@ pub async fn start_run(engine: Arc<Engine>, mut request: RunRequest) -> Result<(
     if let Some(warning) = gate_warning(&engine, &request.harness, request.model.as_deref()) {
         engine.emit_run(RunEvent::new(&request, "notice", Some(warning)));
     }
+    if let Some(note) = offline_notice(&request.harness) {
+        engine.emit_run(RunEvent::new(&request, "notice", Some(note)));
+    }
+    // Your own limits hold jobs; a chat runs anyway but says so.
+    if let Some((reset, label)) = custom_limit_used(&request.harness, request.model.as_deref()) {
+        let note = format!(
+            "{label} is used up (resets{}). This chat runs anyway.",
+            clock_text(reset)
+        );
+        engine.emit_run(RunEvent::new(&request, "notice", Some(note)));
+    }
     let fingerprint = if request.auto_resume {
         tokio::select! {
             biased;
@@ -382,7 +393,7 @@ fn launch_reserved(
                             engine.admission.lock().unwrap().cancel(&run_id);
                             break None;
                         }
-                        reading = reserve_hold(&request.harness, reserve) => reading,
+                        reading = reserve_hold(&request.harness, request.model.as_deref(), reserve) => reading,
                     };
                     budget_wait = reading.map(|(until, reason)| (reserve, until, reason));
                 }
@@ -502,7 +513,7 @@ fn launch_reserved(
                     };
                     decision
                         .and_then(|()| adapters::spawn(&launch, &lease.as_ref().unwrap().slots))
-                        .inspect(|child| {
+                        .inspect(|(child, _)| {
                             run.pid = child.id();
                         })
                         .map_err(|error| {
@@ -524,16 +535,44 @@ fn launch_reserved(
             engine.emit_run(RunEvent::new(&request, "admitted", None));
         }
         let outcome = match child {
-            Ok(child) => {
-                execute(
+            Ok((child, flags)) => {
+                let pid = child.id();
+                let execution = execute(
                     &engine,
                     &request,
                     child,
                     cancel_rx,
                     resume_job_id.as_deref(),
                     actual_scheduled_id.as_deref(),
-                )
-                .await
+                );
+                if let (Some(id), Some(pid)) = (actual_scheduled_id.as_deref(), pid) {
+                    let mut launch = crate::platform::observations::Launch {
+                        pid,
+                        flags,
+                        ..Default::default()
+                    };
+                    engine.scheduled_tasks.observe(id, &launch, true);
+                    tokio::pin!(execution);
+                    let mut checkpoint = std::time::Instant::now();
+                    loop {
+                        tokio::select! {
+                            result = &mut execution => {
+                                engine.scheduled_tasks.observe(id, &launch, false);
+                                break result;
+                            }
+                            () = async {
+                                launch.sample().await;
+                                if checkpoint.elapsed().as_secs() >= 10 {
+                                    engine.scheduled_tasks.observe(id, &launch, false);
+                                    checkpoint = std::time::Instant::now();
+                                }
+                                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                            } => {}
+                        }
+                    }
+                } else {
+                    execution.await
+                }
             }
             Err(outcome) => outcome,
         };
@@ -582,9 +621,10 @@ fn launch_reserved(
                 // A limit wait resumes on its own: it's a limit notice, not a problem for you.
                 if automation.notify_limits {
                     if let Some(task) = engine.scheduled_tasks.task_for_run(id) {
-                        crate::platform::notify(
+                        crate::platform::notify_to(
                             &format!("Job waiting: {}", task.title),
                             "It hit a usage limit and will pick up again when the limit resets.",
+                            &format!("job:{}", task.id),
                         );
                     }
                 }
@@ -611,9 +651,10 @@ fn launch_reserved(
                             clock_text(opens)
                         );
                         if automation.notify_limits {
-                            crate::platform::notify(
+                            crate::platform::notify_to(
                                 &format!("Job paused: {}", task.title),
                                 &reason,
+                                &format!("job:{}", task.id),
                             );
                         }
                         engine
@@ -1299,6 +1340,7 @@ async fn finish_run(
         // after a short wait, longer with each attempt, like a timed limit.
         let provider_retry =
             timed_quota.map(|(reset, reason)| (scheduler::after_reset(reset), reason));
+        let connection_retry = provider_retry.is_none();
         let retry = provider_retry.or_else(|| {
             terminal
                 .text
@@ -1316,7 +1358,18 @@ async fn finish_run(
         });
         if let Some((retry_at, reason)) = retry {
             if let Some(fingerprint) = start_fingerprint {
-                let resume_id = outcome.resume_id.or_else(|| request.resume_id.clone());
+                // Some agents (Gemini) only save a session once it has a reply, so a
+                // run that couldn't reach its service before doing anything continues
+                // the session it started from instead, or starts afresh.
+                let unsaved = connection_retry
+                    && !outcome.activity_seen
+                    && crate::harness::get(&request.harness)
+                        .is_some_and(|agent| !agent.saves_session_before_reply());
+                let resume_id = if !unsaved {
+                    outcome.resume_id.or_else(|| request.resume_id.clone())
+                } else {
+                    request.resume_id.clone()
+                };
                 if resume_id.is_some() || !outcome.activity_seen {
                     match scheduler.waiting(scheduler::WaitingInput {
                         request,
@@ -1358,10 +1411,19 @@ async fn finish_run(
                     terminal = RunEvent::new(request, "error", Some("Automatic retry skipped: this run did work but left no saved session to continue safely".into()));
                 }
             } else {
+                // Noai has never read this agent's account (say, set up while offline).
+                let offline = terminal
+                    .text
+                    .as_deref()
+                    .is_some_and(adapters::connection_failure);
                 terminal = RunEvent::new(
                     request,
                     "error",
-                    Some("Automatic retry skipped: the account couldn’t be verified".into()),
+                    Some(if offline {
+                        format!("{}: the agent couldn’t reach its service, and Noai hasn’t been able to check which account it uses, so it won’t retry by itself. Run it again once you’re online.", adapters::CONNECTION_REASON)
+                    } else {
+                        "Automatic retry skipped: the account couldn’t be verified".into()
+                    }),
                 );
             }
         }
@@ -1475,7 +1537,26 @@ impl WakePlan {
     }
 }
 
+fn reconcile_stopped_resumes(engine: &Engine) {
+    for task in engine.scheduled_tasks.list() {
+        if task.status != "running" {
+            continue;
+        }
+        let Some(id) = task.last_run_id.as_deref() else { continue };
+        let Some(job) = engine.scheduler.job(id) else { continue };
+        if job.status != "needs_attention" || engine.active_runs.0.lock().unwrap().contains_key(id) {
+            continue;
+        }
+        match engine.scheduled_tasks.stopped_resume(id, &job.reason, job.updated_at) {
+            Ok(Some(updated)) => engine.emit_task(updated),
+            Ok(None) => {}
+            Err(error) => eprintln!("Cannot reconcile stopped resume: {error}"),
+        }
+    }
+}
+
 pub fn start_scheduler(engine: Arc<Engine>) {
+    reconcile_stopped_resumes(&engine);
     for chat in engine.scheduler.queued_chats() {
         match reserve_run(&engine, &chat.request, None) {
             Ok(cancel) => {
@@ -1607,7 +1688,12 @@ pub fn start_scheduler(engine: Arc<Engine>) {
                 } else {
                     None
                 };
-                let usage_hold = launch_usage_hold(&claim.request.harness, reserve).await;
+                let usage_hold = launch_usage_hold(
+                    &claim.request.harness,
+                    claim.request.model.as_deref(),
+                    reserve,
+                )
+                .await;
                 if engine
                     .scheduler
                     .job(&id)
@@ -1679,6 +1765,7 @@ pub fn start_scheduler(engine: Arc<Engine>) {
                     engine.active_runs.cancel(&claim.request.run_id);
                 }
             }
+            reconcile_stopped_resumes(&engine);
         }
     });
 }
@@ -1690,10 +1777,14 @@ struct BudgetHold {
     resets_at: Option<u64>,
 }
 
-async fn reserve_hold(harness: &str, reserve_percent: Option<u8>) -> Option<(u64, String)> {
+async fn reserve_hold(
+    harness: &str,
+    model: Option<&str>,
+    reserve_percent: Option<u8>,
+) -> Option<(u64, String)> {
     let reserve = reserve_percent?;
     let stop_at = f64::from(100 - reserve);
-    budget_hold(harness, stop_at).await.map(|hold| {
+    budget_hold(harness, model, stop_at).await.map(|hold| {
         let now = scheduler::now_epoch();
         let (until, timing) = match hold.resets_at.filter(|at| *at > now) {
             Some(reset) => (
@@ -1717,11 +1808,38 @@ async fn reserve_hold(harness: &str, reserve_percent: Option<u8>) -> Option<(u64
     })
 }
 
-async fn launch_usage_hold(harness: &str, reserve: Option<u8>) -> Option<(u64, String)> {
+async fn launch_usage_hold(
+    harness: &str,
+    model: Option<&str>,
+    reserve: Option<u8>,
+) -> Option<(u64, String)> {
+    if let Some(hold) = custom_limit_hold(harness, model) {
+        return Some(hold);
+    }
     match explicit_reset_hold(harness).await {
         Some(hold) => Some(hold),
-        None => reserve_hold(harness, reserve).await,
+        None => reserve_hold(harness, model, reserve).await,
     }
+}
+
+/// A limit you set on Accounts is used up: wait for its window to reset.
+fn custom_limit_used(harness: &str, model: Option<&str>) -> Option<(u64, String)> {
+    let metrics = crate::local_metrics::merge(Vec::new());
+    let records = metrics["records"].as_array()?;
+    crate::custom_limits::hold(harness, model, records, scheduler::now_epoch())
+}
+
+fn custom_limit_hold(harness: &str, model: Option<&str>) -> Option<(u64, String)> {
+    let (reset, label) = custom_limit_used(harness, model)?;
+    Some((
+        reset,
+        format!(
+            "{} {} is used up. It starts after it resets{}.",
+            crate::rate_gate::WAIT_PREFIX,
+            label,
+            clock_text(reset)
+        ),
+    ))
 }
 
 async fn explicit_reset_hold(harness: &str) -> Option<(u64, String)> {
@@ -1745,22 +1863,32 @@ type UsageCache = HashMap<String, (u64, providers::ProviderUsageSnapshot)>;
 static USAGE_CACHE: std::sync::LazyLock<Mutex<UsageCache>> =
     std::sync::LazyLock::new(Mutex::default);
 
-async fn budget_hold(harness: &str, stop_at: f64) -> Option<BudgetHold> {
+async fn budget_hold(harness: &str, model: Option<&str>, stop_at: f64) -> Option<BudgetHold> {
+    let agent = crate::harness::get(harness)?;
+    // Agents whose windows span providers give only the job's model's windows.
+    let scoped = agent.job_usage(model.map(str::to_owned));
+    let key = match scoped {
+        Some(_) => format!("{harness}\n{}", model.unwrap_or_default()),
+        None => harness.to_owned(),
+    };
     let now = scheduler::now_epoch();
     let cached = USAGE_CACHE
         .lock()
         .unwrap()
-        .get(harness)
+        .get(&key)
         .filter(|(at, _)| now.saturating_sub(*at) < 120)
         .map(|(_, snapshot)| snapshot.clone());
     let mut snapshot = match cached {
         Some(snapshot) => snapshot,
         None => {
-            let fresh = crate::harness::get(harness)?.usage().await;
+            let fresh = match scoped {
+                Some(scoped) => scoped.await,
+                None => agent.usage().await,
+            };
             USAGE_CACHE
                 .lock()
                 .unwrap()
-                .insert(harness.into(), (now, fresh.clone()));
+                .insert(key, (now, fresh.clone()));
             fresh
         }
     };
@@ -1868,19 +1996,34 @@ fn notify_finished(
                 None if digest => "Your morning report is ready.".to_owned(),
                 None => "Finished.".to_owned(),
             };
-            crate::platform::notify(
+            crate::platform::notify_to(
                 if digest {
                     "Daily digest ready"
                 } else {
                     &task.title
                 },
                 &body,
+                &if digest {
+                    "digest".to_owned()
+                } else {
+                    format!("job:{}", task.id)
+                },
+            );
+        }
+        "needs_attention" | "failed" | "permission_required"
+            if digest && automation.notify_problems =>
+        {
+            crate::platform::notify_to(
+                "Daily digest · Partial report",
+                text.unwrap_or("The summary was unavailable. Open the digest for local metrics."),
+                "digest",
             );
         }
         "needs_attention" | "failed" if automation.notify_problems => {
-            crate::platform::notify(
+            crate::platform::notify_to(
                 &format!("Job needs you: {}", task.title),
                 text.unwrap_or("The run stopped with an error."),
+                &format!("job:{}", task.id),
             );
         }
         _ => {}
@@ -2007,7 +2150,7 @@ fn observe_limits(
         }
     };
     if engine.scheduled_tasks.automation().notify_limits {
-        crate::platform::notify(&message, &gate.reason);
+        crate::platform::notify_to(&message, &gate.reason, "accounts");
     }
 }
 
@@ -2052,6 +2195,19 @@ fn gate_hold(engine: &Arc<Engine>, harness: &str, model: Option<&str>) -> Option
 }
 
 /// The warning a chat gets when its agent isn't on Go.
+/// With no network at all, an agent that talks to a service will only retry
+/// and then fail (Claude Code takes about three minutes), so say so up front.
+fn offline_notice(harness: &str) -> Option<String> {
+    let agent = crate::harness::get(harness)?;
+    if agent.uses_local_server() || crate::platform::has_network() {
+        return None;
+    }
+    Some(format!(
+        "You’re offline. {} needs the internet to reach its models, so this will fail unless it’s set up to use a local model. Ollama works offline.",
+        agent.label()
+    ))
+}
+
 fn gate_warning(engine: &Arc<Engine>, harness: &str, model: Option<&str>) -> Option<String> {
     use crate::rate_gate::Light;
     let gate = engine
@@ -2106,6 +2262,26 @@ pub fn set_rate_gate(
         }
     }
     serde_json::to_value(gate).map_err(|error| error.to_string())
+}
+
+// A normal hold discards the claim. Keep the digest occurrence so its local
+// metrics remain available even if the provider never becomes ready today.
+fn finish_partial_digest(engine: &Engine, id: &str, reason: String) {
+    if let Ok(Some(task)) = engine.scheduled_tasks.finish(
+        id,
+        "needs_attention",
+        reason.clone(),
+        scheduler::now_epoch(),
+    ) {
+        notify_finished(
+            &engine.scheduled_tasks.automation(),
+            &task,
+            "needs_attention",
+            Some(&reason),
+            None,
+        );
+        engine.emit_task(task);
+    }
 }
 
 async fn run_scheduled_due(engine: &Arc<Engine>) {
@@ -2168,16 +2344,33 @@ async fn run_scheduled_due(engine: &Arc<Engine>) {
         // Go / Wait / Stop: an agent that hit a limit holds its jobs.
         if let Some((until, reason)) = gate_hold(engine, &request.harness, request.model.as_deref())
         {
+            if task.kind.as_deref() == Some(crate::scheduled_tasks::DIGEST_KIND) {
+                finish_partial_digest(engine, &request.run_id, reason);
+                continue;
+            }
             if let Ok(Some(updated)) = engine.scheduled_tasks.defer(&request, until, &reason) {
                 engine.emit_task(updated);
             }
             continue;
         }
-        let hold = launch_usage_hold(&request.harness, automation.reserve_percent).await;
+        let hold = launch_usage_hold(
+            &request.harness,
+            request.model.as_deref(),
+            automation.reserve_percent,
+        )
+        .await;
         if let Some((until, reason)) = hold {
+            if task.kind.as_deref() == Some(crate::scheduled_tasks::DIGEST_KIND) {
+                finish_partial_digest(engine, &request.run_id, reason);
+                continue;
+            }
             if let Ok(Some(updated)) = engine.scheduled_tasks.defer(&request, until, &reason) {
                 if automation.notify_limits {
-                    crate::platform::notify(&format!("Job held: {}", task.title), &reason);
+                    crate::platform::notify_to(
+                        &format!("Job held: {}", task.title),
+                        &reason,
+                        &format!("job:{}", task.id),
+                    );
                 }
                 engine.emit_task(updated);
             }
@@ -2203,6 +2396,10 @@ async fn run_scheduled_due(engine: &Arc<Engine>) {
             Some(request.run_id.clone()),
             fingerprint,
         ) {
+            if task.kind.as_deref() == Some(crate::scheduled_tasks::DIGEST_KIND) {
+                finish_partial_digest(engine, &request.run_id, error);
+                continue;
+            }
             if let Ok(Some(updated)) = engine.scheduled_tasks.finish(
                 &request.run_id,
                 "needs_attention",
@@ -2289,6 +2486,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn request() -> RunRequest {
         RunRequest {
             run_id: "run".into(),
@@ -2379,7 +2577,8 @@ mod tests {
 /// End-to-end approvals through the real engine and real CLIs. Spends a few
 /// tokens per agent, so it never runs by default:
 /// `cargo test --manifest-path src-tauri/Cargo.toml live_approvals -- --ignored --nocapture`
-/// Set NOAI_LIVE_AGENTS=claude,gemini,antigravity,codex to choose agents.
+/// Set NOAI_LIVE_AGENTS=claude,gemini,antigravity,codex,omp to choose agents
+/// (omp uses the local NOAI_LOCAL_MODEL, default ollama/qwen3:0.6b-32k).
 #[cfg(test)]
 mod live_approvals {
     use super::*;
@@ -2409,7 +2608,13 @@ mod live_approvals {
             harness: harness.into(),
             model: model.map(str::to_owned),
             project_path: project.to_string_lossy().into_owned(),
-            prompt: "Use your shell tool to run exactly this command: touch approved.txt . Then reply with the single word done.".into(),
+            // The small local model behind omp needs the tool named.
+            prompt: if harness == "omp" {
+                "Call the bash tool now with command 'touch approved.txt'. Then reply with the single word done."
+            } else {
+                "Use your shell tool to run exactly this command: touch approved.txt . Then reply with the single word done."
+            }
+            .into(),
             resume_id: None,
             auto_resume: false,
             dangerously_bypass_permissions: false,
@@ -2478,8 +2683,15 @@ mod live_approvals {
         let wanted = std::env::var("NOAI_LIVE_AGENTS")
             .unwrap_or_else(|_| "claude,gemini,antigravity".into());
         let mut failures = Vec::new();
+        // Oh My Pi runs the free local model (never its configured, maybe paid, one).
+        let local =
+            std::env::var("NOAI_LOCAL_MODEL").unwrap_or_else(|_| "ollama/qwen3:0.6b-32k".into());
         for harness in wanted.split(',').map(str::trim).filter(|id| !id.is_empty()) {
-            let model = (harness == "claude").then_some("haiku");
+            let model = match harness {
+                "claude" => Some("haiku"),
+                "omp" => Some(local.as_str()),
+                _ => None,
+            };
             if let Err(error) = run_one(harness, model) {
                 failures.push(error);
             }
@@ -2565,6 +2777,8 @@ mod live_local_pi {
         resume: Option<String>,
         prompt: &str,
         root: &std::path::Path,
+        interactive: bool,
+        stop_after: Option<Duration>,
     ) -> (Vec<RunEvent>, Option<String>) {
         // One project folder per chat, as in Noai: an agent resumes a session where it was made.
         let (data, project) = (
@@ -2594,9 +2808,19 @@ mod live_local_pi {
             auto_resume: false,
             dangerously_bypass_permissions: false,
             permissions: None,
-            interactive: false,
+            interactive,
         };
-        runtime.block_on(start_run(engine, request)).unwrap();
+        let run_id = request.run_id.clone();
+        runtime
+            .block_on(start_run(engine.clone(), request))
+            .unwrap();
+        if let Some(after) = stop_after {
+            // What the Stop button does.
+            std::thread::spawn(move || {
+                std::thread::sleep(after);
+                let _ = cancel_run(engine, run_id);
+            });
+        }
         let deadline = Instant::now() + Duration::from_secs(300);
         let mut events = Vec::new();
         let mut session = None;
@@ -2631,7 +2855,8 @@ mod live_local_pi {
     fn pi_and_oh_my_pi_chat_with_a_local_model() {
         let model =
             std::env::var("NOAI_LOCAL_MODEL").unwrap_or_else(|_| "ollama/qwen3:0.6b-32k".into());
-        for harness in ["pi", "omp"] {
+        // An Oh My Pi chat that asks you runs over ACP (`omp --mode acp`).
+        for (harness, interactive) in [("pi", false), ("omp", false), ("omp", true)] {
             let root =
                 std::env::temp_dir().join(format!("noai-local-{harness}-{}", uuid::Uuid::new_v4()));
             let (events, session) = run(
@@ -2640,6 +2865,8 @@ mod live_local_pi {
                 None,
                 "Remember the word kiwi. Reply with exactly: noted",
                 &root,
+                interactive,
+                None,
             );
             assert_eq!(
                 events.last().unwrap().kind,
@@ -2663,6 +2890,8 @@ mod live_local_pi {
                 Some(session),
                 "What word did I ask you to remember? One word.",
                 &root,
+                interactive,
+                None,
             );
             assert_eq!(
                 events.last().unwrap().kind,
@@ -2675,12 +2904,176 @@ mod live_local_pi {
                 .filter(|e| e.kind == "text")
                 .filter_map(|e| e.text.clone())
                 .collect();
-            println!("{harness} resumed reply: {reply}");
+            println!("{harness} (asks: {interactive}) resumed reply: {reply}");
             assert!(
                 !reply.trim().is_empty(),
                 "{harness}: the resumed chat gave no reply"
             );
             let _ = std::fs::remove_dir_all(&root);
         }
+    }
+
+    /// Stop a reply part-way, as the Stop button does, then send the next
+    /// message in the same chat: it must get a reply, whether the stopped run
+    /// saved its session (it continues) or not (Oh My Pi starts afresh).
+    #[test]
+    #[ignore]
+    fn a_stopped_chat_carries_on() {
+        let model =
+            std::env::var("NOAI_LOCAL_MODEL").unwrap_or_else(|_| "ollama/qwen3:0.6b-32k".into());
+        for (harness, after) in [("pi", 1), ("pi", 3), ("omp", 1), ("omp", 6)] {
+            let root =
+                std::env::temp_dir().join(format!("noai-stop-{harness}-{}", uuid::Uuid::new_v4()));
+            let (events, session) = run(
+                harness,
+                &model,
+                None,
+                "Write a 2000 word story about a kiwi bird.",
+                &root,
+                false,
+                Some(Duration::from_secs(after)),
+            );
+            let last = events.last().unwrap();
+            println!(
+                "{harness} stopped after {after}s: {} {:?}, session {session:?}",
+                last.kind, last.text
+            );
+            // The tiny local model sometimes fails on its own first ("token
+            // repeat limit reached"); the next message must work either way.
+            assert!(
+                last.text.as_deref() == Some("Cancelled") || last.kind == "error",
+                "{harness} wasn't stopped"
+            );
+            let (events, _) = run(
+                harness,
+                &model,
+                session,
+                "Reply with exactly: ready",
+                &root,
+                false,
+                None,
+            );
+            assert_eq!(
+                events.last().unwrap().kind,
+                "done",
+                "{harness} after a stop: {:?}",
+                events.last().unwrap().text
+            );
+            assert!(events.iter().any(|e| e.kind == "text"));
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    /// The opening message of a hand-off, made by the app's own
+    /// `handoffPrompt` (src/js/core/chat-tree.js), so this can't drift from it.
+    fn handoff_prompt(
+        title: &str,
+        from_agent: &str,
+        messages: &[(&str, String)],
+        note: &str,
+    ) -> String {
+        use std::io::Write;
+        let messages: Vec<_> = messages
+            .iter()
+            .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+            .collect();
+        let input = serde_json::json!({ "from": { "title": title, "messages": messages }, "note": note, "fromAgent": from_agent });
+        let module =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/js/core/chat-tree.js");
+        let script = format!(
+            "import {{ handoffPrompt }} from {:?}; let s = ''; process.stdin.on('data', d => s += d); process.stdin.on('end', () => {{ const i = JSON.parse(s); process.stdout.write(handoffPrompt(i.from, i.note, {{ fromAgent: i.fromAgent }})); }});",
+            format!("file://{}", module.canonicalize().unwrap().display())
+        );
+        let mut child = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", &script])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("node");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn reply(events: &[RunEvent]) -> String {
+        events
+            .iter()
+            .filter(|e| e.kind == "text")
+            .filter_map(|e| e.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    /// A chat handed from one agent to the next (Ollama → Pi → Oh My Pi →
+    /// Ollama) keeps what the first chat was about: each new agent starts a
+    /// fresh session with only the hand-off message, as in the app.
+    #[test]
+    #[ignore]
+    fn a_hand_off_carries_the_context() {
+        let model =
+            std::env::var("NOAI_LOCAL_MODEL").unwrap_or_else(|_| "ollama/qwen3:0.6b-32k".into());
+        let ollama_model = model.trim_start_matches("ollama/").to_string();
+        let model_for = |harness: &str| {
+            if harness == "ollama" {
+                ollama_model.clone()
+            } else {
+                model.clone()
+            }
+        };
+        let root = std::env::temp_dir().join(format!("noai-handoff-{}", uuid::Uuid::new_v4()));
+        let first = "The code word is PLUM. Reply with exactly: noted";
+        let (events, _) = run(
+            "ollama",
+            &model_for("ollama"),
+            None,
+            first,
+            &root,
+            false,
+            None,
+        );
+        assert_eq!(events.last().unwrap().kind, "done");
+        let mut chat = vec![("user", first.to_string()), ("assistant", reply(&events))];
+        let mut from = "Ollama";
+        for (harness, label) in [("pi", "Pi"), ("omp", "Oh My Pi"), ("ollama", "Ollama")] {
+            let note = "What is the code word in the previous chat? Reply with only that word.";
+            let prompt = handoff_prompt("Code word", from, &chat, note);
+            let (events, _) = run(
+                harness,
+                &model_for(harness),
+                None,
+                &prompt,
+                &root,
+                false,
+                None,
+            );
+            assert_eq!(
+                events.last().unwrap().kind,
+                "done",
+                "{harness}: {:?}",
+                events.last().unwrap().text
+            );
+            let answer = reply(&events);
+            println!("{from} → {label}: {answer}");
+            assert!(
+                answer.to_uppercase().contains("PLUM"),
+                "{label} lost the context: {answer}"
+            );
+            // The app saves the hand-off as its short display line, not the whole prompt.
+            chat = vec![
+                (
+                    "user",
+                    format!("Hand-off from \u{201c}Code word\u{201d}: {note}"),
+                ),
+                ("assistant", answer),
+            ];
+            from = label;
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

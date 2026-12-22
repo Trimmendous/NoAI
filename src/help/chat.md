@@ -16,6 +16,15 @@ A chat stays in the folder it started in. Picking another folder starts a new ch
 - **Split panes**: the buttons at the top of a pane split it right or down. Drag a tab onto a pane's edge to split there, or onto its middle to swap it in. Drag the line between panes to resize.
 - **Separate windows**: drag a tab outside the window, or use a pane's ↗ button, to open the chat in its own window. Drag that window's **Dock** handle back onto Noai to put it back.
 
+## Several chats at once in the sidebar
+
+⌘-click (Ctrl-click on Windows and Linux) chats to pick several, or Shift-click to pick everything between two chats. You can also choose **Select** from a chat's ⋯ menu. A bar above the list shows how many are picked:
+
+- **Move** files them all in a group (or a new one), pins or unpins them, or takes them out of their group.
+- **Delete** removes them after one confirmation. Chats that are still running are left alone.
+- Drag any picked chat to move them all together.
+- Right-click a picked chat for the same menu. **Esc**, **✕** or a plain click clears the selection.
+
 ## Finding old chats
 
 Press **⌘K** and type part of a chat's name, or open **Sessions**, which lists every conversation.
@@ -23,3 +32,11 @@ Press **⌘K** and type part of a chat's name, or open **Sessions**, which lists
 ## Permissions
 
 Agents ask before doing anything risky. In a chat nobody is there to click "allow", so actions that need approval are refused, unless you tick **Dangerously bypass permissions**, which lets the agent run anything. Only use that in folders you'd be fine losing.
+
+You can switch **Dangerously bypass permissions** at any time, even while the agent is working. Switched on mid-reply, it approves whatever the agent is asking and everything else it asks until the reply ends; from the next message the agent starts with permissions bypassed. Switch it off and the agent asks again. The box around the message field turns red while it's on. ⌘K › **Bypass permissions in this chat** does the same.
+
+**Continue** (beside Stop) runs the agent again in the same chat without a new message: handy after you've refused something, the agent stopped partway, or you've just switched on bypassing permissions.
+
+## Agent commands
+
+Type an agent's own commands as a message and they go straight to it. Claude Code, for example, understands `/context`, `/cost`, `/model`, `/mcp`, `/compact`, `/clear` and your own custom commands and skills. Most answer without calling a model. `/clear` starts the chat on a fresh session, and the agent forgets what came before. Commands that only work in Claude Code's full-screen terminal (`/help`, `/status`) reply that they aren't available here. A command the agent doesn't know is sent to the model as an ordinary message.

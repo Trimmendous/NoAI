@@ -7,9 +7,11 @@
 //! content blocks, a final `result` with `usage`), so lines go through the
 //! same parser as Claude's.
 //!
-//! Not yet verified against an installed CLI: transcripts aren't imported
-//! (no Sessions or metrics history), and there is no model list command, so
-//! only models set in ~/.qwen/settings.json or `OPENAI_MODEL` are offered.
+//! Checked with Qwen Code 0.30.3 on a local Ollama model (qwen3:0.6b-32k):
+//! reply, resume, tool steps, tokens, plan mode and errors. Transcripts aren't
+//! imported (no Sessions or metrics history), and there is no model list
+//! command, so the models offered are those in ~/.qwen/settings.json
+//! (`model.name` and every `modelProviders` entry) and `OPENAI_MODEL`.
 
 use super::{claude::parse_claude, BoxFuture, Harness, Permission};
 use crate::adapters::{JobPermissions, RunEvent, RunRequest};
@@ -84,7 +86,7 @@ impl Harness for Qwen {
     }
 
     fn parse(&self, request: &RunRequest, value: &Value) -> Vec<RunEvent> {
-        parse_claude(request, value)
+        parse_qwen(request, value)
     }
 
     fn models(&self) -> BoxFuture<Vec<HarnessModel>> {
@@ -117,7 +119,7 @@ impl Harness for Qwen {
         vec![
             AccountSection::new(
                 "Check the account",
-                "Qwen Code signs in with Qwen OAuth or uses an OpenAI-compatible API key.",
+                "Qwen Code signs in with a Qwen account (a Plus or Pro subscription) or uses an API key for an OpenAI-compatible provider, which can be a local Ollama with no account.",
                 vec![
                     SetupStep::run("Start Qwen Code in a terminal.", "qwen"),
                     SetupStep::say("Type /auth to see and change how it signs in."),
@@ -128,22 +130,96 @@ impl Harness for Qwen {
                 "Pick Qwen OAuth, or set an OpenAI-compatible key and endpoint. Noai uses it from the next run.",
                 vec![
                     SetupStep::say("In qwen, type /auth and choose a sign-in method."),
-                    SetupStep::say("Or set OPENAI_API_KEY, OPENAI_BASE_URL and OPENAI_MODEL in your shell profile."),
+                    SetupStep::say("Or set OPENAI_API_KEY, OPENAI_BASE_URL and OPENAI_MODEL in your user environment."),
                     SetupStep::say("Come back here and press Check again."),
                 ],
             ),
             AccountSection::new(
+                "Use a local model (Ollama)",
+                "Runs on a model on this computer, with no sign-in. Headless runs can't use the browser sign-in anyway.",
+                vec![
+                    SetupStep::run("Download a model that can call tools, and give it at least a 32K context (Context length in the Ollama app, or OLLAMA_CONTEXT_LENGTH=32768).", "ollama pull qwen3:0.6b"),
+                    SetupStep::say("In ~/.qwen/settings.json add \"modelProviders\": {\"openai\": [{\"id\": \"MODEL\", \"baseUrl\": \"http://localhost:11434/v1\", \"envKey\": \"OLLAMA_API_KEY\"}]}, \"env\": {\"OLLAMA_API_KEY\": \"ollama\"} (any placeholder key works), \"security\": {\"auth\": {\"selectedType\": \"openai\"}} and \"model\": {\"name\": \"MODEL\"}."),
+                    SetupStep::say("Come back here and press Check again: the model appears in Noai's list. A model that isn't in modelProviders is replaced by model.name."),
+                ],
+            ),
+            AccountSection::new(
                 "Configure",
-                "Qwen Code keeps its settings in ~/.qwen/settings.json. Noai offers the model set there or in OPENAI_MODEL.",
+                "Qwen Code keeps its settings in ~/.qwen/settings.json. Noai offers model.name, the models under modelProviders and OPENAI_MODEL.",
                 vec![SetupStep::say("Set the model under \"model\" in ~/.qwen/settings.json, or pick one with /model in qwen.")],
             ),
             AccountSection::new(
                 "Sign out",
                 "Switching sign-in method in /auth replaces the old one. Jobs using Qwen Code stop with a sign-in error until it's set up again.",
-                vec![SetupStep::say("In qwen, type /auth and choose another method, or remove the key from your shell profile.")],
+                vec![SetupStep::say("In qwen, type /auth and choose another method, or remove the key from your user environment.")],
             ),
         ]
     }
+}
+
+/// Claude-style lines, plus what Qwen Code 0.30 does differently (seen with
+/// qwen3 on Ollama):
+/// - Most tools sit behind a `tool_call` bridge (`{name, arguments}`), so a
+///   step is shown as the tool it calls.
+/// - A failed model call (Ollama down) is also sent as reply text
+///   "[API Error: …]"; the run's error carries it instead, from `result`.
+/// - A `--model` that isn't in its settings is silently replaced by the
+///   configured one, which `system/init` names.
+fn parse_qwen(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
+    let bridged = value["message"]["content"]
+        .as_array()
+        .is_some_and(|blocks| {
+            blocks
+                .iter()
+                .any(|block| block["type"] == "tool_use" && block["name"] == "tool_call")
+        });
+    let mut events = if bridged {
+        let mut value = value.clone();
+        for block in value["message"]["content"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            if block["type"] != "tool_use" || block["name"] != "tool_call" {
+                continue;
+            }
+            if let Some(name) = block["input"]["name"].as_str().map(str::to_owned) {
+                let arguments = block["input"]["arguments"].clone();
+                block["name"] = Value::String(name);
+                block["input"] = if arguments.is_object() {
+                    arguments
+                } else {
+                    Value::Object(Default::default())
+                };
+            }
+        }
+        parse_claude(request, &value)
+    } else {
+        parse_claude(request, value)
+    };
+    if value["type"] == "assistant" {
+        events.retain(|event| {
+            !(event.kind == "text"
+                && event
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.trim_start().starts_with("[API Error:")))
+        });
+    }
+    if value["type"] == "system" && value["subtype"] == "init" {
+        if let (Some(asked), Some(used)) = (request.model.as_deref(), value["model"].as_str()) {
+            if asked != used {
+                events.push(RunEvent::new(
+                    request,
+                    "notice",
+                    Some(format!(
+                        "Qwen Code has no model {asked} in its settings, so it used {used}. Add it under modelProviders in ~/.qwen/settings.json."
+                    )),
+                ));
+            }
+        }
+    }
+    events
 }
 
 /// `model.name` (or an older plain `model` string) from settings, then `OPENAI_MODEL`.
@@ -153,6 +229,21 @@ fn qwen_configured_models(settings: Option<&Value>, env: Option<&str>) -> Vec<St
         let model = &settings["model"];
         if let Some(name) = model["name"].as_str().or(model.as_str()) {
             models.push(name.trim().to_owned());
+        }
+        // Every model of every provider set up in settings (e.g. Ollama's).
+        for providers in settings["modelProviders"]
+            .as_object()
+            .into_iter()
+            .flat_map(|map| map.values())
+        {
+            for entry in providers.as_array().into_iter().flatten() {
+                if let Some(id) = entry["id"].as_str() {
+                    let id = id.trim().to_owned();
+                    if !models.contains(&id) {
+                        models.push(id);
+                    }
+                }
+            }
         }
     }
     if let Some(name) = env {

@@ -14,11 +14,11 @@ export const USAGE_ONLY_PROVIDERS = Object.freeze([
   Object.freeze({ id: 'openrouter', label: 'OpenRouter', harness: null, account: [
     section('Change account', 'Noai reads OpenRouter usage with the API key in OPENROUTER_API_KEY.', [
       say('Create a key for the account you want on openrouter.ai under Settings \u203a Keys.'),
-      say('Add export OPENROUTER_API_KEY=\u2026 to your shell profile (for example ~/.zshrc), then quit and reopen Noai.'),
-      run('Check that a key is set (it prints 1 or 0, never the key).', 'printenv OPENROUTER_API_KEY | grep -c .'),
+      say('Set OPENROUTER_API_KEY in your user environment, then quit and reopen Noai.'),
+      run('Check with Node.js. This prints true or false without revealing the key.', 'node -p "Boolean(process.env.OPENROUTER_API_KEY)"'),
     ]),
     section('Sign out', 'Removes OpenRouter from Noai.', [
-      say('Delete the OPENROUTER_API_KEY line from your shell profile, then quit and reopen Noai.'),
+      say('Remove OPENROUTER_API_KEY from your user environment, then quit and reopen Noai.'),
       say('To stop the key working anywhere, delete it on openrouter.ai under Settings \u203a Keys.'),
     ]),
   ] }),

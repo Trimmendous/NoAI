@@ -52,6 +52,8 @@
   --warning: #b25000;
   --error: #d70015;
   --success: #248a3d;
+  /* Running, in progress, plain usage: never the accent, which a theme may make red or green. */
+  --info: #0066cc;
   --shadow: rgba(0, 0, 0, 0.06);
   --shadow-strong: rgba(0, 0, 0, 0.18);
   --card-shadow: 0 0 0 .5px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.05);
@@ -104,6 +106,7 @@
   --warning: #ff9f0a;
   --error: #ff6961;
   --success: #30d158;
+  --info: #64b5ff;
   --shadow: rgba(0, 0, 0, 0.3);
   --shadow-strong: rgba(0, 0, 0, 0.55);
   --card-shadow: 0 0 0 .5px rgba(255, 255, 255, 0.07);

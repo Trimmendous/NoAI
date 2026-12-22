@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupChats, liveSubagents, chatDigest, handoffPrompt, addLink, projectName } from '../src/js/core/chat-tree.js';
+import { groupChats, placeChat, liveSubagents, chatDigest, handoffPrompt, addLink, projectName } from '../src/js/core/chat-tree.js';
 
 const chat = (id, projectPath, updatedAt, extra = {}) => ({ id, title: `Chat ${id}`, harness: 'claude', projectPath, updatedAt, messages: [{ role: 'user', content: 'hi' }], ...extra });
 
@@ -90,4 +90,27 @@ test('older replies recover their agent from each handoff without guessing a mod
   assert.equal(messages[2].agentLabel, 'Claude Code');
   assert.equal(messages[2].model, undefined);
   assert.equal(messages[4].model, 'saved');
+});
+
+test('manual slots survive activity and search while new chats stay visible', () => {
+  const ids = ['a','b','c'];
+  const order = placeChat(ids,'a','b',true);
+  assert.deepEqual(order,['b','a','c']);
+  assert.deepEqual(placeChat(order,'c','b',false),['c','b','a']);
+  assert.deepEqual(placeChat(order,'a','a',true),order);
+  const rows = [...ids,'d'].map(id => chat(id,'/x',id === 'a' ? '2026-12-21' : '2026-12-01'));
+  const orders = { '/x':order };
+  assert.deepEqual(groupChats(rows,{orders})[0].chats.map(c=>c.id),['d','b','a','c']);
+  assert.deepEqual(groupChats(rows,{orders,query:'chat b'})[0].chats.map(c=>c.id),['b']);
+});
+
+test('several chats land together where they are dropped', async () => {
+  const { placeChats } = await import('../src/js/core/chat-tree.js');
+  assert.deepEqual(placeChats(['a', 'b', 'c', 'd'], ['d', 'a'], 'b', true), ['b', 'd', 'a', 'c']);
+  // From another section: inserted before the target.
+  assert.deepEqual(placeChats(['a', 'b'], ['x', 'y'], 'b', false), ['a', 'x', 'y', 'b']);
+  // Dropped on one of themselves: they gather where it was.
+  assert.deepEqual(placeChats(['a', 'b', 'c', 'd'], ['a', 'c'], 'c', false), ['b', 'a', 'c', 'd']);
+  // On an empty group.
+  assert.deepEqual(placeChats([], ['x'], undefined, false), ['x']);
 });

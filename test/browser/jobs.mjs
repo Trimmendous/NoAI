@@ -21,6 +21,10 @@ try {
   window.fixtureTasks=[{id:'recurring',title:'Recurring review',status:'scheduled',intervalSeconds:86400,lastRunId:'latest',nextRunAt:now+86000},{id:'done',title:'Completed one-time',status:'completed',lastRunId:'done-run'},{id:'empty',title:'Legacy completion',status:'completed'},{id:'pending',title:'Next review',status:'scheduled',nextRunAt:now+3600}].map(t=>({prompt:'Current job prompt',harness:'codex',projectPath:'/fixture/project',permissions:'workspace-network',createdAt:now-20000,...t}));
   window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{ if (command === 'get_tour') return { seen: true };
    switch(command){
+    case 'get_digest':return {task:null,runs:window.digestFixture ||= [
+      run('mon',new Date(2026,11,14,23,59).getTime()/1000,[text('Monday report')]),
+      run('wed',new Date(2026,11,16,1,10).getTime()/1000,[text('# Daily digest — Wednesday, December 14')]),
+    ]};
     case 'load_workspace':return null;
     case 'runtime_status':return {platform:'linux',harnesses:[{id:'codex',label:'Codex',installed:true,permissions:[{id:'workspace-network',label:'Project + network'}]}]};
     case 'list_scheduled_tasks':return window.fixtureTasks;
@@ -34,6 +38,21 @@ try {
  });
  await page.goto(process.env.NOAI_PREVIEW || 'http://127.0.0.1:1448');
  const nav=async name=>{await page.locator(`[data-view="${name}"]`).first().evaluate(n=>n.click());};
+ await nav('digest');
+ await page.locator('#digest-strip [data-run="wed"].is-selected').waitFor();
+ assert.equal(await page.locator('#digest-strip .is-gap strong').textContent(),'15');
+ assert.match(await page.locator('#digest-output h3').innerText(), /Wednesday, December 16, 2026/);
+ await page.evaluate(()=>window.digestFixture.push({...window.digestFixture[1],runId:'late',startedAt:Math.floor(Date.now()/1000),status:'needs_attention',
+   events:[{type:'text',text:'Login expired'},{type:'error',text:'Login expired'}]}));
+ await page.locator('#digest-refresh').click();
+ await page.locator('#digest-strip [data-run="late"].is-selected').waitFor();
+ assert.equal(await page.locator('#digest-output h3').innerText(),'Partial report');
+ assert.equal(await page.locator('#digest-output').getByText('Login expired',{exact:true}).count(),1);
+ assert.equal(await page.locator('#digest-facts .digest-fact').count(),4);
+ assert.equal(await page.locator('#digest-facts .digest-fact').nth(2).locator('strong').innerText(),'3');
+ await page.locator('#digest-strip [data-run="mon"]').click();
+ await page.locator('#digest-refresh').click();
+ await page.locator('#digest-strip [data-run="mon"].is-selected').waitFor();
  for(const theme of ['light','dark']) for(const width of [1280,390]) {
   await page.setViewportSize({width,height:900});
   if (await page.evaluate(()=>document.documentElement.dataset.theme)!==theme) {await page.evaluate(t=>{const input=document.querySelector(`#theme-options input[value="${t}"]`);input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));},theme);}
@@ -104,6 +123,10 @@ try {
   await page.getByRole('button',{name:/^Completed one-time/}).click();
   assert.equal(await page.locator('#job-open-conversation').isEnabled(),true);
   await page.screenshot({path:`${output}/detail-${theme}-${width}.png`});
+  await page.getByRole('button', { name: 'Run insights', exact: true }).click();
+  await page.getByRole('heading', { name: 'Configuration and approvals' }).waitFor();
+  await page.getByRole('heading', { name: 'Network peers' }).waitFor();
+  await page.locator('#job-back').click();
   await page.locator('#job-open-conversation').click();
   await page.getByText('Completed answer',{exact:true}).waitFor();
   await page.screenshot({path:`${output}/conversation-${theme}-${width}.png`});

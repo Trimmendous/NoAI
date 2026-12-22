@@ -10,7 +10,9 @@
 //! `--auto` approves them. OpenCode keeps sessions in SQLite, which Noai
 //! doesn't read, so there is no history import.
 
-use super::{token_event, BoxFuture, Harness, Permission, TokenKeys};
+use super::{
+    clip, token_event, tool_call_text, tool_output_text, BoxFuture, Harness, Permission, TokenKeys,
+};
 use crate::adapters::{find_binary, JobPermissions, RunEvent, RunRequest};
 use crate::providers::{AccountSection, HarnessModel, ProviderUsageSnapshot, SetupStep};
 use serde_json::{json, Value};
@@ -146,6 +148,17 @@ impl Harness for OpenCode {
                 ],
             ),
             AccountSection::new(
+                "Use a local model (Ollama)",
+                "OpenCode can run on a model on this computer without any sign-in. Add Ollama as an OpenAI-compatible provider in ~/.config/opencode/opencode.json, then pick it in Noai.",
+                vec![
+                    SetupStep::run("Download a model that can call tools.", "ollama pull qwen3:0.6b"),
+                    SetupStep::say("Give it at least a 32K context: OpenCode's instructions alone fill Ollama's default 4K. Set Context length in the Ollama app, or start the server with OLLAMA_CONTEXT_LENGTH=32768."),
+                    SetupStep::say("Add to opencode.json: \"provider\": {\"ollama\": {\"npm\": \"@ai-sdk/openai-compatible\", \"options\": {\"baseURL\": \"http://localhost:11434/v1\"}, \"models\": {\"MODEL\": {}}}}, with MODEL the name Ollama lists."),
+                    SetupStep::say("Optionally set \"model\": \"ollama/MODEL\" to make it the default."),
+                    SetupStep::run("Check that OpenCode lists it as ollama/MODEL.", "opencode models"),
+                ],
+            ),
+            AccountSection::new(
                 "Sign out",
                 "Removes a provider's credentials from OpenCode. Jobs using that provider stop with a sign-in error.",
                 vec![SetupStep::run("Pick the provider to sign out of.", "opencode auth logout")],
@@ -171,11 +184,53 @@ fn parse_opencode(request: &RunRequest, value: &Value) -> Vec<RunEvent> {
             }
         }
         "tool_use" => {
+            let state = &part["state"];
+            let name = part["tool"].as_str().unwrap_or("tool");
             events.push(RunEvent::new(
                 request,
                 "activity",
-                part["tool"].as_str().map(str::to_owned),
+                Some(tool_call_text(name, &state["input"])),
             ));
+            // A refused or failed call (the plan agent's blocked edits, a
+            // missing file) says why in `state.error`.
+            if state["status"] == "error" {
+                let error = state["error"].as_str().unwrap_or("The tool failed.");
+                events.push(RunEvent::new(
+                    request,
+                    "tool_error",
+                    Some(clip(error, 1500)),
+                ));
+            } else if let Some(output) = tool_output_text(&state["output"]) {
+                events.push(RunEvent::new(request, "tool_output", Some(output)));
+            }
+        }
+        // OpenCode retries a failed model call by itself (about 90 seconds of
+        // backoff before its final `error`). A transport failure (Ollama or
+        // the provider unreachable) shows as reconnecting; any other retry,
+        // such as a rate limit, as a notice, never as a connection problem.
+        "retry" => {
+            let error = &value["error"];
+            let message = error["message"].as_str().unwrap_or("The model call failed");
+            let attempt = value["attempt"].as_u64().unwrap_or(0);
+            let transport = error["type"]
+                .as_str()
+                .is_some_and(|kind| kind.contains("transport"))
+                || crate::adapters::connection_failure(message);
+            events.push(if transport {
+                RunEvent::new(
+                    request,
+                    "reconnecting",
+                    Some(format!("Reconnecting... attempt {attempt} ({message})")),
+                )
+            } else {
+                RunEvent::new(
+                    request,
+                    "notice",
+                    Some(format!(
+                        "OpenCode is retrying (attempt {attempt}): {message}"
+                    )),
+                )
+            });
         }
         "step_finish" => {
             if let Some(mut event) = token_event(request, &step_tokens(part), &TOKENS, false, false)
@@ -311,6 +366,60 @@ mod tests {
         assert_eq!(usage["outputTokens"], 7);
         assert_eq!(usage["cacheReadTokens"], 40);
         assert_eq!(events[4].text.as_deref(), Some("Rate limit exceeded"));
+    }
+
+    #[test]
+    fn real_output_from_a_local_ollama_model() {
+        // Captured from OpenCode 2.5.1 (@opencode/cli) running qwen3:0.6b-32k on
+        // Ollama: a read tool call, the plan agent refusing a write, a model
+        // Ollama doesn't have, and a retry while Ollama was down.
+        let r = request();
+        let events: Vec<RunEvent> = include_str!("fixtures/opencode-ollama-qwen3.jsonl")
+            .lines()
+            .flat_map(|line| OpenCode.parse(&r, &serde_json::from_str(line).unwrap()))
+            .collect();
+        let find = |kind: &'static str| events.iter().filter(move |e| e.kind == kind);
+        assert_eq!(find("session").count(), 3);
+        assert_eq!(
+            find("activity").next().unwrap().text.as_deref(),
+            Some("read\nnote.txt")
+        );
+        assert!(find("tool_output")
+            .next()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("secret word: mango"));
+        assert!(find("text").any(|e| e.text.as_deref().unwrap().contains("mango")));
+        let usage = find("usage").next().unwrap().usage.clone().unwrap();
+        assert!(usage["inputTokens"].as_u64().unwrap() > 0);
+        assert!(find("tool_error")
+            .next()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("outside the Plan directory"));
+        assert_eq!(
+            find("error").next().unwrap().text.as_deref(),
+            Some("Model unavailable: ollama/nope:1b")
+        );
+        let retry = find("reconnecting").next().unwrap().text.clone().unwrap();
+        assert!(crate::adapters::is_reconnecting(&retry), "{retry}");
+        assert!(crate::adapters::connection_failure(&retry), "{retry}");
+    }
+
+    #[test]
+    fn a_retry_that_is_not_a_connection_problem_is_a_notice() {
+        let line = json!({"type":"retry","attempt":2,"error":{"type":"provider.rate-limit","message":"Rate limit exceeded"}});
+        let events = OpenCode.parse(&request(), &line);
+        assert_eq!(events[0].kind, "notice");
+        assert!(events[0]
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("Rate limit exceeded"));
     }
 
     #[test]

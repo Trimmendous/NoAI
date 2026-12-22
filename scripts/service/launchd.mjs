@@ -3,7 +3,7 @@
 // leaves it enabled, uninstall removes it.
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
+import { posix as path } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 // Keep in sync with LAUNCHD_LABEL in src-tauri/src/daemon.rs.

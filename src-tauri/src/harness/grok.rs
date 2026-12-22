@@ -207,7 +207,7 @@ impl Harness for Grok {
             AccountSection::new(
                 "Install",
                 "xAI's installer puts grok on your PATH.",
-                vec![SetupStep::run("Install Grok Build (macOS, Linux).", "curl -fsSL https://x.ai/cli/install.sh | bash")],
+                vec![SetupStep::link("Check system requirements and install Grok Build.", "https://x.ai/cli")],
             ),
         ]
     }

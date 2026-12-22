@@ -1,6 +1,6 @@
 import { element } from './dom.js';
 import { renderMarkdown } from './markdown.js';
-import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel } from '../core/catalog.js';
+import { getHarness, preferredHarness, harnessOptionLabel, pickableHarnesses } from '../core/catalog.js';
 import { normalizeMetrics } from '../core/metrics.js';
 import { digestWindows, liveWindow, digestFacts } from '../core/digest-stats.js';
 
@@ -25,6 +25,16 @@ export function localTimeOf(epochSeconds) {
 export function digestText(run) {
   const texts = (run?.events || []).filter(event => event.type === 'text' && event.text?.trim());
   return texts.at(-1)?.text || '';
+}
+
+const pending = run => ['running', 'waiting'].includes(run.status);
+
+export function partialReason(run) {
+  if (pending(run) || (run.status === 'completed' && digestText(run))) return '';
+  const error = [...(run.events || [])].reverse().find(event => event.type === 'error' && event.text?.trim());
+  if (error) return error.text.trim();
+  if (run.status === 'completed') return 'The agent finished without returning a summary.';
+  return run.result?.trim() || digestText(run).trim() || 'The agent stopped without reporting a reason.';
 }
 
 export function isEnabled(task) {
@@ -67,6 +77,42 @@ const when = seconds => new Date(seconds * 1000).toLocaleString([], { weekday: '
 const shortWhen = seconds => new Date(seconds * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const compact = value => Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 
+// Walk local calendar dates so DST changes never add or drop a tile.
+export function digestCalendar(runs) {
+  const sorted = runs.filter(run => Number.isFinite(run.startedAt)).sort((a, b) => a.startedAt - b.startedAt);
+  const entries = [];
+  let cursor;
+  for (const run of sorted) {
+    const date = new Date(run.startedAt * 1000);
+    const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    if (cursor && cursor < day) {
+      const first = new Date(cursor);
+      // Collapse long breaks instead of rendering years of empty days.
+      const limit = new Date(first);
+      limit.setDate(limit.getDate() + 7);
+      if (day > limit) {
+        const end = new Date(day);
+        end.setDate(end.getDate() - 1);
+        entries.push({ date: first, end });
+      } else {
+        while (cursor < day) {
+          entries.push({ date: new Date(cursor) });
+          cursor.setDate(cursor.getDate() + 1);
+        }
+      }
+    }
+    entries.push({ date, run });
+    cursor = day;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return entries;
+}
+
+export function digestSelection(runs, pinned) {
+  if (pinned === 'now' || runs.some(run => run.runId === pinned)) return pinned;
+  return [...runs].sort((a, b) => b.startedAt - a.startedAt)[0]?.runId || 'now';
+}
+
 export function initDigest({ get, set, runNow, getModels, getCustomModels, getRuntime, fetchMetrics, fetchJobRuns, onUnread = () => {}, native, toast }) {
   const form = $('#digest-form');
   const enabledNode = $('#digest-enabled');
@@ -84,6 +130,8 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
   const modelCache = new Map();
   let state = { task: null, runs: [], instructions: null };
   let rows = [], jobRuns = [], factsLoaded = false;
+  let pinned = null;
+  let revision = 0;
   let selected = null; // a run id, or 'now'
   let days = 0x7f;
   let pickDays = false; // "on chosen days" shows the day chips even for a preset's days
@@ -96,7 +144,7 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
   function renderHarnesses() {
     const previous = harnessNode.value;
     const detected = getRuntime()?.harnesses || [];
-    harnessNode.replaceChildren(...HARNESSES.filter(item => item.available).map(item => new Option(harnessOptionLabel(item, detected), item.id)));
+    harnessNode.replaceChildren(...pickableHarnesses(detected, [state.task?.harness, previous]).map(item => new Option(harnessOptionLabel(item, detected), item.id)));
     harnessNode.value = state.task?.harness || (editing && previous) || preferredHarness(detected, previous);
   }
 
@@ -204,15 +252,14 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
     try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* not kept */ }
     onUnread(unreadCount());
   }
-  const unreadCount = () => (state.runs || []).filter(run => run.status === 'completed' && digestText(run) && !isSeen(run)).length;
+  const unreadCount = () => (state.runs || []).filter(run => !pending(run) && !isSeen(run)).length;
 
   function renderStrip() {
-    const runs = [...(state.runs || [])].filter(run => Number.isFinite(run.startedAt)).sort((a, b) => a.startedAt - b.startedAt);
+    const calendar = digestCalendar(state.runs || []);
     const nodes = [], jumps = [];
     let month = '';
     const thisYear = new Date().getFullYear();
-    for (const run of runs) {
-      const date = new Date(run.startedAt * 1000);
+    for (const [index, { run, date, end }] of calendar.entries()) {
       const key = `${date.getFullYear()}-${date.getMonth()}`;
       if (key !== month) {
         month = key;
@@ -227,13 +274,29 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
         jump.addEventListener('click', () => { label.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'smooth' }); });
         jumps.push(jump);
       }
-      const failed = run.status !== 'completed' && run.status !== 'running';
-      const tile = element('button', `digest-day-tile${failed ? ' is-failed' : ''}${run.status === 'running' ? ' is-running' : ''}${run.status === 'completed' && !isSeen(run) ? ' is-unread' : ''}`);
+      if (!run) {
+        const gap = element('span', 'digest-day-tile is-gap');
+        const label = end ? [date, end].map(d => d.toLocaleDateString()).join(' – ') : date.toLocaleDateString();
+        gap.title = 'No digest recorded · ' + label;
+        gap.setAttribute('role', 'option');
+        gap.setAttribute('aria-label', gap.title);
+        gap.setAttribute('aria-disabled', 'true');
+        gap.append(element('small', '', end ? 'Gap' : date.toLocaleDateString(undefined, { weekday: 'short' })),
+          element('strong', '', end ? '…' : String(date.getDate())), element('small', '', 'None'));
+        nodes.push(gap);
+        continue;
+      }
+      const partial = !!partialReason(run);
+      const tile = element('button', `digest-day-tile${partial ? ' is-partial' : ''}${pending(run) ? ' is-running' : ''}${!pending(run) && !isSeen(run) ? ' is-unread' : ''}`);
       tile.type = 'button';
       tile.setAttribute('role', 'option');
       tile.dataset.run = run.runId;
-      tile.title = `${when(run.startedAt)}${failed ? ' · Not written' : run.status === 'running' ? ' · Writing' : ''}`;
+      tile.title = `${when(run.startedAt)}${partial ? ' · Partial report' : pending(run) ? ' · Writing' : ''}`;
       tile.append(element('small', '', date.toLocaleDateString(undefined, { weekday: 'short' })), element('strong', '', String(date.getDate())), element('i', ''));
+      if ([calendar[index - 1], calendar[index + 1]].some(item => item?.run && item.date.toDateString() === date.toDateString())) {
+        tile.append(element('small', '', date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })));
+      }
+      if (partial) tile.append(element('small', 'digest-partial-label', 'Partial'));
       tile.addEventListener('click', () => select(run.runId));
       nodes.push(tile);
     }
@@ -242,7 +305,7 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
     now.setAttribute('role', 'option');
     now.dataset.run = 'now';
     now.title = 'What has happened since the last digest, counted on this computer';
-    now.append(element('small', '', 'Since'), element('strong', '', 'Now'), element('i', ''));
+    now.append(element('small', '', new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })), element('strong', '', 'Now'), element('i', ''));
     now.addEventListener('click', () => select('now'));
     nodes.push(now);
     strip.replaceChildren(...nodes);
@@ -260,6 +323,7 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
   }
 
   function select(id, scroll = false) {
+    if (!scroll) pinned = id === digestSelection(state.runs || [], null) && id !== 'now' ? null : id;
     selected = id;
     markSelected();
     renderReader();
@@ -277,14 +341,14 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
 
   function renderFacts(since, until) {
     if (!factsLoaded) { facts.replaceChildren(element('p', 'digest-facts-note', native ? 'Counting…' : 'Facts are counted in the desktop app.')); return; }
-    const data = digestFacts(rows, jobRuns.filter(run => run.taskId !== state.task?.id), since, until);
+    const data = digestFacts(rows || [], (jobRuns || []).filter(run => run.taskId !== state.task?.id), since, until);
     const change = data.tokenChange == null ? 'No earlier period to compare' : `${data.tokenChange >= 0 ? '+' : ''}${data.tokenChange.toFixed(0)}% vs the period before`;
     const grid = element('div', 'digest-facts-grid');
     grid.append(
-      fact('Sessions', String(data.sessions), data.topModel ? `Mostly ${data.topModel}` : 'Agent sessions and Noai chats'),
-      fact('Tokens', data.tokens == null ? '—' : compact(data.tokens), data.tokens == null ? 'Not reported by your agents' : change),
-      fact('Job runs', String(data.jobRuns), data.jobFailed ? `${data.jobFailed} didn’t finish${data.failedTitles.length ? `: ${data.failedTitles.join(', ')}` : ''}` : data.jobRuns ? 'All finished' : 'None ran', data.jobFailed ? 'bad' : ''),
-      fact('Calls that worked', data.callRate == null ? '—' : `${Math.round(data.callRate * 100)}%`, data.callRate == null ? 'No calls recorded' : `${compact(data.callErrors)} failed (tools, limits, API)`, data.callRate != null && data.callRate < 0.9 ? 'warn' : ''),
+      rows == null ? fact('Sessions', '—', 'Local history unavailable') : fact('Sessions', String(data.sessions), data.topModel ? `Mostly ${data.topModel}` : 'Agent sessions and Noai chats'),
+      rows == null ? fact('Tokens', '—', 'Local history unavailable') : fact('Tokens', data.tokens == null ? '—' : compact(data.tokens), data.tokens == null ? 'Not reported by your agents' : change),
+      jobRuns == null ? fact('Job runs', '—', 'Local history unavailable') : fact('Job runs', String(data.jobRuns), data.jobFailed ? `${data.jobFailed} didn’t finish${data.failedTitles.length ? `: ${data.failedTitles.join(', ')}` : ''}` : data.jobRuns ? 'All finished' : 'None ran', data.jobFailed ? 'bad' : ''),
+      rows == null ? fact('Calls that worked', '—', 'Local history unavailable') : fact('Calls that worked', data.callRate == null ? '—' : `${Math.round(data.callRate * 100)}%`, data.callRate == null ? 'No calls recorded' : `${compact(data.callErrors)} failed (tools, limits, API)`, data.callRate != null && data.callRate < 0.9 ? 'warn' : ''),
     );
     const span = element('p', 'digest-facts-note', `${shortWhen(since)} → ${until >= Date.now() / 1000 - 60 ? 'now' : shortWhen(until)} · Counted on this computer from your local history, without AI`);
     facts.replaceChildren(grid, span);
@@ -312,35 +376,46 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
     }
     const { run, since, until } = entry;
     renderFacts(since, until);
-    markSeen(run);
+    if (!pending(run)) markSeen(run);
     strip.querySelector(`[data-run="${CSS.escape(run.runId)}"]`)?.classList.remove('is-unread');
     output.append(element('p', 'digest-meta', `${when(run.startedAt)} · ${getHarness(run.harness)?.label || run.harness || ''}${run.model ? ` · ${run.model}` : ''}`));
-    const text = digestText(run);
-    if (run.status === 'running') output.append(element('p', 'digest-pending', text ? 'Still writing…' : 'Writing your digest…'));
+    const reason = partialReason(run);
+    if (reason) {
+      const notice = element('section', 'digest-partial');
+      notice.append(element('h3', '', 'Partial report'),
+        element('p', '', 'The written summary is unavailable. Local metrics are calculated separately.'),
+        element('p', 'digest-reason', reason));
+      output.append(notice);
+      return;
+    }
+    const text = digestText(run).replace(/^# Daily digest\s*[—–-][^\n]*/i,
+      '# Daily digest — ' + new Date(run.startedAt * 1000).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
+    if (pending(run)) output.append(element('p', 'digest-pending', run.status === 'waiting' ? 'Waiting for the agent…' : text ? 'Still writing…' : 'Writing your digest…'));
     if (text) output.append(renderMarkdown(text));
-    else if (run.status !== 'running') output.append(element('p', 'digest-error', `${run.result || 'This digest did not produce a report.'} The facts above don’t need the agent, so they’re complete.`));
   }
 
-  async function loadFacts() {
+  async function loadFacts(ticket) {
     if (!native) return;
-    try {
-      const [metrics, runs] = await Promise.all([fetchMetrics(), fetchJobRuns().catch(() => [])]);
-      rows = normalizeMetrics(metrics.records || []);
-      jobRuns = runs;
-      factsLoaded = true;
-    } catch { factsLoaded = true; }
+    const [metrics, runs] = await Promise.allSettled([
+      Promise.resolve().then(() => fetchMetrics()).then(data => normalizeMetrics(data.records || [])),
+      Promise.resolve().then(() => fetchJobRuns()),
+    ]);
+    if (ticket !== revision) return;
+    rows = metrics.status === 'fulfilled' ? metrics.value : null;
+    jobRuns = runs.status === 'fulfilled' ? runs.value : null;
+    factsLoaded = true;
   }
 
   async function refresh() {
+    const ticket = ++revision;
     try {
-      const [next] = await Promise.all([get(), loadFacts()]);
+      const [next] = await Promise.all([get(), loadFacts(ticket)]);
+      if (ticket !== revision) return;
       state = next;
       // First time: digests written before this count as read.
       if (!seen) { seen = (state.runs || []).map(run => run.runId); try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* not kept */ } }
       const runs = state.runs || [];
-      if (!selected || (selected !== 'now' && !runs.some(run => run.runId === selected))) {
-        selected = [...runs].sort((a, b) => b.startedAt - a.startedAt).find(run => digestText(run) || run.status === 'running')?.runId || 'now';
-      }
+      selected = digestSelection(runs, pinned);
       renderSettings();
       renderStrip();
       select(selected, true);
@@ -360,7 +435,7 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
     busy = true;
     try {
       await runNow();
-      selected = null;
+      pinned = null;
       toast('Writing a digest now');
       setTimeout(() => void refresh(), 1500);
     } catch (error) {
@@ -401,7 +476,9 @@ export function initDigest({ get, set, runNow, getModels, getCustomModels, getRu
   async function checkUnread() {
     if (!native) return;
     try {
+      const ticket = revision;
       const next = await get();
+      if (ticket !== revision) return;
       if (!seen) { seen = (next.runs || []).map(run => run.runId); try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* not kept */ } }
       state = editing ? { ...next, task: state.task } : next;
       onUnread(unreadCount());

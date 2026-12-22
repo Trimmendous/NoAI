@@ -48,13 +48,15 @@ It's built with Tauri, Rust and plain HTML/CSS/JS: no frameworks, no tracking.
 - **Accounts**: how much of your Claude or Codex quota you have left.
 - **Daily digest**: a short morning report on what ran, what broke and what needs you.
 - **Plugins**: add your own pages, ⌘K commands, themes and even new agents. See [PLUGINS.md](PLUGINS.md).
-- **Accessibility**: a text size slider, colour-blind-friendly modes, more contrast and less motion, all in Settings.
+- **Accessibility**: a text size slider, colour-blind-friendly modes, more contrast and less motion, all in Settings › Appearance & accessibility.
+- **Privacy**: no servers, accounts or analytics. Settings › Privacy explains what Noai may access and why, lists every file it keeps, and can erase all of it.
 
 ## Getting started
 
-You'll need Node 22+, Rust and the Tauri CLI (`cargo install tauri-cli --version '^2'`). You'll also need at least one agent CLI (Codex, Claude Code or Gemini CLI) installed and signed in.
+Use Node 22+, stable Rust, the [Tauri prerequisites for your operating system](https://v2.tauri.app/start/prerequisites/) and the Tauri CLI (`cargo install tauri-cli --version '^2'`). You'll also need at least one agent CLI (Codex, Claude Code or Gemini CLI) installed and signed in.
 
 ```sh
+npm ci
 npm run desktop
 ```
 
@@ -65,25 +67,31 @@ That's it. Want to poke at the UI in a browser instead? Run `npm run dev` and op
 To have jobs run even when the app is closed, install the background service:
 
 ```sh
-./bin/noai service install
-./bin/noai service start
+node ./bin/noai service install
+node ./bin/noai service start
 ```
 
-It works on macOS and Linux and starts automatically when you log in. Your computer still needs to be awake for jobs to run.
+The service uses launchd on macOS, systemd on Linux, and a per-user startup entry on Windows. Windows starts the daemon at sign-in. It does not restart a crashed daemon automatically. Use `node ./bin/noai service status` to check it and `node ./bin/noai service uninstall` to remove it. Your computer needs to be awake for jobs to run.
+
+For a binary outside the build folder, pass `--binary` with its full path to `service install`. Use `noai.exe` on Windows. Run the examples from the repository root. The in-app job guide generates quoted commands for PowerShell 7.3+ on Windows and POSIX shells on macOS and Linux.
 
 ## Schedule from the terminal
 
 ```sh
-./bin/noai jobs create --title "Review tests" --prompt "Look at the failing tests" --at now
-./bin/noai jobs create --title "Daily check" --prompt "Review open work" --every 1d
-./bin/noai jobs list
+node ./bin/noai jobs create --title "Review tests" --prompt "Look at the failing tests" --at now
+node ./bin/noai jobs create --title "Daily check" --prompt "Review open work" --every 1d
+node ./bin/noai jobs list
 ```
 
-Run `./bin/noai help` for everything else.
+Run `node ./bin/noai help` for everything else.
 
 ## A note on permissions
 
 The Jobs form describes what the selected agent and permission mode allow. Some modes use an operating-system sandbox and others rely on the agent’s own controls and settings. Automatic review and agents such as Kimi that approve their own actions require explicit consent. **Dangerously bypass permissions** is a separate per-job option.
+
+## Cross-platform checks
+
+GitHub Actions runs the Checks workflow on pushes, pull requests and manual dispatch. Each OS runs the JavaScript suite, Chromium checks, Rust tests, Clippy, a desktop build and a private daemon smoke test. The extra native and digest checks use Unix shell fixtures on Linux and macOS. The workflow does not publish releases.
 
 ## Hacking on it
 

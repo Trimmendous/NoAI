@@ -6,6 +6,7 @@ use std::{
 
 // Keep in sync with `scripts/service/launchd.mjs`.
 const LAUNCHD_LABEL: &str = "dev.noai.daemon";
+const BUNDLE_ID: &str = "dev.noai.desktop";
 
 pub fn install_find_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::{
@@ -54,6 +55,9 @@ pub fn data_dir(home: &Path) -> PathBuf {
 pub fn extra_executable_dirs(home: &Path) -> Vec<PathBuf> {
     vec![
         PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/opt/homebrew/share/google-cloud-sdk/bin"),
+        PathBuf::from("/usr/local/share/google-cloud-sdk/bin"),
+        PathBuf::from("/Applications/Ollama.app/Contents/Resources"),
         PathBuf::from("/usr/local/bin"),
         home.join("Library/pnpm"),
         home.join("Library/Application Support/Herd/bin"),
@@ -76,6 +80,55 @@ pub fn start_user_service() {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// Stops the background service and unloads it, so launchd doesn't start it
+/// again. Its plist is removed with the rest of `footprint`.
+pub fn remove_user_service() {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let _ = Command::new("launchctl")
+        .args(["bootout", &format!("gui/{uid}/{LAUNCHD_LABEL}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    // cfprefsd keeps preferences in memory; ask it to forget them too.
+    let _ = Command::new("/usr/bin/defaults")
+        .args(["delete", BUNDLE_ID])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// What Noai leaves on a Mac besides its data folder and ~/.noai.
+pub fn footprint(home: &Path) -> Vec<(&'static str, PathBuf)> {
+    let library = home.join("Library");
+    vec![
+        (
+            "Background service",
+            library.join(format!("LaunchAgents/{LAUNCHD_LABEL}.plist")),
+        ),
+        ("Background service log", library.join("Logs/noai")),
+        (
+            "Window storage (WebKit)",
+            library.join(format!("WebKit/{BUNDLE_ID}")),
+        ),
+        ("Caches", library.join(format!("Caches/{BUNDLE_ID}"))),
+        (
+            "Web caches",
+            library.join(format!("HTTPStorages/{BUNDLE_ID}")),
+        ),
+        (
+            "App preferences",
+            library.join(format!("Preferences/{BUNDLE_ID}.plist")),
+        ),
+        (
+            "Saved window state",
+            library.join(format!("Saved Application State/{BUNDLE_ID}.savedState")),
+        ),
+    ]
 }
 
 /// launchd exports the job label to processes it starts.
@@ -247,8 +300,49 @@ pub fn enable_spellcheck() {
         .status();
 }
 
-/// Notification Center, through AppleScript (no extra permissions needed).
-pub fn notify(title: &str, body: &str) {
+/// At most this many notifications wait for a click at once; later ones are
+/// shown without one, so threads can't pile up behind unread notifications.
+const CLICK_WAITERS: usize = 16;
+static WAITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Notification Center, as Noai (bundle `dev.noai.desktop`), so it carries
+/// Noai's name and icon rather than Script Editor's. In the desktop app each
+/// notification waits on its own thread for a click and then opens `target`.
+/// If the app bundle can't be found (a bare dev build with Noai not
+/// installed), AppleScript shows it instead.
+pub fn notify(title: &str, body: &str, target: &str) {
+    use mac_notification_sys::{Notification, NotificationResponse};
+    use std::sync::atomic::Ordering;
+    static APP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let registered = *APP.get_or_init(|| mac_notification_sys::set_application(BUNDLE_ID).is_ok());
+    if !registered {
+        return notify_with_applescript(title, body);
+    }
+    let (title, body, target) = (title.to_owned(), body.to_owned(), target.to_owned());
+    let wait = super::wants_clicks() && WAITING.fetch_add(1, Ordering::SeqCst) < CLICK_WAITERS;
+    if super::wants_clicks() && !wait {
+        WAITING.fetch_sub(1, Ordering::SeqCst);
+    }
+    let _ = std::thread::Builder::new()
+        .name("noai-notification".into())
+        .spawn(move || {
+            let mut options = Notification::new();
+            options.wait_for_click(wait).asynchronous(false);
+            let response =
+                mac_notification_sys::send_notification(&title, None, &body, Some(&options));
+            if wait {
+                WAITING.fetch_sub(1, Ordering::SeqCst);
+            }
+            if matches!(
+                response,
+                Ok(NotificationResponse::Click | NotificationResponse::ActionButton(_))
+            ) {
+                super::notification_clicked(target);
+            }
+        });
+}
+
+fn notify_with_applescript(title: &str, body: &str) {
     let quote = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
     let _ = Command::new("/usr/bin/osascript")
         .arg("-e")
@@ -261,6 +355,17 @@ pub fn notify(title: &str, body: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+/// A default route exists (`route -n get default`, local only).
+pub fn has_network() -> bool {
+    Command::new("/sbin/route")
+        .args(["-n", "get", "default"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_or(true, |status| status.success())
 }
 
 /// When the computer last started (Unix seconds), from `sysctl kern.boottime`.

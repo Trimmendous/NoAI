@@ -209,7 +209,15 @@ fn scan(path: &Path, harness: &str, state: &mut FileState) -> std::io::Result<bo
             || line.contains("\"type\":\"error\"")
             || line.contains("\"assistant\"")
             || line.contains("\"tokens\":")
-            || line.contains("\"projectHash\""))
+            || line.contains("\"projectHash\"")
+            // Pi and Oh My Pi: the session header, tool results, side calls
+            // and background subagents' results.
+            || line.contains("\"type\":\"session\"")
+            || line.contains("\"async-result\"")
+            || line.contains("\"toolResult\"")
+            || line.contains("\"type\":\"usage\"")
+            || line.contains("\"type\":\"model_usage\"")
+            || line.contains("\"type\":\"compaction\""))
         {
             continue;
         }

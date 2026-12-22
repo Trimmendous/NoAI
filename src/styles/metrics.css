@@ -46,7 +46,7 @@
 .outcomes-chart .chart-axis { stroke: var(--line-strong, var(--line)); stroke-width: 1; }
 .outcomes-chart .chart-hit { fill: transparent; stroke: none; outline: none; }
 .outcomes-chart .chart-hit:hover, .outcomes-chart .chart-hit:focus-visible { fill: var(--ink); fill-opacity: .05; }
-.outcome-ok { fill: var(--accent); background: var(--accent); }
+.outcome-ok { fill: var(--success); background: var(--success); }
 .outcome-tool { fill: var(--outcome-tool); background: var(--outcome-tool); }
 .outcome-connection { fill: var(--outcome-connection); background: var(--outcome-connection); }
 .outcome-api { fill: var(--outcome-api); background: var(--outcome-api); }
@@ -56,7 +56,7 @@
 
 /* Calls and errors as lines: stroke colours follow the bar colours. */
 .outcome-line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
-.outcome-line.outcome-ok { stroke: var(--accent); }
+.outcome-line.outcome-ok { stroke: var(--success); }
 .outcome-line.outcome-tool { stroke: var(--outcome-tool); }
 .outcome-line.outcome-connection { stroke: var(--outcome-connection); }
 .outcome-line.outcome-api { stroke: var(--outcome-api); }
@@ -84,3 +84,4 @@
 .subagents-type-facts b.is-bad { color: var(--bad, #ff3b30); }
 .subagents-type .metrics-tool-meter { grid-area: meter; width: 100%; }
 @media (max-width: 620px) { .subagents-type { grid-template-columns: 1fr; grid-template-areas: "name" "facts" "meter"; } .subagents-type-facts { justify-content: flex-start; } .subagents-type-facts span { text-align: left; } }
+.metrics-pager { margin: 12px 0 0; }

@@ -22,6 +22,8 @@
   --accent-hover: #3dff86;
   --accent-soft: rgba(0, 230, 92, 0.14);
   --accent-ink: #001a08;
+  /* Running and in progress: cyan, so it never reads as the green of success. */
+  --info: #4de1ff;
   --focus: rgba(0, 230, 92, 0.5);
   --card-shadow: 0 0 0 .5px rgba(0, 255, 102, 0.18);
   --raised-shadow: 0 0 0 .5px rgba(0, 255, 102, 0.25), 0 12px 36px rgba(0, 0, 0, 0.7);

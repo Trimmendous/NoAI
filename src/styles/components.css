@@ -115,7 +115,7 @@
 
 /* Running chats in the sidebar and tabs: a pulsing dot, amber when they need you. */
 /* Live dots stay solid with a ring that ripples out, so they never fade into a theme's background. */
-.sidebar-chat-dot, .chat-tab-dot { --live: var(--accent); flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2px var(--surface); animation: live-ripple 1.6s ease-out infinite; }
+.sidebar-chat-dot, .chat-tab-dot { --live: var(--info); flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2px var(--surface); animation: live-ripple 1.6s ease-out infinite; }
 .sidebar-chat-dot.is-waiting, .chat-tab-dot.is-waiting { --live: var(--warning); animation-duration: 1s; }
 @keyframes live-ripple { 0% { box-shadow: 0 0 0 2px var(--surface), 0 0 0 2px color-mix(in srgb, var(--live) 70%, transparent); } 100% { box-shadow: 0 0 0 2px var(--surface), 0 0 0 8px transparent; } }
 @media (prefers-reduced-motion: reduce) { .sidebar-chat-dot { animation: none; } }
@@ -168,8 +168,8 @@
 .usage-window-header > :last-child { color: var(--ink-muted); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-meter { display: block; width: 100%; height: 6px; overflow: hidden; appearance: none; border: 0; border-radius: var(--radius-pill); background: var(--fill); }
 .usage-meter::-webkit-progress-bar { border-radius: var(--radius-pill); background: var(--fill); }
-.usage-meter::-webkit-progress-value { border-radius: var(--radius-pill); background: var(--accent); }
-.usage-meter::-moz-progress-bar { border-radius: var(--radius-pill); background: var(--accent); }
+.usage-meter::-webkit-progress-value { border-radius: var(--radius-pill); background: var(--info); }
+.usage-meter::-moz-progress-bar { border-radius: var(--radius-pill); background: var(--info); }
 .usage-reset { margin: 0; color: var(--ink-muted); font-size: 12px; line-height: 1.4; }
 .plan-button { justify-self: start; }
 
@@ -266,6 +266,8 @@
 .permission-control small { display: block; color: var(--ink-muted); font-size: 11px; }
 .permission-control:has(input:checked) strong { color: var(--error); }
 .composer > .permission-control { margin: 0 16px 6px; }
+.composer.is-dangerous { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--error) 55%, transparent), var(--card-shadow); }
+.composer-continue { min-height: 28px; }
 .permission-badge { color: var(--error); }
 
 /* Pop-up menus: one rounded field with a small up/down chevron, like macOS. */
@@ -299,6 +301,23 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 .ui-tile.settings-tile-accessibility { --tile: var(--tile-models); }
 .ui-tile.settings-tile-plugins { --tile: var(--tile-jobs); }
 .ui-tile.settings-tile-automation { --tile: var(--tile-accounts); }
+.ui-tile.settings-tile-notifications { --tile: var(--tile-alert); }
+.ui-tile.settings-tile-privacy { --tile: var(--tile-sessions); }
+.settings-subsection-title { margin: 30px 0 14px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--ink); font-size: 15px; font-weight: 650; }
+.privacy-copy { display: grid; gap: 10px; padding: 14px 16px; }
+.privacy-copy p { margin: 0; color: var(--ink-soft); font-size: 13px; line-height: 1.55; }
+.privacy-copy strong { color: var(--ink); }
+.privacy-copy code, .privacy-access code { font-size: 12px; }
+.privacy-warning { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warning) 11%, transparent); }
+.privacy-access .ui-pill { color: var(--ink-muted); background: var(--fill); }
+.privacy-footprint-size { color: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.privacy-path { overflow-wrap: anywhere; }
+.erase-option { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; font-size: 13px; }
+.erase-option input { margin-top: 3px; }
+.erase-option span { display: grid; gap: 2px; }
+.erase-option small { color: var(--ink-muted); font-size: 12px; line-height: 1.45; }
+.primary-button.erase-confirm { background: var(--error); color: #fff; }
+.primary-button.erase-confirm:disabled { opacity: .45; cursor: default; }
 .settings-pane { min-width: 0; max-width: 640px; }
 .settings-section-title { margin: 2px 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
 .settings-section-lead { margin: 0 0 20px; color: var(--ink-muted); font-size: 13px; line-height: 1.5; }
@@ -469,8 +488,8 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 .scroll-jump-button.has-new .scroll-jump-arrow { color: #fff; }
 /* The pane that holds the composer already has its own (above the composer). */
 .chat-pane:has(.composer-dock) > .scroll-jump { display: none; }
-/* Chat: a small day label above each day's first message; it stays at the top while you read that day
-   (labels for earlier days stay stuck underneath, covered by the newer one). */
+/* Each sticky date is bounded by the messages for that day. */
+.message-day-group { display: flow-root; }
 .message-day { position: sticky; top: 4px; z-index: 3; display: flex; justify-content: center; margin: 14px 0 8px; pointer-events: none; }
 .message-day-label { padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--radius-pill); color: var(--ink-muted); background: var(--surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .1); font-size: 11px; font-weight: 600; letter-spacing: .01em; pointer-events: auto; }
 
@@ -481,3 +500,26 @@ select.text-field, select.ui-popup, .scheduled-field select, .metrics-controls s
 .account-refresh:disabled { opacity: 1; cursor: default; }
 @keyframes account-refresh-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .account-refresh.is-busy svg { animation: none; opacity: .5; } }
+
+/* Accounts › Set limits: your own caps per agent. */
+.limits-dialog { width: min(540px, calc(100vw - 30px)); overflow: auto; }
+.limits-list { display: grid; gap: 8px; }
+.limits-empty { margin: 0; color: var(--ink-muted); font-size: 13px; }
+.limits-item { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.limits-item-text { display: grid; gap: 2px; min-width: 0; font-size: 13px; }
+.limits-item-text small { color: var(--ink-muted); font-size: 12px; }
+.limits-item-actions { display: flex; flex-shrink: 0; gap: 10px; }
+.text-button.is-danger { color: var(--error); }
+.limits-add { justify-self: start; }
+.limits-editor { display: grid; gap: 14px; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.limits-editor[hidden] { display: none; }
+.limits-editor legend { padding: 0 6px; font-size: 13px; font-weight: 600; }
+.limits-editor .field-help { margin: 4px 0 0; }
+.limits-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.limits-trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+.limits-weights summary { cursor: pointer; font-size: 13px; }
+.limits-weights > .field-help { margin-top: 8px; }
+.limits-editor-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.account-custom-limits { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.account-custom-heading { display: flex; align-items: center; justify-content: space-between; }
+.account-custom-heading .account-bars-heading { margin: 0; }

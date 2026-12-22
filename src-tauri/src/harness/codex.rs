@@ -219,7 +219,10 @@ impl Harness for Codex {
                     SetupStep::run("Sign in again. Your browser opens.", "codex login"),
                     SetupStep::run(
                         "Or use an OpenAI API key that's set in your shell instead.",
-                        "printenv OPENAI_API_KEY | codex login --with-api-key",
+                        crate::platform::shell_example(
+                            "printenv OPENAI_API_KEY | codex login --with-api-key",
+                            "$env:OPENAI_API_KEY | codex login --with-api-key",
+                        ),
                     ),
                     SetupStep::say("Come back here and press Check again."),
                 ],

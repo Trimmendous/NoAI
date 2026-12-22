@@ -187,8 +187,23 @@ impl Harness for Gemini {
         gemini_limit_reset(message, now)
     }
 
+    /// Offline, `init` names a session that is never written to disk, and
+    /// resuming it fails with "No previous sessions found for this project".
+    fn saves_session_before_reply(&self) -> bool {
+        false
+    }
+
+    /// The sign-in method (`selectedType` in settings.json) and, for Google
+    /// sign-in, the active account in google_accounts.json. Both are local
+    /// files, so this works offline; API keys themselves are never read.
     fn identity(&self) -> BoxFuture<Option<String>> {
-        Box::pin(async { None })
+        Box::pin(async {
+            let home = crate::platform::home_dir().ok()?.join(".gemini");
+            let read = |name: &str| -> Option<serde_json::Value> {
+                serde_json::from_str(&std::fs::read_to_string(home.join(name)).ok()?).ok()
+            };
+            gemini_identity(read("settings.json")?, read("google_accounts.json"))
+        })
     }
 
     fn account_guide(&self) -> Vec<AccountSection> {
@@ -203,7 +218,7 @@ impl Harness for Gemini {
                 "Choose how Gemini CLI signs in. Noai uses it from the next run.",
                 vec![
                     SetupStep::run("Start Gemini CLI, type /auth signin and pick Sign in with Google, Gemini API key or Vertex AI.", "gemini"),
-                    SetupStep::say("For an API key: create one in Google AI Studio (aistudio.google.com/apikey) and add export GEMINI_API_KEY=… to your shell profile, then restart Noai."),
+                    SetupStep::say("For an API key: create one in Google AI Studio (aistudio.google.com/apikey) and set GEMINI_API_KEY in your user environment, then restart Noai."),
                     SetupStep::say("Come back here and press Check again."),
                 ],
             ),
@@ -227,7 +242,7 @@ impl Harness for Gemini {
                 "Clears Gemini CLI's cached Google sign-in. Gemini jobs stop with a sign-in error until you sign in again.",
                 vec![
                     SetupStep::run("Start Gemini CLI and type /auth signout.", "gemini"),
-                    SetupStep::say("Using an API key? Also remove GEMINI_API_KEY from your shell profile."),
+                    SetupStep::say("Using an API key? Also remove GEMINI_API_KEY from your user environment."),
                 ],
             ),
         ]
@@ -589,8 +604,54 @@ fn call_tokens(line: &Value) -> Option<Tokens> {
     })
 }
 
+/// `oauth-personal:me@example.com`, `gemini-api-key:` or `vertex-ai:`.
+fn gemini_identity(
+    settings: serde_json::Value,
+    accounts: Option<serde_json::Value>,
+) -> Option<String> {
+    let method = settings["security"]["auth"]["selectedType"]
+        .as_str()
+        .or_else(|| settings["selectedAuthType"].as_str())?;
+    let account = if method.starts_with("oauth") {
+        accounts
+            .as_ref()
+            .and_then(|accounts| accounts["active"].as_str())
+            .unwrap_or("")
+    } else {
+        ""
+    };
+    Some(format!("{method}:{account}"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn identity_is_the_sign_in_method_and_google_account() {
+        use serde_json::json;
+        let oauth = json!({"security": {"auth": {"selectedType": "oauth-personal"}}});
+        assert_eq!(
+            super::gemini_identity(
+                oauth.clone(),
+                Some(json!({"active": "me@example.com", "old": []}))
+            )
+            .as_deref(),
+            Some("oauth-personal:me@example.com")
+        );
+        assert_eq!(
+            super::gemini_identity(
+                json!({"security": {"auth": {"selectedType": "gemini-api-key"}}}),
+                Some(json!({"active": "me@example.com"}))
+            )
+            .as_deref(),
+            Some("gemini-api-key:")
+        );
+        assert_eq!(
+            super::gemini_identity(json!({"selectedAuthType": "vertex-ai"}), None).as_deref(),
+            Some("vertex-ai:")
+        );
+        assert_eq!(super::gemini_identity(json!({}), None), None);
+    }
+
     use super::*;
 
     fn request(run: &str) -> RunRequest {

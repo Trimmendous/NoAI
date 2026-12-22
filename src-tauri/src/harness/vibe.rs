@@ -232,7 +232,7 @@ impl Harness for Vibe {
             AccountSection::new(
                 "Install",
                 "Mistral's installer puts vibe on your PATH.",
-                vec![SetupStep::run("Install Mistral Vibe (macOS, Linux).", "curl -LsSf https://mistral.ai/vibe/install.sh | bash")],
+                vec![SetupStep::link("Check system requirements and install Mistral Vibe.", "https://github.com/mistralai/mistral-vibe#installation")],
             ),
         ]
     }

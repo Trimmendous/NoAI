@@ -43,7 +43,7 @@ fn install_guide() -> ProviderUsageSnapshot {
         "See your Gemini usage",
         "Your Gemini API key can't read its own usage. Google keeps those numbers in Google Cloud, which Noai reads through the Google Cloud CLI's sign-in. Noai never stores that sign-in.",
         vec![
-            SetupStep::run("Install the Google Cloud CLI.", "brew install --cask google-cloud-sdk"),
+            SetupStep::link("Install the Google Cloud CLI for your operating system.", "https://cloud.google.com/sdk/docs/install"),
             SetupStep::run("Sign in with the Google account that owns your API key. Your browser opens.", "gcloud auth login"),
             SetupStep::run(PROJECT_HINT, "gcloud config set project PROJECT_ID"),
             SetupStep::say("Come back here and press Check again."),
@@ -495,6 +495,14 @@ pub(super) fn next_pacific_midnight(epoch: u64) -> u64 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn google_cloud_setup_uses_the_platform_chooser() {
+        let guide = install_guide().setup.unwrap();
+        assert_eq!(guide.steps[0].url.as_deref(), Some("https://cloud.google.com/sdk/docs/install"));
+        assert!(guide.steps[0].command.is_none());
+        assert_eq!(guide.steps[1].command.as_deref(), Some("gcloud auth login"));
+    }
 
     #[test]
     fn midnight_pacific_follows_daylight_saving() {

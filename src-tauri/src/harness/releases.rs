@@ -54,6 +54,8 @@ pub struct CliRelease {
     available: bool,
     notes: String,
     update_method: Option<&'static str>,
+    /// A newer release exists, but the installer doesn't have it yet.
+    waiting: Option<String>,
 }
 
 async fn check(
@@ -81,13 +83,31 @@ async fn check(
     }
     let mut url = reqwest::Url::parse(&format!("https://github.com/{repo}/releases/tag")).ok()?;
     url.path_segments_mut().ok()?.push(&release.tag_name);
-    let update_method = update_plan(&installed.id).map(|plan| plan.method);
+    let plan = update_plan(&installed.id);
+    let update_method = plan.as_ref().map(|plan| plan.method);
+    let mut available = latest.cmp_precedence(&current).is_gt();
+    let mut waiting = None;
+    // Offer the update only once the installer can deliver it.
+    if available {
+        if let Some(source) = plan.and_then(|plan| plan.source) {
+            if let Some(packaged) = installable_version(&client, &source).await {
+                if !packaged.cmp_precedence(&current).is_gt() {
+                    available = false;
+                    waiting = Some(format!(
+                        "{latest} is out, but {} still has {packaged}.",
+                        source.name()
+                    ));
+                }
+            }
+        }
+    }
     Some(CliRelease {
         id: installed.id,
         installed_version: installed.version,
         version: latest.to_string(),
         url: url.into(),
-        available: latest.cmp_precedence(&current).is_gt(),
+        available,
+        waiting,
         notes: release
             .body
             .unwrap_or_default()
@@ -129,18 +149,105 @@ struct UpdatePlan {
     program: PathBuf,
     args: Vec<String>,
     npm_package_root: Option<(PathBuf, &'static str)>,
+    /// Where to ask which version this installer would install now.
+    source: Option<PackageSource>,
 }
 
-fn npm_package(id: &str) -> Option<&'static str> {
-    match id {
-        "codex" => Some("@openai/codex"),
-        "claude" => Some("@anthropic-ai/claude-code"),
-        "gemini" => Some("@google/gemini-cli"),
-        "copilot" => Some("@github/copilot"),
-        "opencode" => Some("opencode-ai"),
-        "qwen" => Some("@qwen-code/qwen-code"),
-        _ => None,
+/// A package manager's own record of a CLI. GitHub often has a release days
+/// before Homebrew (or npm) packages it, and updating then installs the same
+/// version again.
+#[derive(Clone)]
+enum PackageSource {
+    Formula(String),
+    Cask(String),
+    Npm(&'static str),
+}
+
+impl PackageSource {
+    fn url(&self) -> String {
+        match self {
+            Self::Formula(name) => format!("https://formulae.brew.sh/api/formula/{name}.json"),
+            Self::Cask(name) => format!("https://formulae.brew.sh/api/cask/{name}.json"),
+            Self::Npm(package) => format!("https://registry.npmjs.org/{package}/latest"),
+        }
     }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Formula(_) | Self::Cask(_) => "Homebrew",
+            Self::Npm(_) => "npm",
+        }
+    }
+
+    /// The version in the package manager's answer (casks may add `,build`).
+    fn read(&self, body: &serde_json::Value) -> Option<Version> {
+        let raw = match self {
+            Self::Formula(_) => body["versions"]["stable"].as_str()?,
+            Self::Cask(_) => body["version"].as_str()?.split(',').next()?,
+            Self::Npm(_) => body["version"].as_str()?,
+        };
+        version(raw)
+    }
+}
+
+async fn installable_version(client: &reqwest::Client, source: &PackageSource) -> Option<Version> {
+    let body: serde_json::Value = client
+        .get(source.url())
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    source.read(&body)
+}
+
+/// The npm packages an agent's CLI ships as, newest name first.
+fn npm_packages(id: &str) -> &'static [&'static str] {
+    match id {
+        "codex" => &["@openai/codex"],
+        "claude" => &["@anthropic-ai/claude-code"],
+        "gemini" => &["@google/gemini-cli"],
+        "copilot" => &["@github/copilot"],
+        // OpenCode moved to @opencode/cli at 2.0; opencode-ai stopped at 1.19.
+        "opencode" => &["@opencode/cli", LEGACY_OPENCODE],
+        "qwen" => &["@qwen-code/qwen-code"],
+        _ => &[],
+    }
+}
+
+/// The old OpenCode package. `npm install -g opencode-ai@latest` can't reach
+/// 2.x, so Noai doesn't offer it as an update: moving needs
+/// `npm uninstall -g opencode-ai && npm install -g @opencode/cli`.
+const LEGACY_OPENCODE: &str = "opencode-ai";
+
+/// Which of `packages` installed `target`, and its `node_modules` folder.
+fn npm_package_of<'a>(target: &Path, packages: &[&'a str]) -> Option<(PathBuf, &'a str)> {
+    packages.iter().find_map(|package| {
+        target
+            .ancestors()
+            .find(|directory| {
+                directory.ends_with("node_modules") && target.starts_with(directory.join(package))
+            })
+            .map(|root| (root.to_owned(), *package))
+    })
+}
+
+// npm on Windows creates a .cmd launcher beside node_modules rather
+// than a symlink into it. Only recognize the agent's known package names.
+fn npm_shim_package<'a>(target: &Path, packages: &[&'a str]) -> Option<(PathBuf, &'a str)> {
+    if !target.extension()?.eq_ignore_ascii_case("cmd") || target.metadata().ok()?.len() > 65536 {
+        return None;
+    }
+    let script = std::fs::read_to_string(target).ok()?.replace('\\', "/");
+    let root = target.parent()?.join("node_modules").canonicalize().ok()?;
+    packages.iter().find_map(|package| {
+        let entry = format!("/node_modules/{package}/");
+        (script.contains(&entry) && root.join(package).join("package.json").is_file())
+            .then(|| (root.clone(), *package))
+    })
 }
 
 fn brew_package(id: &str, name: &str) -> bool {
@@ -176,6 +283,7 @@ fn update_plan(id: &str) -> Option<UpdatePlan> {
                 program: launcher,
                 args: vec!["update".into()],
                 npm_package_root: None,
+                source: None,
             });
         }
     }
@@ -202,14 +310,21 @@ fn update_plan(id: &str) -> Option<UpdatePlan> {
                 program,
                 args: vec!["upgrade".into(), kind.into(), name.into()],
                 npm_package_root: None,
+                source: Some(if kind == "--formula" {
+                    PackageSource::Formula(name.to_owned())
+                } else {
+                    PackageSource::Cask(name.to_owned())
+                }),
             });
         }
     }
 
-    let package = npm_package(id)?;
-    let root = target.ancestors().find(|directory| {
-        directory.ends_with("node_modules") && target.starts_with(directory.join(package))
-    })?;
+    let packages = npm_packages(id);
+    let (root, package) = npm_package_of(&target, packages)
+        .or_else(|| npm_shim_package(&target, packages))?;
+    if package == LEGACY_OPENCODE {
+        return None;
+    }
     let local_npm = launcher.parent()?.join("npm");
     let program = if local_npm.is_file() {
         local_npm
@@ -227,7 +342,8 @@ fn update_plan(id: &str) -> Option<UpdatePlan> {
             "--no-audit".into(),
             "--no-fund".into(),
         ],
-        npm_package_root: Some((root.to_owned(), package)),
+        npm_package_root: Some((root, package)),
+        source: Some(PackageSource::Npm(package)),
     })
 }
 
@@ -300,15 +416,24 @@ pub async fn update_installed_cli(app: tauri::AppHandle, id: String) -> Result<S
             detail
         });
     }
+    let before = crate::harness::get(&id)
+        .and_then(|agent| crate::adapters::find_binary(agent.executable()))
+        .and_then(|binary| crate::adapters::bounded_version(&binary))
+        .and_then(|raw| version(&raw));
+    let method = plan.method;
     tokio::task::spawn_blocking(move || {
         let agent = crate::harness::get(&id).ok_or("Agent not found after updating.")?;
         let binary = crate::adapters::find_binary(agent.executable())
             .ok_or("CLI not found after updating.")?;
         let raw = crate::adapters::bounded_version(&binary)
             .ok_or("Could not verify the installed version.")?;
-        version(&raw)
-            .map(|version| version.to_string())
-            .ok_or_else(|| "Could not verify the installed version.".into())
+        let after = version(&raw).ok_or("Could not verify the installed version.")?;
+        if before.as_ref() == Some(&after) {
+            return Err(format!(
+                "{method} has nothing newer than {after} yet. The new release usually reaches it within a few days."
+            ));
+        }
+        Ok(after.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -331,5 +456,64 @@ mod tests {
             .is_lt());
         assert!(version("unreported").is_none());
         assert!(repository("plugin-unknown").is_none());
+    }
+
+    #[test]
+    fn reads_what_each_package_manager_would_install() {
+        let formula = PackageSource::Formula("gemini-cli".into());
+        let body = serde_json::json!({"versions": {"stable": "0.73.0", "head": null}});
+        assert_eq!(formula.read(&body).unwrap().to_string(), "0.73.0");
+        assert_eq!(
+            formula.url(),
+            "https://formulae.brew.sh/api/formula/gemini-cli.json"
+        );
+        let cask = PackageSource::Cask("codex".into());
+        let body = serde_json::json!({"version": "0.178.0,abc123"});
+        assert_eq!(cask.read(&body).unwrap().to_string(), "0.178.0");
+        let npm = PackageSource::Npm("@google/gemini-cli");
+        assert_eq!(
+            npm.read(&serde_json::json!({"version": "0.74.0"}))
+                .unwrap()
+                .to_string(),
+            "0.74.0"
+        );
+        assert!(formula.read(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn npm_shim_requires_a_matching_installed_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("node_modules");
+        let package = root.join("@openai/codex");
+        std::fs::create_dir_all(&package).unwrap();
+        let shim = dir.path().join("codex.cmd");
+        std::fs::write(&shim, r#""%dp0%\node_modules\@openai\codex\bin\codex.js""#).unwrap();
+        assert!(npm_shim_package(&shim, npm_packages("codex")).is_none());
+        std::fs::write(package.join("package.json"), "{}").unwrap();
+        assert_eq!(
+            npm_shim_package(&shim, npm_packages("codex")),
+            Some((root.canonicalize().unwrap(), "@openai/codex"))
+        );
+        assert!(npm_shim_package(&shim, npm_packages("gemini")).is_none());
+    }
+
+    #[test]
+    fn finds_the_npm_package_that_installed_opencode() {
+        let packages = npm_packages("opencode");
+        let current = Path::new("/opt/homebrew/lib/node_modules/@opencode/cli/bin/opencode.exe");
+        assert_eq!(
+            npm_package_of(current, packages),
+            Some((
+                PathBuf::from("/opt/homebrew/lib/node_modules"),
+                "@opencode/cli"
+            ))
+        );
+        let legacy = Path::new("/usr/local/lib/node_modules/opencode-ai/bin/opencode");
+        assert_eq!(
+            npm_package_of(legacy, packages).map(|(_, package)| package),
+            Some(LEGACY_OPENCODE)
+        );
+        let other = Path::new("/opt/homebrew/Cellar/opencode/2.5.1/bin/opencode");
+        assert_eq!(npm_package_of(other, packages), None);
     }
 }

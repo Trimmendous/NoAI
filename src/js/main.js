@@ -15,17 +15,19 @@ import { limitHistory, limitHistoryPlans, limitTracking, setLimitTracking } from
 import { compactionIssue, extendChain, foldRecords } from './core/session-chain.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { initInsights } from './components/insights.js';
-import { checkForUpdate, installUpdate, listReleases, notifyUser, respondApproval, printPage } from './services/bridge.js';
+import { checkForUpdate, installUpdate, listReleases, notifyUser, listenNotificationClicks, respondApproval, printPage, privacyFootprint, eraseNoaiData, openWorkingDirectory as revealFolder } from './services/bridge.js';
+import { initPrivacy } from './components/privacy.js';
 import { initChatList } from './components/chat-list.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
 import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT } from './core/state.js';
-import { HARNESSES, getHarness, preferredHarness, harnessOptionLabel, setHarnesses } from './core/catalog.js';
+import { getHarness, preferredHarness, harnessOptionLabel, setHarnesses, pickableHarnesses } from './core/catalog.js';
 import { initTheme } from './core/theme.js';
-import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate } from './services/bridge.js';
+import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate, getCustomLimits, setCustomLimits, resetCustomLimit } from './services/bridge.js';
 import { loadInitialWorkspace, createWorkspacePersistence } from './services/workspace.js';
 import { basename, element, toast } from './components/dom.js';
 import { createMessageRenderer, setApprovalHandler, setRetryHandler } from './components/messages.js';
 import { renderAccounts } from './components/panels.js';
+import { initCustomLimits } from './components/custom-limits.js';
 import { buildProviderCards } from './services/providers.js';
 import { countdown } from './components/jobs.js';
 import { initScheduledTasks } from './components/scheduled-tasks.js';
@@ -101,6 +103,8 @@ let editAction;
 let persistenceAvailable = true;
 let usage = [];
 let gates = {};
+// Limits you set per agent (Accounts › ⋯ › Set limits), with their usage now.
+let customLimits = {};
 let jobs = [];
 let checkingUsage = false;
 let checkingJobs = false;
@@ -366,10 +370,21 @@ function updateComposer() {
   $('#harness-select').disabled = !!run || preparingRun;
   $('#model-select').disabled = !!run || preparingRun;
   $('#choose-project').disabled = !!run || preparingRun;
-  $('#chat-bypass-permissions').disabled = !!run || preparingRun;
-  $('#chat-bypass-permissions').checked = conversation?.dangerouslyBypassPermissions ?? defaultBypassPermissions;
+  // You can switch it while the agent works: a run that asks before acting is
+  // then approved as it goes; any other run picks it up from the next message.
+  const dangerous = conversation?.dangerouslyBypassPermissions ?? defaultBypassPermissions;
+  $('#chat-bypass-permissions').disabled = preparingRun;
+  $('#chat-bypass-permissions').checked = dangerous;
+  $('#composer-form').classList.toggle('is-dangerous', dangerous);
   $('#chat-bypass-label').textContent = `Dangerously bypass permissions for ${getHarness(harness)?.label || harness}`;
-  $('#chat-bypass-description').textContent = getHarness(harness)?.bypassDescription || '';
+  $('#chat-bypass-description').textContent = run && dangerous
+    ? (run.interactive ? 'On: everything this reply asks for is approved for you. The next message starts with permissions bypassed.' : 'On from your next message (or Continue). This reply keeps the permissions it started with.')
+    : run && run.bypassed ? 'Off from your next message. This reply started with permissions bypassed and keeps them.'
+    : run && run.interactive ? 'Off: this reply asks before acting. Turn on to approve everything it asks for.'
+    : getHarness(harness)?.bypassDescription || '';
+  // Continue: run again without a new message (after an approval was refused,
+  // the turn stopped, or you've just switched to bypassing permissions).
+  $('#continue-button').hidden = !native || !conversation?.messages.length || !!run || preparingRun || !detected?.installed;
   fitTextarea($('#prompt-input'));
   renderContextMeter($('#composer-context'), conversation?.context, conversation?.resumeId);
   renderChatStats(conversation);
@@ -380,6 +395,7 @@ function updateComposer() {
     : !native ? 'Browser preview · Open the desktop app to chat with your local agents.'
     : preparingRun ? 'Preparing workspace…'
     : !detected?.installed ? `Install ${getHarness(harness)?.label} and sign in through its CLI, then refresh Accounts.`
+    : !navigator.onLine && !getHarness(harness)?.local ? `You’re offline. ${getHarness(harness)?.label || 'This agent'} needs the internet unless it uses a local model; Ollama works offline.`
     : !project ? 'A new workspace in ~/.noai will be created when you send.'
     : 'Enter to send · Shift + Enter for a new line · CLI permissions apply';
 }
@@ -412,6 +428,7 @@ function renderModelOptions() {
     $('#model-select').value = model;
     modelSignature = signature;
   }
+  renderHarnessOptions(harness);
   $('#harness-select').value = harness;
   if (native && !modelCatalog.has(harness) && !loadingModels.has(harness)) void loadModels(harness);
 }
@@ -469,7 +486,7 @@ function render() {
   if (unreadUpdates) accountsButton.setAttribute('aria-label', `Accounts, ${unreadUpdates} CLI update${unreadUpdates === 1 ? '' : 's'} available`);
   else accountsButton.removeAttribute('aria-label');
   if (view === 'accounts') renderAccounts($('#account-list'), runtime, native, usage, state.preferences.manualPlans, openPlanLabel, gates, changeGate, openSetup, openAccount, cliReleases,
-    openCliNotes, updateCli, updatingClis, native ? refreshAccount : null, refreshingAccounts);
+    openCliNotes, updateCli, updatingClis, native ? refreshAccount : null, refreshingAccounts, { limits: customLimits, open: provider => void limitsDialog.open(provider.harness, provider.label) });
   $('#help-back').hidden = !helpReturn;
   if (helpReturn) $('#help-back').textContent = `← Back to ${helpReturn.title || 'previous page'}`;
   $('#settings-back').hidden = !settingsReturn;
@@ -504,14 +521,17 @@ store.subscribe(state => {
   if (persistenceAvailable) persistence.schedule(state);
 });
 
-function renderHarnessOptions() {
-  const selected = $('#harness-select').value;
-  $('#harness-select').replaceChildren(...HARNESSES.map(harness => {
-    const option = new Option(harnessOptionLabel(harness, runtime.harnesses), harness.id);
-    option.disabled = !harness.available;
-    return option;
-  }));
-  if (selected) $('#harness-select').value = selected;
+// Only agents installed here, plus the one this chat already uses.
+let harnessSignature = '';
+function renderHarnessOptions(keep = active()?.harness || defaultHarness) {
+  const select = $('#harness-select');
+  const selected = select.value;
+  const choices = pickableHarnesses(runtime.harnesses, [keep]);
+  const signature = JSON.stringify(choices.map(harness => [harness.id, harnessOptionLabel(harness, runtime.harnesses)]));
+  if (signature === harnessSignature) return;
+  harnessSignature = signature;
+  select.replaceChildren(...choices.map(harness => new Option(harnessOptionLabel(harness, runtime.harnesses), harness.id)));
+  if (selected) select.value = selected;
 }
 renderHarnessOptions();
 
@@ -598,8 +618,8 @@ async function refreshAccount(id) {
   refreshingAccounts.add(id);
   render();
   try {
-    const [fresh, nextGates] = await Promise.all([providerUsage(id), getRateGates().catch(() => gates)]);
-    gates = nextGates;
+    const [fresh, nextGates, nextLimits] = await Promise.all([providerUsage(id), getRateGates().catch(() => gates), getCustomLimits().catch(() => customLimits)]);
+    gates = nextGates; customLimits = nextLimits;
     for (const snapshot of fresh) usage = usage.some(item => item.id === snapshot.id) ? usage.map(item => item.id === snapshot.id ? snapshot : item) : [...usage, snapshot];
     plans?.render(usage); metricsPanel.status();
   }
@@ -612,7 +632,7 @@ async function refreshUsage() {
   checkingUsage = true;
   $('#refresh-accounts').disabled = true;
   try {
-    [usage, gates] = await Promise.all([providerUsage(), getRateGates().catch(() => gates)]);
+    [usage, gates, customLimits] = await Promise.all([providerUsage(), getRateGates().catch(() => gates), getCustomLimits().catch(() => customLimits)]);
     lastUsageCheck = Date.now(); plans?.render(usage); metricsPanel.status(); void drawLimitHistory();
   }
   catch (error) { toast(`Could not refresh usage: ${String(error)}`, 'error'); }
@@ -638,6 +658,13 @@ async function drawLimitHistory() {
   limitHistoryPanel.render(history, normalizeMetrics(records));
 }
 void drawLimitHistory();
+
+// Accounts › ⋯ › Set limits: your own token and request caps per agent.
+const limitsDialog = initCustomLimits({
+  get: getCustomLimits, set: setCustomLimits, reset: resetCustomLimit, toast,
+  models: async harness => modelCatalog.get(harness) || await harnessModels(harness).catch(() => []),
+  onChange: async () => { customLimits = await getCustomLimits().catch(() => customLimits); render(); },
+});
 
 // Go / Stop for one agent's jobs. Go also starts the jobs its light was holding.
 async function changeGate(harness, light) {
@@ -670,7 +697,10 @@ async function refreshJobs() {
         const snapshotEventId = Math.max(0, ...(job.events || []).map(event => event.eventId || 0));
         if ((message.lastEventId || 0) > snapshotEventId) continue;
         const recovered = recoverJobMessage(message, job);
-        const nativeSession = [...(job.events || [])].reverse().find(event => event.resumeId)?.resumeId;
+        // Only the chat's latest run says which session it continues: an older
+        // one would undo a later /clear or switch of session.
+        const latestRun = [...next.messages].reverse().find(item => item.role === 'assistant' && item.runId)?.runId;
+        const nativeSession = job.runId === latestRun ? [...(job.events || [])].reverse().find(event => event.resumeId)?.resumeId : null;
         if (JSON.stringify(recovered) !== JSON.stringify(message) || nativeSession && nativeSession !== next.resumeId) {
           next = { ...next, resumeId: nativeSession || next.resumeId, messages: next.messages.map(item => item.id === message.id ? recovered : item) };
           changed = true;
@@ -778,7 +808,9 @@ function onRunEvent(event) {
   } else if (event.type === 'approval' && event.approval) {
     const question = { kind: 'approval', text: event.approval.title || 'Allow this action?', ...event.approval, answer: null };
     updateConversation(run.conversationId, item => ({ ...item, messages: item.messages.map(message => message.id === run.messageId ? { ...message, parts: [...(message.parts || []), question].slice(-PART_LIMIT) } : message) }));
-    notifyApproval(run.conversationId, question.title);
+    // Switched to bypassing permissions during this reply: approve as it goes.
+    if (store.getState().conversations.find(item => item.id === run.conversationId)?.dangerouslyBypassPermissions && allowOption(question)) approveWaiting(run.conversationId);
+    else notifyApproval(run.conversationId, question.title);
   } else if (event.type === 'notice' && event.text) {
     if (event.outputTruncated) {
       run.outputTruncated = true;
@@ -859,7 +891,8 @@ function renderQueue(conversation) {
   const node = $('#composer-queue');
   const queue = conversation?.queue || [];
   node.hidden = !queue.length;
-  if (!queue.length) { node.replaceChildren(); return; }
+  // Forget what was drawn, or coming back to a chat with the same queue would skip drawing it.
+  if (!queue.length) { node.replaceChildren(); delete node.dataset.signature; return; }
   const run = running(conversation.id);
   const signature = JSON.stringify([conversation.id, queue, conversation.queuePaused, run?.runId, run?.stopping, run?.sendNowId]);
   if (node.dataset.signature === signature) return;
@@ -913,7 +946,7 @@ function notifyChatFinished(conversationId, error, interrupted) {
   const reply = [...conversation.messages].reverse().find(item => item.role === 'assistant')?.content || '';
   const agent = getHarness(conversation.harness)?.label || 'The agent';
   const body = error ? `${agent} stopped with an error: ${error}` : reply.replace(/\s+/g, ' ').trim().slice(0, 200) || `${agent} finished.`;
-  void notifyUser(conversation.title || 'Chat finished', body).catch(() => {});
+  void notifyUser(conversation.title || 'Chat finished', body, `chat:${conversationId}`).catch(() => {});
 }
 
 // ---- Approvals ---------------------------------------------------------------
@@ -922,7 +955,19 @@ function notifyApproval(conversationId, title) {
   if (!store.getState().preferences.chatNotifications || watching(conversationId)) return;
   const conversation = store.getState().conversations.find(item => item.id === conversationId);
   const agent = getHarness(conversation?.harness)?.label || 'The agent';
-  void notifyUser(`${agent} is waiting for you`, `${conversation?.title ? `${conversation.title}: ` : ''}${title}`).catch(() => {});
+  void notifyUser(`${agent} is waiting for you`, `${conversation?.title ? `${conversation.title}: ` : ''}${title}`, `chat:${conversationId}`).catch(() => {});
+}
+/** Clicking a notification opens what it was about: the chat (in its own window if it has one), the job, the digest or Accounts. */
+function openNotificationTarget(target) {
+  if (demoActive()) return;
+  const [kind, ...rest] = String(target || '').split(':');
+  const id = rest.join(':');
+  if (kind === 'chat' && store.getState().conversations.some(item => item.id === id)) {
+    if (detachedChats.has(id)) void focusChatWindow(id).catch(() => selectConversation(id));
+    else selectConversation(id);
+  } else if (kind === 'job' && id) { setView('jobs'); void scheduledTasks.openJob(id); }
+  else if (['jobs', 'digest', 'accounts'].includes(kind)) setView(kind);
+  else if (kind === 'settings') { setView('settings'); showSettingsSection(id || 'appearance'); }
 }
 async function answerApproval(runId, requestId, option) {
   const conversation = store.getState().conversations.find(item => item.messages.some(message => message.runId === runId));
@@ -962,6 +1007,8 @@ async function runPrompt(conversation, prompt, { display = prompt, compact = fal
     await persistence.flush();
     // Agents that can ask before acting do so in chats, unless you've turned that off or bypassed permissions.
     const interactive = !unattended && store.getState().preferences.askApprovals && !conversation.dangerouslyBypassPermissions && !!getHarness(conversation.harness)?.approvals;
+    const tracked = runs.get(runId);
+    if (tracked) Object.assign(tracked, { interactive, bypassed: !!conversation.dangerouslyBypassPermissions });
     await startRun({ runId, conversationId: conversation.id, harness: conversation.harness, model: conversation.model || null, projectPath: conversation.projectPath, prompt: sent, resumeId: conversation.resumeId, dangerouslyBypassPermissions: conversation.dangerouslyBypassPermissions, autoResume: store.getState().preferences.autoResume, interactive });
   } catch (error) { finishRun(runId, String(error)); }
 }
@@ -1086,12 +1133,36 @@ $('#choose-project').addEventListener('click', event => {
 });
 document.addEventListener('click', event => { if (!event.target.closest?.('.project-menu-wrap')) closeProjectMenu(); });
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('#project-menu').hidden) closeProjectMenu(); });
-$('#chat-bypass-permissions').addEventListener('change', event => {
-  const enabled = event.target.checked;
-  const conversation = active();
-  if (conversation) updateConversation(conversation.id, item => ({ ...item, dangerouslyBypassPermissions: enabled }));
-  else { defaultBypassPermissions = enabled; updateComposer(); }
-});
+function setDangerous(conversationId, enabled) {
+  if (!conversationId) { defaultBypassPermissions = enabled; updateComposer(); return; }
+  updateConversation(conversationId, item => ({ ...item, dangerouslyBypassPermissions: enabled }));
+  if (enabled) approveWaiting(conversationId);
+  updateComposer();
+}
+$('#chat-bypass-permissions').addEventListener('change', event => setDangerous(active()?.id, event.target.checked));
+/** The option that allows this one action (never "always", which some agents save to your settings). */
+const allowOption = approval => {
+  const options = approval.options || [];
+  return options.find(option => option.kind === 'allow_once') || options.find(option => String(option.kind || '').startsWith('allow')) || null;
+};
+/** Answers every unanswered approval question in this chat with Allow. */
+function approveWaiting(conversationId) {
+  const conversation = store.getState().conversations.find(item => item.id === conversationId);
+  for (const message of conversation?.messages || []) {
+    if (!message.runId || !runs.has(message.runId)) continue;
+    for (const part of message.parts || []) {
+      const option = part.kind === 'approval' && !part.answer && allowOption(part);
+      if (option) void answerApproval(message.runId, part.requestId, { ...option, label: `${option.label || 'Allow'} (automatically)` }).catch(() => {});
+    }
+  }
+}
+const CONTINUE_PROMPT = 'Continue where you left off.';
+async function continueChat(conversationId = active()?.id) {
+  const conversation = store.getState().conversations.find(item => item.id === conversationId);
+  if (!conversation || running(conversation.id) || preparingRun) return;
+  await runPrompt(conversation, CONTINUE_PROMPT, { display: 'Continue' });
+}
+$('#continue-button').addEventListener('click', () => void continueChat());
 $('#harness-select').addEventListener('change', async event => {
   const selector = event.currentTarget;
   const harness = selector.value;
@@ -1150,7 +1221,9 @@ function showSettingsSection(name) {
   if (name === 'jobs') void loadJobInstructions();
   if (name === 'plugins') renderPluginSettings();
   if (name === 'appearance') showThemePage(true);
+  if (name === 'privacy') void privacyPanel.load();
 }
+const privacyPanel = initPrivacy({ native, footprint: privacyFootprint, erase: eraseNoaiData, openFolder: revealFolder, toast });
 document.querySelectorAll('.settings-nav-item').forEach(item => item.addEventListener('click', () => showSettingsSection(item.dataset.settingsSection)));
 function leaveSettings() {
   const back = settingsReturn || { view: 'chat', hash: '' };
@@ -1177,7 +1250,7 @@ $('#text-size').addEventListener('input', event => {
   applyAccessibility({ textSize: Number(event.target.value) });
 });
 $('#text-size-reset').addEventListener('click', () => showAccessibility(applyAccessibility({ textSize: ACCESSIBILITY_DEFAULTS.textSize })));
-$('#vision-options').addEventListener('change', event => showAccessibility(applyAccessibility({ vision: event.target.value })));
+$('#vision-options').addEventListener('change', event => { showAccessibility(applyAccessibility({ vision: event.target.value })); theme.update(store.getState().preferences); });
 $('#contrast-setting').addEventListener('change', event => applyAccessibility({ contrast: event.target.checked }));
 $('#motion-setting').addEventListener('change', event => applyAccessibility({ motion: event.target.checked }));
 // ⌘+ / ⌘− / ⌘0 change the text size too.
@@ -1408,18 +1481,20 @@ function showAutomation() {
   $('#budget-value').textContent = `${keep}%`;
   $('#budget-explain').textContent = `Jobs start only while each limit is under ${100 - keep}% used. A job that would start later waits for the limit to reset, and running jobs are never stopped.`;
 }
+// Notifications and Automation both save here; say so on whichever tab you're on.
+const automationStatus = text => { $('#automation-status').textContent = text; $('#notifications-status').textContent = text; };
 async function loadAutomation() {
-  if (!native) { $('#automation-status').textContent = 'Open the desktop app to change notifications and the budget.'; return; }
+  if (!native) { automationStatus('Open the desktop app to change notifications and the budget.'); return; }
   try { automation = await getAutomation(); showAutomation(); }
-  catch (error) { $('#automation-status').textContent = `Could not load: ${String(error)}`; }
+  catch (error) { automationStatus(`Could not load: ${String(error)}`); }
 }
 async function saveAutomation(changes) {
   if (!automation) return;
   const previous = automation;
   automation = { ...automation, ...changes };
   showAutomation();
-  try { automation = await setAutomation(automation); showAutomation(); $('#automation-status').textContent = 'Saved.'; }
-  catch (error) { automation = previous; showAutomation(); $('#automation-status').textContent = `Could not save: ${String(error)}`; }
+  try { automation = await setAutomation(automation); showAutomation(); automationStatus('Saved.'); }
+  catch (error) { automation = previous; showAutomation(); automationStatus(`Could not save: ${String(error)}`); }
 }
 $('#notify-finished').addEventListener('change', event => void saveAutomation({ notifyFinished: event.target.checked }));
 const minutesOf = value => { const [h, m] = String(value).split(':').map(Number); return Number.isInteger(h) && Number.isInteger(m) ? h * 60 + m : null; };
@@ -1434,6 +1509,12 @@ $('#notify-problems').addEventListener('change', event => void saveAutomation({ 
 $('#notify-limits').addEventListener('change', event => void saveAutomation({ notifyLimits: event.target.checked }));
 $('#notify-chats').checked = store.getState().preferences.chatNotifications;
 $('#notify-chats').addEventListener('change', event => savePreferences({ chatNotifications: event.target.checked }));
+$('#notify-test').addEventListener('click', () => {
+  if (!native) { $('#notify-test-status').textContent = 'Notifications only work in the desktop app.'; return; }
+  void notifyUser('Noai test notification', 'Notifications work. Click here to go back to Settings.', 'settings:notifications')
+    .then(() => { $('#notify-test-status').textContent = 'Sent. If nothing appeared, allow notifications for Noai in your system settings, and check Focus or Do Not Disturb.'; })
+    .catch(error => { $('#notify-test-status').textContent = `Could not send: ${String(error)}`; });
+});
 $('#budget-setting').addEventListener('change', event => void saveAutomation({ reservePercent: event.target.checked ? Number($('#budget-reserve').value) : null }));
 $('#budget-reserve').addEventListener('input', event => { $('#budget-value').textContent = `${event.target.value}%`; });
 $('#budget-reserve').addEventListener('change', event => void saveAutomation({ reservePercent: Number(event.target.value) }));
@@ -1508,6 +1589,13 @@ function drawSetup(label, setup) {
 function setupSteps(steps) {
   return steps.map(step => {
     const item = element('li', '', step.text);
+    if (step.url?.startsWith('https://')) {
+      const link = element('button', 'text-button', step.text);
+      link.type = 'button';
+      link.title = step.url;
+      link.addEventListener('click', () => void openWebLink(step.url).catch(error => toast(String(error), 'error')));
+      item.replaceChildren(link);
+    }
     if (step.command) {
       const line = element('div', 'setup-command');
       const copy = element('button', 'setup-copy', 'Copy');
@@ -1585,12 +1673,11 @@ function openPlanLabel(id, label) {
   $('#edit-dialog').showModal();
 }
 
-function openEdit(action) {
-  const conversation = active();
-  if (!conversation || running() && action === 'delete') return;
+function openEdit(action, conversation = active()) {
+  if (!conversation || running(conversation.id) && action === 'delete') return;
   editAction = { action, id: conversation.id };
   $('#edit-title').textContent = action === 'rename' ? 'Rename conversation' : 'Delete conversation?';
-  $('#edit-description').textContent = action === 'rename' ? 'Give this conversation a useful name.' : 'This removes the saved chat from Noai. Project files and the agent’s own history stay in place.';
+  $('#edit-description').textContent = action === 'rename' ? 'Give this conversation a useful name.' : `This removes “${conversation.title || 'Untitled chat'}” from Noai. Project files and the agent’s own history stay in place.`;
   $('#edit-label').hidden = action === 'delete';
   $('#edit-input').required = action === 'rename';
   $('#edit-input').value = conversation.title;
@@ -1778,6 +1865,8 @@ const palette = initPalette({
     ...(active() ? [
       { key: 'rename-chat', title: 'Rename this chat', hint: 'Double-click its tab', run: () => { setView('chat'); requestAnimationFrame(() => document.querySelector('.chat-tab.is-active .chat-tab-open')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))); } },
       { key: 'pin-chat', title: active().pinned ? 'Unpin this chat' : 'Pin this chat', run: () => updateConversation(active().id, item => ({ ...item, pinned: !item.pinned })) },
+      { key: 'dangerous', title: active().dangerouslyBypassPermissions ? 'Stop bypassing permissions in this chat' : 'Bypass permissions in this chat', hint: 'Takes effect now, even mid-reply', run: () => setDangerous(active().id, !active().dangerouslyBypassPermissions) },
+      ...(!running(active().id) && active().messages.length ? [{ key: 'continue-chat', title: 'Continue this chat', hint: 'Run again without a new message', run: () => void continueChat(active().id) }] : []),
     ] : []),
     ...[['home', 'Dashboard'], ['chat', 'Chat'], ['jobs', 'Jobs'], ['digest', 'Digest'], ['sessions', 'Sessions'], ['accounts', 'Accounts'], ['models', 'Models'], ['settings', 'Settings']]
       .map(([id, title]) => ({ key: `go-${id}`, title: `Go to ${title}`, run: () => setView(id) })),
@@ -1787,6 +1876,7 @@ const palette = initPalette({
     { key: 'sidebar', title: 'Show or hide the sidebar', hint: '⌘\\', run: () => setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed')) },
     { key: 'changelog', title: 'What’s new', run: showChangelog },
     { key: 'check-updates', title: 'Check for updates', run: () => void checkUpdates({ manual: true }) },
+    { key: 'tour', title: 'Take the tour', hint: 'A walk through every page, with sample data', run: () => void tour.start() },
     ...HELP_SECTIONS.map(section => ({ key: `help-${section.id}`, title: `Help: ${section.title}`, hint: section.subtitle, run: () => { setView('help'); void helpPanel?.open(section.id); } })),
     ...(pluginHost?.commands() || []).filter(command => command.context !== 'chat' || active()).map(command => ({
       key: `plugin-${command.key}`, title: command.title, hint: command.plugin.name,
@@ -1884,6 +1974,18 @@ chatTree = initChatTree($('#chat-tree'), {
     return id;
   },
   onRenameChat: (id, title) => updateConversation(id, item => ({ ...item, title: title.slice(0, 120) })),
+  onDeleteChat: id => openEdit('delete', store.getState().conversations.find(item => item.id === id)),
+  // Several selected chats: one confirmation, running chats are left alone.
+  onDeleteChats: async ids => {
+    const chats = store.getState().conversations.filter(item => ids.includes(item.id) && !running(item.id));
+    if (!chats.length) return;
+    if (chats.length === 1) { openEdit('delete', chats[0]); return; }
+    const names = chats.slice(0, 3).map(item => `“${item.title || 'Untitled chat'}”`).join(', ');
+    if (!await confirmAction({ title: `Delete ${chats.length} chats?`, description: `This removes ${names}${chats.length > 3 ? ` and ${chats.length - 3} more` : ''} from Noai. Project files and the agents’ own history stay in place.`, confirm: `Delete ${chats.length} chats` })) return;
+    const gone = new Set(chats.filter(item => !running(item.id)).map(item => item.id));
+    store.setState(state => ({ ...state, conversations: state.conversations.filter(item => !gone.has(item.id)), activeConversationId: gone.has(state.activeConversationId) ? null : state.activeConversationId }));
+    toast(`Deleted ${gone.size} chats.`);
+  },
   onRenameGroup: (id, name) => store.setState(state => ({ ...state, preferences: { ...state.preferences, chatGroups: (state.preferences.chatGroups || []).map(group => group.id === id ? { ...group, name: name.slice(0, 60) } : group) } })),
   // Deleting a group keeps its chats: they go back to their project.
   onDeleteGroup: id => store.setState(state => ({
@@ -1932,6 +2034,8 @@ const tour = initTour({
   save: (outcome, step) => setTour(outcome, step),
 });
 $('#tour-replay').addEventListener('click', () => void tour.start());
+// Here, after jobs load, so a click that opened Noai finds its chat or job.
+void listenNotificationClicks(openNotificationTarget).catch(() => {});
 void splash.done().then(async () => {
   try { if (!(await getTour()).seen) await tour.start(); }
   catch (error) { console.error('Cannot read the tour state:', String(error)); }
@@ -1968,7 +2072,19 @@ try {
   await connectEvents();
 } catch (error) { toast(`Cannot reconnect to agent output: ${String(error)}`, 'error'); }
 void refreshUsage();
+let lastCalendarDay = new Date().toDateString();
+function refreshCalendar() {
+  if (document.hidden) return;
+  const day = new Date().toDateString();
+  if (day === lastCalendarDay) return;
+  lastCalendarDay = day;
+  if (view === 'digest') void digestPanel.refresh();
+  if (view === 'insight') void insights.render(true);
+  if (['jobs', 'job', 'job-conversation'].includes(view)) void scheduledTasks.refresh();
+}
+document.addEventListener('visibilitychange', refreshCalendar);
 setInterval(() => {
+  refreshCalendar();
   if (!document.hidden && ['jobs', 'job', 'job-conversation'].includes(view)) void scheduledTasks.refresh();
   if (!document.hidden && view === 'home') void metricsPanel.refresh({ quiet: true });
   if (!document.hidden && (jobs.some(job => ['waiting', 'running'].includes(job.status)))) void refreshJobs();
@@ -1999,3 +2115,7 @@ if (native && window.__TAURI__.window?.getCurrentWindow) {
 }
 
 void sessionsPanel.route();
+
+// Going on or offline changes what the composer says about the chosen agent.
+addEventListener('online', () => render());
+addEventListener('offline', () => render());

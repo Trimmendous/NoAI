@@ -283,6 +283,7 @@ function workingNode(message) {
 
 export function createMessageRenderer(container) {
   const nodes = new Map();
+  const dayGroups = [];
   let conversationId;
   // A newly opened chat starts at its newest message. If the view isn't laid
   // out yet (hidden, zero height), that waits until it is.
@@ -295,6 +296,7 @@ export function createMessageRenderer(container) {
     if (changedConversation) {
       container.replaceChildren();
       nodes.clear();
+      dayGroups.length = 0;
       conversationId = conversation?.id;
     }
     const messages = conversation?.messages ?? [];
@@ -326,7 +328,7 @@ export function createMessageRenderer(container) {
         node.append(header, content, status, copy);
         entry = { node, content, status, avatar, author };
         nodes.set(message.id, entry);
-        container.append(node);
+
       }
       const agent = getHarness(message.harness)?.label || message.agentLabel || message.harness
         || conversation.agentLabel || getHarness(conversation.harness)?.label || conversation.harness || 'Agent';
@@ -362,9 +364,30 @@ export function createMessageRenderer(container) {
     // chat spans more than one day (a same-day chat doesn't need it).
     const days = messages.map(message => dayKey(message.createdAt));
     const spansDays = new Set(days.filter(Boolean)).size > 1 || (days[0] && days[0] !== dayKey(Date.now()));
+    // A sticky label stops at the bottom of its own day. Reuse the groups
+    // during streaming so unchanged messages stay mounted.
+    let groupCount = 0;
+    let group;
+    let previous;
     messages.forEach((message, index) => {
       const entry = nodes.get(message.id);
       const starts = spansDays && days[index] && days[index] !== days[index - 1];
+      if (!group || starts) {
+        group = dayGroups[groupCount++];
+        if (!group) {
+          group = element('div', 'message-day-group');
+          dayGroups.push(group);
+          container.append(group);
+        }
+        previous = null;
+      }
+      const first = entry.divider || entry.node;
+      const expected = previous ? previous.nextSibling : group.firstChild;
+      if (expected !== first) {
+        if (entry.divider) group.insertBefore(entry.divider, expected);
+        group.insertBefore(entry.node, expected);
+      }
+      previous = entry.node;
       if (!starts) { entry.divider?.remove(); entry.divider = null; return; }
       if (!entry.divider) {
         entry.divider = element('div', 'message-day');
@@ -377,6 +400,7 @@ export function createMessageRenderer(container) {
       entry.divider.title = fullDateTime(message.createdAt).replace(/ at .*$/, '');
       if (entry.divider.nextSibling !== entry.node) entry.node.before(entry.divider);
     });
+    while (dayGroups.length > groupCount) dayGroups.pop().remove();
     if (changedConversation) pinPending = true;
     if (nearBottom && !pinPending) container.scrollTop = container.scrollHeight;
     pin();
