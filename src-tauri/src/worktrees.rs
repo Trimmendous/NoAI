@@ -402,6 +402,7 @@ mod tests {
         let repo = root.join("repo");
         std::fs::create_dir_all(repo.join("app")).unwrap();
         run(&repo, &["init", "-q", "-b", "main"]);
+        run(&repo, &["config", "core.autocrlf", "false"]);
         run(&repo, &["config", "user.name", "Test"]);
         run(&repo, &["config", "user.email", "test@example.com"]);
         std::fs::write(repo.join("app/readme.txt"), "hello\n").unwrap();
@@ -460,6 +461,7 @@ mod tests {
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         run(&repo, &["init", "-q", "-b", "main"]);
+        run(&repo, &["config", "core.autocrlf", "false"]);
         run(&repo, &["config", "user.name", "Test"]);
         run(&repo, &["config", "user.email", "test@example.com"]);
         std::fs::write(repo.join("a.txt"), "a\n").unwrap();

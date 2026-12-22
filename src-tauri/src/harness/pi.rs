@@ -2535,8 +2535,10 @@ mod tests {
         let nested = artifacts.join("ApplicableTarsier").join("Inner.jsonl");
         std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
         std::fs::write(&parent, include_str!("fixtures/omp-subagent-parent.jsonl")).unwrap();
-        let child_text = include_str!("fixtures/omp-subagent-child.jsonl")
-            .replace("PARENT_SESSION", &parent.to_string_lossy());
+        let child_text = include_str!("fixtures/omp-subagent-child.jsonl").replace(
+            "\"PARENT_SESSION\"",
+            &serde_json::to_string(&parent).unwrap(),
+        );
         std::fs::write(&child, &child_text).unwrap();
         std::fs::write(&nested, "{}\n").unwrap();
 

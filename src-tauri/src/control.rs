@@ -252,9 +252,11 @@ mod server {
                     break;
                 }
                 if !line.ends_with(b"\n") {
-                    reader
-                        .get_mut()
-                        .set_len(offset)
+                    // Windows requires write access to truncate an append-only journal.
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open(&path)
+                        .and_then(|file| file.set_len(offset))
                         .map_err(|e| e.to_string())?;
                     break;
                 }

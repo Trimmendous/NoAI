@@ -314,27 +314,20 @@ mod tests {
 
     #[test]
     fn only_paths_that_are_plainly_noais_are_erased() {
-        let home = Path::new("/Users/me");
-        assert!(safe_to_erase(
-            Path::new("/Users/me/Library/Application Support/dev.noai.desktop"),
-            home
-        ));
-        assert!(safe_to_erase(Path::new("/Users/me/.noai"), home));
-        assert!(safe_to_erase(Path::new("/Users/me/.noai/plugins"), home));
-        assert!(safe_to_erase(
-            Path::new("/Users/me/Library/Logs/noai"),
-            home
-        ));
-        assert!(!safe_to_erase(Path::new("/Users/me"), home));
-        assert!(!safe_to_erase(Path::new("/Users"), home));
-        assert!(!safe_to_erase(Path::new("/"), home));
-        assert!(!safe_to_erase(Path::new("/Users/me/Documents"), home));
+        let users = std::env::temp_dir().join("Users");
+        let home = &users.join("me");
+        let support = home.join("Library/Application Support");
+        assert!(safe_to_erase(&support.join("dev.noai.desktop"), home));
+        assert!(safe_to_erase(&home.join(".noai"), home));
+        assert!(safe_to_erase(&home.join(".noai/plugins"), home));
+        assert!(safe_to_erase(&home.join("Library/Logs/noai"), home));
+        assert!(!safe_to_erase(home, home));
+        assert!(!safe_to_erase(&users, home));
+        assert!(!safe_to_erase(home.ancestors().last().unwrap(), home));
+        assert!(!safe_to_erase(&home.join("Documents"), home));
         assert!(!safe_to_erase(Path::new("relative/noai"), home));
         // NOAI_DATA_DIR pointed somewhere that isn't Noai's.
-        assert!(!safe_to_erase(
-            Path::new("/Users/me/Library/Application Support"),
-            home
-        ));
+        assert!(!safe_to_erase(&support, home));
     }
 
     #[test]
