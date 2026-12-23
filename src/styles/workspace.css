@@ -63,6 +63,7 @@
 .chat-pane[data-drop='right']::after { inset: 6px 6px 6px 50%; }
 .chat-pane[data-drop='top']::after { inset: 6px 6px 50% 6px; }
 .chat-pane[data-drop='bottom']::after { inset: 50% 6px 6px 6px; }
+.chat-tabs[data-drop] { border-radius: 8px; box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 body.is-dragging-chat .chat-pane > * { pointer-events: none; }
 
 /* Small windows show only the focused pane; the tabs switch between chats. */

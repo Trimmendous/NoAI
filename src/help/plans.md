@@ -26,6 +26,10 @@ Usage is counted from the agent's history on this computer, so chats, jobs and t
 
 The Dashboard's **Cost** shows what your agents' use would cost at API list prices, next to the tokens. Where an agent reports what a request cost, that amount is used; otherwise it's estimated from the tokens it reported: fresh input, cached input, input written to the cache and output, each at its own price, with long-context rates for very large requests. Models on this computer (Ollama and the like) are free. Estimates are marked ≈.
 
+**Where the money goes** on the Dashboard splits that cost into fresh input, cache reads, cache writes and output, with its own harness and model choice (costs an agent reported itself can't be split, so they show as one part). Hover a slice or a row for its amount.
+
+Insights shows the same estimate: a Cost tile, its own *Where the money goes* chart, cost by agent and by model, and a Cost column for each session and job. The Sessions list has a Cost column after Tokens (sortable, or choose *Highest cost*), and a session or job page shows its cost too.
+
 On a subscription (Claude Pro or Max, ChatGPT, a Gemini sign-in) you don't pay these amounts: they show what the same use would cost on the API, which is a good way to see how much a plan is worth to you.
 
 Prices come from [LiteLLM's public price list](https://github.com/BerriAI/litellm), the same one ccusage uses. A copy comes with Noai, so estimates work offline, and Noai downloads a fresh one once a day when it's online. Nothing about you or your use is sent. A model that isn't on the list shows *No price*.

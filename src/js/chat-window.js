@@ -149,7 +149,7 @@ $('#chat-window-context').addEventListener('click', event => {
   if (chat) openContextMenu(event.currentTarget, { busy: chat.running, onCompact: () => send('compact'), onClear: () => send('clear'), confirmClear: true });
 });
 // Dragging the handle over the main window docks the chat where it's dropped;
-// a click docks it beside the current chat.
+// a click docks it as a tab in the focused pane.
 $('#dock-handle').addEventListener('dragstart', event => {
   event.dataTransfer.setData('application/x-noai-chat', id);
   event.dataTransfer.setData('text/plain', `noai-chat:${id}`);

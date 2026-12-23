@@ -57,6 +57,9 @@ pub struct Engine {
     pub rate_gates: crate::rate_gate::RateGates,
     pub home: PathBuf,
     pub event_sink: Arc<dyn Fn(EngineEvent) + Send + Sync>,
+    /// Set as the background service stops: the runs it cancels then aren't
+    /// recorded as cancelled, so the next start recovers them.
+    pub shutting_down: std::sync::atomic::AtomicBool,
 }
 
 impl Engine {
@@ -75,6 +78,7 @@ impl Engine {
             rate_gates: crate::rate_gate::RateGates::open_in_dir(app_data_dir),
             home,
             event_sink,
+            shutting_down: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -576,6 +580,14 @@ fn launch_reserved(
             }
             Err(outcome) => outcome,
         };
+        // Noai is stopping, not you: leave the run as it stands, so the next
+        // start picks it up again (or resumes it) instead of it reading as cancelled.
+        if engine
+            .shutting_down
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
         let terminal = finish_run(
             &engine,
             &request,

@@ -21,11 +21,17 @@
 .chart-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 12px; color: var(--ink-soft); }
 .chart-legend span { display: inline-flex; align-items: center; gap: 7px; }
 .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
-:root { --chart-input: #50749b; --chart-cache: #67834d; --chart-output: #a46797; --outcome-tool: #ec835a; --outcome-connection: #d03b3b; --outcome-api: #fab219; --outcome-refusal: #8e6cc4; }
-:root[data-theme='dark'] { --chart-input: #8eb8e0; --chart-cache: #b0cb89; --chart-output: #d9a4ca; }
+/* Token kinds, from the validated categorical palette; the cost donut's ring order
+   (input, cache read, cache write, output) keeps no two alike side by side. */
+:root { --chart-input: #257de0; --chart-cache: #00b894; --chart-cache-write: #f2a600; --chart-output: #ee7fac; --chart-unsplit: #8e8e93; --outcome-tool: #ec835a; --outcome-connection: #d03b3b; --outcome-api: #fab219; --outcome-refusal: #8e6cc4; }
+:root[data-theme='dark'] { --chart-input: #338ced; --chart-cache: #00a888; --chart-cache-write: #d28e05; --chart-output: #e24d8b; --chart-unsplit: #8e8e93; }
 .series-uncached { fill: var(--chart-input); background: var(--chart-input); }
 .series-cached { fill: var(--chart-cache); background: var(--chart-cache); }
 .series-output { fill: var(--chart-output); background: var(--chart-output); }
+.series-input { fill: var(--chart-input); background: var(--chart-input); }
+.series-cacheRead { fill: var(--chart-cache); background: var(--chart-cache); }
+.series-cacheWrite { fill: var(--chart-cache-write); background: var(--chart-cache-write); }
+.series-recorded { fill: var(--chart-unsplit); background: var(--chart-unsplit); }
 .series-cost, .series-tools { fill: var(--accent); background: var(--accent); }
 .series-stroke-uncached { stroke: var(--chart-input); }
 .series-stroke-cached { stroke: var(--chart-cache); }
@@ -157,6 +163,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visib
 .insight-section-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .insight-section-head p { margin: 3px 0 0; color: var(--ink-muted); font-size: 12.5px; }
 .insight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; gap: 18px; }
+.insight-stack { display: grid; gap: 18px; align-content: start; }
 .insight-empty { padding: 24px; text-align: center; }
 
 /* Ranked bars: one hue, 10px thick with a rounded end, on a hairline track. */
@@ -293,3 +300,29 @@ button:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visib
 .metrics-totals-grid .ui-stat, .metrics-totals-group.is-streak .ui-stat { padding: 12px 14px; border-radius: var(--radius-md); }
 .metrics-totals-grid .ui-stat strong, .metrics-totals-group.is-streak .ui-stat strong { font-size: 24px; }
 @media (max-width: 860px) { .home-view .metrics-totals { grid-template-columns: 1fr; } .metrics-totals-group.is-streak { padding-left: 0; border-left: 0; } .dashboard-timeframe { margin-inline: -16px; padding-inline: 16px; } }
+/* Totals tiles: the value shrinks to fit a narrow tile (≈ $1,089.50), and notes wrap inside it. */
+.metrics-totals .ui-stat { container-type: inline-size; }
+.metrics-totals .ui-stat > *, .metrics-totals .ui-filter-top > * { min-width: 0; }
+.home-view .metrics-totals .ui-stat strong.metrics-stat-value { font-size: clamp(15px, 14.5cqi, 24px); }
+.metrics-totals .ui-stat small { overflow-wrap: anywhere; }
+/* Harness and model filters on a line of their own start at the left. */
+.home-view .dashboard-timeframe .dashboard-filters.is-wrapped { margin-left: 0; }
+/* Where the money goes: the cost donut and its legend. */
+.cost-donut-body { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 32px; }
+.cost-donut-ring { position: relative; flex: none; width: 200px; height: 200px; }
+.cost-donut { display: block; width: 100%; height: 100%; overflow: visible; }
+.cost-slice { stroke: var(--surface); stroke-width: 2px; stroke-linejoin: round; cursor: default; transition: opacity .15s ease; outline: none; }
+.cost-slice.is-dim { opacity: .35; }
+.cost-slice:focus-visible { stroke: var(--ink); }
+.cost-donut-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+.cost-donut-center strong { font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.cost-donut-center span { color: var(--ink-muted); font-size: 12px; }
+.cost-donut-legend { display: grid; flex: 1 1 260px; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.cost-donut-legend li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto 52px; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--radius-sm, 8px); font-size: 13px; }
+.cost-donut-legend li.is-active { background: var(--fill-hover); }
+.cost-donut-legend .swatch { width: 10px; height: 10px; }
+.cost-donut-name { overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; white-space: nowrap; }
+.cost-donut-legend strong { font-variant-numeric: tabular-nums; font-weight: 600; }
+.cost-donut-share { color: var(--ink-muted); font-variant-numeric: tabular-nums; text-align: right; }
+.cost-donut-note { margin: 0; color: var(--ink-muted); font-size: 12px; }
+@media (max-width: 520px) { .cost-donut-ring { width: 170px; height: 170px; margin: 0 auto; } }

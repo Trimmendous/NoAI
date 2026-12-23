@@ -47,9 +47,17 @@ function demoMetrics(now) {
 const SESSION_TITLES = ['Add dark mode to settings', 'Fix the checkout rounding bug', 'Explain the auth middleware', 'Write tests for the cart', 'Speed up image uploads', 'Plan the search feature', 'Clean up old feature flags', 'Review the API error codes', 'Migrate dates to UTC', 'Draft release notes', 'Find unused CSS', 'Refactor the email jobs'];
 
 function demoSessions(now) {
+  // Each session's tokens add up from the sample records it owns (and the same session's other agent).
+  const totals = new Map();
+  for (const record of demoMetrics(now).records) {
+    if (record.type !== 'usage') continue;
+    const total = totals.get(record.sessionId) || { input: 0, cacheRead: 0, output: 0 }, usage = record.usage;
+    total.input += usage.inputTokens - usage.cacheReadTokens; total.cacheRead += usage.cacheReadTokens; total.output += usage.outputTokens;
+    totals.set(record.sessionId, total);
+  }
   return {
     errors: 0,
-    sessions: SESSION_TITLES.map((title, i) => ({
+    sessions: SESSION_TITLES.map((title, i) => ({ tokens: totals.get(`demo-session-${i}`),
       id: `demo-session-${i}`, sessionId: `demo-session-${i}`, title,
       harness: i % 3 ? 'codex' : 'claude', model: i % 3 ? 'Sample model' : 'Sample model mini',
       projectPath: i % 2 ? '/sample/website' : '/sample/mobile-app',
@@ -82,6 +90,9 @@ export function createDemoBridge(now = Math.floor(Date.now() / 1000)) {
       case 'list_local_sessions': return demoSessions(now);
       case 'get_local_session': return demoSession(args.id, now);
       case 'find_local_session': return null;
+      // Made-up prices (USD per million tokens) so sample sessions show a cost.
+      case 'get_model_prices': return { fetched: now, source: 'Sample', models: Object.fromEntries((args.models || []).map(({ harness, model }) => [`${harness}/${model}`,
+        { kind: 'priced', listed: model, price: model === 'Sample model mini' ? { i: 0.25, o: 2, cr: 0.025, cw: 0.3 } : { i: 2, o: 10, cr: 0.2, cw: 2.5 } }])) };
       default: return undefined;
     }
   };

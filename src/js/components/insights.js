@@ -10,8 +10,10 @@ import { icon } from './ui.js';
 import { renderUsageChart } from './usage-chart.js';
 import { renderOutcomesChart } from './outcomes-chart.js';
 import { renderSubagents } from './subagents.js';
-import { normalizeMetrics, summarizeMetrics, outcomeTotals, sessionOutcomes } from '../core/metrics.js';
+import { normalizeMetrics, summarizeMetrics, outcomeTotals, sessionOutcomes, recordedCost } from '../core/metrics.js';
 import { getHarness } from '../core/catalog.js';
+import { loadPrices, knownPrices, rowCost, formatCost, costValue, costNote, costTitle, unpricedNote, groupCostText } from '../core/pricing.js';
+import { renderCostDonut } from './cost-donut.js';
 
 const $ = selector => document.querySelector(selector);
 const DAY = 86400;
@@ -106,7 +108,7 @@ function rankedBars(items, { format = compact, unit = '', empty = 'Nothing recor
   for (const item of shown) {
     const row = element('div', `insight-bar-row${item.muted ? ' is-muted' : ''}`);
     row.tabIndex = 0;
-    const exact = `${item.name}: ${number(item.value)}${unit ? ` ${unit}` : ''} (${percent(total ? item.value / total : null)})`;
+    const exact = `${item.name}: ${format === compact ? number(item.value) : format(item.value)}${unit ? ` ${unit}` : ''} (${percent(total ? item.value / total : null)})`;
     row.title = exact;
     row.setAttribute('aria-label', exact);
     const name = element('span', 'insight-bar-name');
@@ -186,6 +188,7 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
         fetchJobRuns().catch(() => []),
       ]);
       cache = { rows: normalizeMetrics(metrics?.records || []), sessions: sessions?.sessions || [], runs: runs || [] };
+      await loadPrices(cache.rows);
       cacheAt = Date.now();
       return cache;
     })();
@@ -243,7 +246,7 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
     if (!agents.includes(agent)) agent = '';
     agentNode.value = agent;
 
-    const report = summarizeMetrics(rows, { harness: agent, range: range === 'custom' ? 'all' : range, from: range === 'custom' ? from : null }, to);
+    const report = summarizeMetrics(rows, { harness: agent, range: range === 'custom' ? 'all' : range, from: range === 'custom' ? from : null }, to, knownPrices());
     const inFrame = report.rows;
     const start = from ?? reportStart(report.from, runs, agent);
     const runsInFrame = runs.filter(run => run.startedAt >= start && run.startedAt <= to && (!agent || run.harness === agent));
@@ -274,7 +277,7 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
       stat('Job runs', number(runsInFrame.length), runsInFrame.length ? `${number(succeeded)} succeeded · ${number(failedRuns)} failed` : 'No job runs', 'repeat', 'var(--tile-jobs)'),
       stat('Tool calls', number(report.toolCount), report.tools[0] ? `Most used: ${report.tools[0].name}` : 'None recorded', 'cpu', 'var(--tile-settings)'),
       stat('Success rate', percent(outcomes.rate), `${number(outcomes.ok)} worked · ${number(outcomes.errors)} failed`, 'done', 'var(--tile-chat)'),
-      stat('Cost', report.cost === null ? '—' : `$${report.cost.toLocaleString(undefined, { maximumFractionDigits: 2 })}`, report.cost === null ? 'Not reported by your agents' : `${report.costReports} of ${report.usageReports} reports priced · USD`, 'coin', 'var(--tile-accounts)'),
+      stat('Cost', costValue(report), costNote(report), 'coin', 'var(--tile-accounts)', costTitle(report)),
       stat('Active days', number(activeDays.size), busiestDay?.total ? `Busiest: ${dateLabel(busiestDay.at)} (${compact(busiestDay.total)} tokens)` : 'Days with any activity', 'clock', 'var(--tile-home)'),
     );
 
@@ -283,6 +286,26 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
     const usageChart = element('div'); renderUsageChart(usageChart, report, { metric: 'total', style: 'bar' }); usage.append(usageChart);
     const calls = section('Calls and errors over time', 'Model replies and tool calls that worked, against every kind of failure.');
     const callsChart = element('div'); renderOutcomesChart(callsChart, report, { style: 'bar' }); calls.append(callsChart);
+
+    // 2b. Cost: what the tokens would cost at API list prices (pricing.js).
+    const prices = knownPrices();
+    const spend = row => rowCost(row, prices, recordedCost(row));
+    const money = section('Where the money goes', report.costKinds.estimated ? 'Estimated at API list prices from the tokens your agents reported. On a subscription you don’t pay this.' : 'Costs your agents reported.');
+    const moneyChart = element('div'); renderCostDonut(moneyChart, report, { note: unpricedNote(report) }); money.append(moneyChart);
+    // Per agent and per model, summed from the agent × model groups.
+    const costBars = keyOf => {
+      const totals = new Map();
+      for (const group of report.groups) if (group.cost > 0) totals.set(keyOf(group), (totals.get(keyOf(group)) || 0) + group.cost);
+      return rankedBars([...totals].map(([name, value]) => ({ name, value })).sort((x, y) => y.value - x.value), { format: formatCost, empty: 'No cost in this time frame.' });
+    };
+    const costByAgent = section('Cost by agent');
+    costByAgent.append(costBars(group => agentName(group.harness)));
+    const costByModel = section('Cost by model');
+    costByModel.append(costBars(group => group.model || 'Default model'));
+    const costs = element('div', 'insight-grid');
+    const costLists = element('div', 'insight-stack');
+    costLists.append(costByAgent, costByModel);
+    costs.append(money, costLists);
 
     // 3. Breakdowns.
     const byAgent = section('Tokens by agent');
@@ -313,8 +336,8 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
     for (const row of inFrame) {
       if (!row.sessionId) continue;
       const key = `${row.harness}:${row.sessionId}`;
-      const entry = perSession.get(key) || { key, tokens: 0, tools: 0, last: 0 };
-      if (row.reported) entry.tokens += row.inputTokens + row.outputTokens;
+      const entry = perSession.get(key) || { key, tokens: 0, tools: 0, last: 0, reported: false, cost: 0, costKinds: { recorded: 0, estimated: 0, free: 0, unpriced: 0 } };
+      if (row.reported) { entry.tokens += row.inputTokens + row.outputTokens; entry.reported = true; const spent = spend(row); entry.cost += spent.amount; entry.costKinds[spent.kind]++; }
       if (row.type === 'activity') entry.tools++;
       entry.last = Math.max(entry.last, row.at);
       perSession.set(key, entry);
@@ -337,42 +360,46 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
     ].filter(item => item.value > 0), { format: number, unit: 'messages', empty: 'No messages recorded in this time frame.' }));
     const topSessions = [...perSession.values()].sort((a, b) => b.tokens - a.tokens || b.tools - a.tools).slice(0, 12);
     const sessionsSection = section(scope.kind === 'session' ? 'This session' : 'Heaviest sessions', scope.kind === 'session' ? '' : `Top ${topSessions.length} of ${perSession.size} sessions by tokens in this time frame.`);
-    sessionsSection.append(table(['Session', 'Agent', 'Model', 'Tokens', 'You / Agent', 'Tool calls', 'Errors', 'Context', 'Compactions'], topSessions.map(entry => {
+    sessionsSection.append(table(['Session', 'Agent', 'Model', 'Tokens', 'Cost', 'You / Agent', 'Tool calls', 'Errors', 'Context', 'Compactions'], topSessions.map(entry => {
       const session = sessionsByKey.get(entry.key);
       const name = session ? element('button', 'text-button insight-link', session.title || 'Untitled session') : document.createTextNode('Not in local history');
       if (session) { name.type = 'button'; name.addEventListener('click', () => openSession(session.id)); }
       const result = health.get(entry.key);
       const context = session?.context?.window ? percent(session.context.used / session.context.window) : '—';
       const messages = session && session.humanMessages != null ? `${number(session.humanMessages)} / ${number(session.agentMessages || 0)}` : '—';
-      return [name, agentName(entry.key.split(':')[0]), session?.model || '—', compact(entry.tokens), messages, number(entry.tools), result ? `${number(result.errors)}${result.rate === null ? '' : ` (${percent(1 - result.rate)})`}` : '—', context, session?.compactions ?? '—'];
-    }), { numeric: [3, 4, 5, 6, 7, 8] }));
+      return [name, agentName(entry.key.split(':')[0]), session?.model || '—', compact(entry.tokens), groupCostText(entry), messages, number(entry.tools), result ? `${number(result.errors)}${result.rate === null ? '' : ` (${percent(1 - result.rate)})`}` : '—', context, session?.compactions ?? '—'];
+    }), { numeric: [3, 4, 5, 6, 7, 8, 9] }));
 
     // 7. Jobs: per job, or this job's runs.
-    const runTokens = run => inFrame.filter(row => row.reported && (row.runId === run.runId || (row.sessionId && (run.sessionIds || []).includes(row.sessionId)))).reduce((sum, row) => sum + row.inputTokens + row.outputTokens, 0);
+    const runRows = run => inFrame.filter(row => row.reported && (row.runId === run.runId || (row.sessionId && (run.sessionIds || []).includes(row.sessionId))));
+    const runTokens = run => runRows(run).reduce((sum, row) => sum + row.inputTokens + row.outputTokens, 0);
+    const addCost = (into, run) => { for (const row of runRows(run)) { const spent = spend(row); into.reported = true; into.cost += spent.amount; into.costKinds[spent.kind]++; } return into; };
+    const noCost = () => ({ reported: false, cost: 0, costKinds: { recorded: 0, estimated: 0, free: 0, unpriced: 0 } });
     let jobsSection = null;
     if (scope.kind === 'job') {
       jobsSection = section('Runs', `${number(runsInFrame.length)} runs in this time frame.`);
-      jobsSection.append(table(['Started', 'Status', 'Duration', 'Tokens'], [...runsInFrame].sort((a, b) => b.startedAt - a.startedAt).slice(0, 50).map(run => [
-        new Date(run.startedAt * 1000).toLocaleString(), run.status.replace('_', ' '), duration((run.finishedAt || 0) - run.startedAt), compact(runTokens(run)),
-      ]), { numeric: [2, 3] }));
+      jobsSection.append(table(['Started', 'Status', 'Duration', 'Tokens', 'Cost'], [...runsInFrame].sort((a, b) => b.startedAt - a.startedAt).slice(0, 50).map(run => [
+        new Date(run.startedAt * 1000).toLocaleString(), run.status.replace('_', ' '), duration((run.finishedAt || 0) - run.startedAt), compact(runTokens(run)), groupCostText(addCost(noCost(), run)),
+      ]), { numeric: [2, 3, 4] }));
     } else if (runsInFrame.length) {
       const byJob = new Map();
       for (const run of runsInFrame) {
-        const entry = byJob.get(run.taskId) || { id: run.taskId, title: run.title || 'Job', runs: 0, ok: 0, failed: 0, time: 0, timed: 0, tokens: 0 };
+        const entry = byJob.get(run.taskId) || { id: run.taskId, title: run.title || 'Job', runs: 0, ok: 0, failed: 0, time: 0, timed: 0, tokens: 0, ...noCost() };
         entry.runs++;
         if (run.status === 'completed') entry.ok++;
         if (['failed', 'needs_attention'].includes(run.status)) entry.failed++;
         if (run.finishedAt) { entry.time += run.finishedAt - run.startedAt; entry.timed++; }
         entry.tokens += runTokens(run);
+        addCost(entry, run);
         byJob.set(run.taskId, entry);
       }
       jobsSection = section('Jobs', `${number(runsInFrame.length)} runs of ${number(byJob.size)} jobs.`);
-      jobsSection.append(table(['Job', 'Runs', 'Succeeded', 'Failed', 'Typical run', 'Tokens'], [...byJob.values()].sort((a, b) => b.runs - a.runs).map(entry => {
+      jobsSection.append(table(['Job', 'Runs', 'Succeeded', 'Failed', 'Typical run', 'Tokens', 'Cost'], [...byJob.values()].sort((a, b) => b.runs - a.runs).map(entry => {
         const name = element('button', 'text-button insight-link', entry.title);
         name.type = 'button';
         name.addEventListener('click', () => openJob(entry.id));
-        return [name, number(entry.runs), number(entry.ok), number(entry.failed), entry.timed ? duration(entry.time / entry.timed) : '—', compact(entry.tokens)];
-      }), { numeric: [1, 2, 3, 4, 5] }));
+        return [name, number(entry.runs), number(entry.ok), number(entry.failed), entry.timed ? duration(entry.time / entry.timed) : '—', compact(entry.tokens), groupCostText(entry)];
+      }), { numeric: [1, 2, 3, 4, 5, 6] }));
     }
 
     // 8. Subagents.
@@ -382,7 +409,7 @@ export function initInsights({ fetchMetrics, fetchSessions, fetchJobRuns, openSe
     subagentBody.querySelector('.subagents-title')?.remove();
     subagents.append(subagentBody);
 
-    body.replaceChildren(tiles, usage, calls, breakdowns, when, who, problems, sessionsSection, ...(jobsSection ? [jobsSection] : []), subagents);
+    body.replaceChildren(tiles, usage, calls, costs, breakdowns, when, who, problems, sessionsSection, ...(jobsSection ? [jobsSection] : []), subagents);
 
     ready = true;
     $('#insight-export').disabled = false;

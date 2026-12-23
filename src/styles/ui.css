@@ -133,16 +133,17 @@
 .sessions-status { margin: 0 14px 8px; color: var(--ink-muted); font-size: 12px; }
 .sessions-status:empty { display: none; }
 /* Sessions table: a header row and fixed columns divided by hairlines. */
-.session-row, .sessions-head { grid-template-columns: auto minmax(0, 1fr) 92px 112px 104px 34px; column-gap: 0; }
+.session-row, .sessions-head { grid-template-columns: auto minmax(0, 1fr) 92px 112px 104px 96px 34px; column-gap: 0; }
 .session-row .ui-row-copy { padding: 0 14px 0 12px; }
 .session-row .ui-row-trailing { display: contents; }
 .session-row + .session-row::before { left: 0; }
-.session-row .session-errors, .session-row .session-context, .session-row .session-tokens { display: flex; align-items: center; justify-content: flex-end; gap: 6px; align-self: stretch; margin: -9px 0; padding: 0 14px; border-left: 1px solid var(--line); color: var(--ink-muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.session-row .session-errors, .session-row .session-context, .session-row .session-tokens, .session-row .session-cost { display: flex; align-items: center; justify-content: flex-end; gap: 6px; align-self: stretch; margin: -9px 0; padding: 0 14px; border-left: 1px solid var(--line); color: var(--ink-muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .session-row .ui-chevron { justify-self: end; }
-.session-row .session-errors strong, .session-row .session-tokens strong { color: var(--ink); font-size: 13px; font-weight: 600; }
+.session-row .session-errors strong, .session-row .session-tokens strong, .session-row .session-cost strong { color: var(--ink); font-size: 13px; font-weight: 600; }
 .session-row .session-context:not(.is-empty) > span:last-child { min-width: 30px; text-align: right; color: var(--ink); }
 .session-row .session-context .context-meter { width: 40px; }
 .session-row .is-empty > span { opacity: .55; }
+.session-row .session-cost.is-muted strong { color: var(--ink-muted); font-weight: 500; }
 .session-row .session-errors.is-high strong { color: var(--error); }
 .session-row .session-errors.is-none strong { color: var(--success); }
 .sessions-head { display: grid; min-height: 34px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--surface-subtle); }
@@ -151,13 +152,24 @@
 .sessions-head-cell.is-sorted::after { content: '▾'; margin-left: 4px; font-size: 10px; }
 .sessions-head-cell.is-sorted[aria-sort='ascending']::after { content: '▴'; }
 .sessions-head-cell.is-session { grid-column: 1 / 3; padding-left: 0; }
-.sessions-head-cell.is-errors, .sessions-head-cell.is-context, .sessions-head-cell.is-tokens { justify-content: flex-end; border-left: 1px solid var(--line); }
+.sessions-head-cell.is-errors, .sessions-head-cell.is-context, .sessions-head-cell.is-tokens, .sessions-head-cell.is-cost { justify-content: flex-end; border-left: 1px solid var(--line); }
 .sessions-head-cell.is-tokens { grid-column: 5; }
+.sessions-head-cell.is-cost { grid-column: 6; }
 .sessions-head-cell:focus-visible { outline-offset: -3px; }
 @media (max-width: 680px) {
-  .session-row, .sessions-head { grid-template-columns: auto minmax(0, 1fr) 72px 88px 28px; }
+  .session-row, .sessions-head { grid-template-columns: auto minmax(0, 1fr) 72px 88px 84px 28px; }
   .session-row .session-context, .sessions-head-cell.is-context { display: none; }
   .sessions-head-cell.is-tokens { grid-column: 4; }
+  .sessions-head-cell.is-cost { grid-column: 5; }
+}
+@media (max-width: 480px) {
+  /* Phones: the title, tokens and cost; errors show on the session's page. */
+  .session-row, .sessions-head { grid-template-columns: auto minmax(0, 1fr) 64px 76px 22px; }
+  .session-row .session-errors, .sessions-head-cell.is-errors { display: none; }
+  .session-row .session-tokens, .session-row .session-cost, .sessions-head-cell { padding: 0 8px; }
+  .sessions-head-cell.is-session { padding-left: 0; }
+  .sessions-head-cell.is-tokens { grid-column: 3; }
+  .sessions-head-cell.is-cost { grid-column: 4; }
 }
 
 /* Dashboard. */

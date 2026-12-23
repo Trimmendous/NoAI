@@ -112,6 +112,8 @@ export function summarizeMetrics(rows, {harness='',model='',range='7d',from:cust
   const runs=new Set(), completed=new Set(), failed=new Set(), toolNames=new Map(), groups=new Map(), daily=new Map(), harnesses=new Map(), models=new Map();
   let input=0,output=0,cached=0,toolCount=0,usageReports=0,baselineOnly=0,cost=0,costReports=0,costTokens=0,estimated=0;
   const costKinds={recorded:0,estimated:0,free:0,unpriced:0};
+  // What the cost was spent on: estimates split by kind of token; reported costs can't be split.
+  const costSplit={input:0,cacheRead:0,cacheWrite:0,output:0,recorded:0};
   const outcomes=emptyOutcomes();
   for(const row of filtered) {
     runs.add(`${row.harness}:${row.sessionId || row.runId}`);
@@ -131,7 +133,8 @@ export function summarizeMetrics(rows, {harness='',model='',range='7d',from:cust
       usageReports++;input+=row.inputTokens;output+=row.outputTokens;cached+=parts.cached;
       const spent=rowCost(row,prices,amount);costKinds[spent.kind]++;group.costKinds[spent.kind]++;group.cost+=spent.amount;
       if(amount!==null){costReports++;costTokens+=total;}
-      if(spent.kind==='estimated')estimated+=spent.amount;
+      if(spent.kind==='estimated'){estimated+=spent.amount;for(const key of ['input','cacheRead','cacheWrite','output'])costSplit[key]+=spent.parts[key];}
+      if(spent.kind==='recorded')costSplit.recorded+=spent.amount;
       cost+=spent.amount;
       outcomes.responses++;point.responses++;
       for(const bucket of [point,dayRow]) {
@@ -154,7 +157,7 @@ export function summarizeMetrics(rows, {harness='',model='',range='7d',from:cust
   const shares = map => [...map].map(([name,tokens])=>({name,tokens})).sort((a,b)=>b.tokens-a.tokens);
   return {rows:selected,points,outcomes,daily:[...daily.values()].sort((a,b)=>b.at-a.at),from,step,input,output,cached,tokens:input+output,toolCount,usageReports,baselineOnly,runs:runs.size,completed:completed.size,failed:failed.size,
     cost:usageReports&&costKinds.unpriced<usageReports?cost:null,costReports,costTokens,costCoverage:usageReports?costReports/usageReports:null,
-    estimated,costKinds,
+    estimated,costKinds,costSplit,
     comparison:previous===null?null:comparePeriod(input+output,previous),previous,
     harnesses:shares(harnesses),models:shares(models),cacheRate:input?cached/input:null,
     tools:[...toolNames].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count),

@@ -146,6 +146,23 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
       if (zone === 'center') show(item.id, id); else split(item.id, zone, id);
     });
   }
+  // Dropped on the tab bar: a tab in the focused pane, never a split.
+  tabsEl.addEventListener('dragover', event => {
+    if (!dragged(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    tabsEl.dataset.drop = 'tab';
+  });
+  tabsEl.addEventListener('dragleave', event => { if (!tabsEl.contains(event.relatedTarget)) delete tabsEl.dataset.drop; });
+  tabsEl.addEventListener('drop', event => {
+    if (!dragged(event)) return;
+    event.preventDefault();
+    delete tabsEl.dataset.drop;
+    const id = draggedId(event);
+    if (!getState().conversations.some(conversation => conversation.id === id)) return;
+    if (isDetached(id)) onDock(id);
+    show(state.focused, id);
+  });
   /** Lets any element (a tab, a sidebar chat) be dragged into the workspace. */
   function makeDraggable(el, conversationId) {
     el.draggable = true;
@@ -409,5 +426,7 @@ export function initWorkspace({ layoutEl, tabsEl, dock, getState, titleOf, isRun
     save();
   }
 
-  return { sync, makeDraggable, splitFocused: (side, conversationId = null) => split(state.focused, side, conversationId) };
+  return { sync, makeDraggable, splitFocused: (side, conversationId = null) => split(state.focused, side, conversationId),
+    /** Shows a chat as a tab in the focused pane (docking a chat window). */
+    openInTab: conversationId => show(state.focused, conversationId) };
 }

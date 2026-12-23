@@ -32,6 +32,9 @@ pub fn run() -> Result<(), String> {
         }
         #[cfg(not(unix))]
         tokio::signal::ctrl_c().await.map_err(|e| e.to_string())?;
+        engine
+            .shutting_down
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         engine.active_runs.cancel_all();
         Ok(())
     })

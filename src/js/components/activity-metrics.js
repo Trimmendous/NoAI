@@ -8,18 +8,15 @@ import { normalizeMetrics, summarizeMetrics, summarizeJobRuns, quotaSummary, per
 import { getHarness } from '../core/catalog.js';
 import { timeFrame } from './insights.js';
 import { pageOf, pager } from './pager.js';
-import { formatCost, priceKey } from '../core/pricing.js';
+import { formatCost, setPriceSource, loadPrices, knownPrices, costValue, costNote, costTitle, unpricedNote, groupCostText } from '../core/pricing.js';
+import { renderCostDonut } from './cost-donut.js';
 const $ = selector=>document.querySelector(selector);
 const number = value=>value.toLocaleString();
 export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsage = () => [], onFilters = () => {}, fetchPrices = null}) {
-  // Prices for estimated cost, by `harness/model` (pricing.js); asked for once per model.
-  let prices={},pricesFetched=0;
-  async function loadPrices(list) {
-    if(!fetchPrices)return false;
-    const wanted=[...new Map(list.filter(row=>row.reported).map(row=>[priceKey(row.harness,row.model),{harness:row.harness,model:row.model || ''}])).entries()].filter(([key])=>!(key in prices)).map(([,value])=>value);
-    if(!wanted.length)return false;
-    try{const answer=await fetchPrices(wanted);prices={...prices,...answer.models};pricesFetched=answer.fetched || pricesFetched;return true;}catch{return false;}
-  }
+  // Prices for estimated cost, shared with Insights (pricing.js).
+  if(fetchPrices)setPriceSource(fetchPrices);
+  let savedCost={harness:'',model:''};
+  try{savedCost={...savedCost,...JSON.parse(localStorage.getItem('noai.metrics-cost')||'{}')};}catch{/* storage unavailable */}
   let rows=[],jobRuns=[],jobError='',loading=false,hasData=!native,updated='',sourceNote='';
   // The two tables at the end page through their rows; a new filter starts them at page 1.
   const DAILY_PAGE=14,BREAKDOWN_PAGE=10;
@@ -57,6 +54,16 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     const models=[...new Set(rows.filter(row=>!harness.value || row.harness===harness.value).map(row=>row.model || '__default__'))].sort();
     model.replaceChildren(new Option('All models',''),...models.map(id=>new Option(id==='__default__'?'Harness default / not reported':id,id)));
     model.value=models.includes(selectedModel)?selectedModel:'';
+    // The cost split has its own harness and model, remembered on this device.
+    const costHarness=$('#metrics-cost-harness'),costModel=$('#metrics-cost-model');
+    if(costHarness&&costModel){
+      const keepHarness=costHarness.value||savedCost.harness,keepModel=costModel.value||savedCost.model;
+      costHarness.replaceChildren(new Option('All harnesses',''),...harnesses.map(id=>new Option(getHarness(id)?.label || id,id)));
+      costHarness.value=harnesses.includes(keepHarness)?keepHarness:'';
+      const costModels=[...new Set(rows.filter(row=>!costHarness.value || row.harness===costHarness.value).map(row=>row.model || '__default__'))].sort();
+      costModel.replaceChildren(new Option('All models',''),...costModels.map(id=>new Option(id==='__default__'?'Harness default / not reported':id,id)));
+      costModel.value=costModels.includes(keepModel)?keepModel:'';
+    }
   }
   // A table's pager sits right after it; replaced (or removed) on each render.
   function placePager(wrap,id,nav){
@@ -64,33 +71,14 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     if(!nav||!wrap)return;
     nav.id=id;nav.classList.add('metrics-pager');wrap.after(nav);
   }
-  // The Cost tile: recorded amounts as reported, the rest estimated at API list prices.
-  function costNote(report) {
-    if(report.cost===null)return report.usageReports?'No prices for these models':'Waiting for CLI usage data';
-    const {estimated,unpriced,free}=report.costKinds;
-    const parts=[estimated?'At API prices · estimated from tokens':`${report.costReports} / ${report.usageReports} reports priced · USD`];
-    if(unpriced)parts.push(`${number(unpriced)} ${unpriced===1?"report":"reports"} without a price`);
-    else if(free&&!estimated)parts.push('local models are free');
-    return parts.join(' · ');
-  }
-  function costTitle(report) {
-    if(!report.costKinds?.estimated)return '';
-    const when=pricesFetched?new Date(pricesFetched*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';
-    return `Estimated from the token counts your agents reported, at API list prices from LiteLLM${when?` (updated ${when})`:''}. On a subscription you don't pay this: it's what the same use would cost on the API. Costs your agents report themselves are used as they are. Models on this computer count as free.`;
-  }
-  function groupCost(group) {
-    const kinds=group.costKinds;
-    if(!group.reported)return '—';
-    if(kinds.unpriced&&!kinds.recorded&&!kinds.estimated&&!kinds.free)return 'No price';
-    if(kinds.free&&!group.cost)return 'Free (local)';
-    return `${kinds.estimated?'≈ ':''}${formatCost(group.cost)}`;
-  }
+  const groupCost=groupCostText;
+
   function render() {
     for(const node of document.querySelectorAll('#view-home .metrics-totals, #view-home .metrics-insights, #view-home .metrics-job-summary, #view-home .metrics-figure, #view-home .metrics-tools-section, #view-home .metrics-subagents, #view-home .metrics-daily-section, #view-home .metrics-table-wrap'))node.hidden=!hasData;
     const span=frame();
     const filters={harness:harness.value,model:model.value,...span.filters};
     onFilters({harness:harness.value,since:span.since,until:span.until});
-    const report=summarizeMetrics(rows,filters,span.until ?? Date.now()/1000,prices);
+    const report=summarizeMetrics(rows,filters,span.until ?? Date.now()/1000,knownPrices());
     const jobs=summarizeJobRuns(jobRuns,filters);
     $('#metrics-job-summary').textContent=jobError || `${jobs.total} Noai occurrences across ${jobs.jobs} jobs · ${jobs.completed} succeeded · ${jobs.failed} failed · ${jobs.waiting} waiting · ${jobs.running} running · ${jobs.other} other. Selected by start time; each occurrence counted once, including its resumes.`;
     // The time frame's tiles, then the streak on its own: it counts days up to today whatever the time frame.
@@ -103,7 +91,7 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     for(const [label,value,note,kind,color,title] of [
       ['Tokens',report.usageReports?compactNumber(report.tokens):'—',report.usageReports?`${compactNumber(report.input)} in · ${compactNumber(report.output)} out`:'Waiting for CLI usage data','bolt','var(--tile-home)',report.usageReports?`${number(report.tokens)} reported tokens`:''],
       ['Cache hits',report.cacheRate===null?'—':`${(report.cacheRate*100).toFixed(1)}%`,'Cached reads ÷ all input','stack','var(--tile-chat)',''],
-      ['Cost',report.cost===null?'—':`${report.costKinds.estimated?'≈ ':''}${formatCost(report.cost)}`,costNote(report),'coin','var(--tile-accounts)',costTitle(report)],
+      ['Cost',costValue(report),costNote(report),'coin','var(--tile-accounts)',costTitle(report)],
       ['Sessions',number(report.runs),'Agent sessions and Noai runs','chat','var(--tile-jobs)','']
     ]) {const card=element('div','ui-filter ui-stat metrics-stat');card.style.setProperty('--filter',color);const top=element('span','ui-filter-top'),mark=element('span','ui-filter-icon');mark.append(icon(kind));const strong=element('strong','metrics-stat-value',value);if(title)strong.title=title;top.append(mark,strong);card.append(top,element('span','ui-filter-label metric-label',label),element('small','',note));cards.append(card);}
     streakGroup.setAttribute('aria-label','Streak, not affected by the time frame');
@@ -111,6 +99,9 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     totals.replaceChildren(periodGroup,streakGroup);
     const usageReport=report;
     renderUsageChart($('#metrics-chart'),usageReport,{metric:metric.value,style:style.value});
+    const costFilters={...span.filters,harness:$('#metrics-cost-harness').value,model:$('#metrics-cost-model').value};
+    const costReport=summarizeMetrics(rows,costFilters,span.until ?? Date.now()/1000,knownPrices());
+    renderCostDonut($('#metrics-cost-split'),costReport,{note:unpricedNote(costReport)});
     renderOutcomesChart($('#metrics-outcomes'),report,{style:$('#metrics-outcomes-style').value});
     renderSubagents($('#metrics-subagents'),rows,filters,{what:'this period'});
     const insights=$('#metrics-insights');insights.replaceChildren();
@@ -170,10 +161,20 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     finally {loading=false;if(!quiet)$('#metrics-refresh').disabled=false;}
   }
   harness.addEventListener('change',()=>{model.value='';options();render();});
+  const saveCost=()=>{try{localStorage.setItem('noai.metrics-cost',JSON.stringify({harness:$('#metrics-cost-harness').value,model:$('#metrics-cost-model').value}));}catch{/* storage unavailable */}};
+  $('#metrics-cost-harness').addEventListener('change',()=>{$('#metrics-cost-model').value='';savedCost.model='';savedCost.harness=$('#metrics-cost-harness').value;saveCost();options();render();});
+  $('#metrics-cost-model').addEventListener('change',()=>{savedCost.model=$('#metrics-cost-model').value;saveCost();render();});
   for(const node of [model,metric,style,$('#metrics-outcomes-style')])node.addEventListener('change',render);
   for(const input of periodInputs)input.addEventListener('change',()=>{try{localStorage.setItem('noai.metrics-range',range.value);}catch{/* storage unavailable */}render();if(range.value==='custom')fromInput.focus();});
   for(const input of [fromInput,toInput])input.addEventListener('change',()=>{try{localStorage.setItem('noai.metrics-custom',JSON.stringify({from:fromInput.value,to:toInput.value}));}catch{/* storage unavailable */}render();});
   for(const id of saved)$(`#${id}`).addEventListener('change',event=>{try{localStorage.setItem(`noai.${id}`,event.target.value);}catch{/* storage unavailable */}});
+  // The harness and model filters sit at the right of the time frame; once they
+  // wrap onto a line of their own, they start at the left.
+  const filterRow=document.querySelector('.dashboard-filters'),rangeRow=document.querySelector('.dashboard-range');
+  if(filterRow&&rangeRow&&typeof ResizeObserver==='function'){
+    const place=()=>filterRow.classList.toggle('is-wrapped',filterRow.offsetTop>rangeRow.offsetTop+rangeRow.offsetHeight/2);
+    new ResizeObserver(place).observe(filterRow.parentElement);place();
+  }
   $('#metrics-refresh').addEventListener('click',()=>void refresh());render();
   return {refresh,status,filters:()=>{const span=frame();return {harness:harness.value,model:model.value,since:span.since,until:span.until};}};
 }

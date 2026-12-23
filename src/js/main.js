@@ -63,6 +63,7 @@ async function loadChatMetrics() {
 setSummaryReader(readSummary, isNative() ? (dirs, title) => openSummaryWindow(dirs, title).catch(error => toast(String(error.message || error), 'error')) : null);
 import { setPluginThemes } from './core/theme.js';
 import { normalizeMetrics, summarizeMetrics, outcomeTotals } from './core/metrics.js';
+import { loadPrices, knownPrices } from './core/pricing.js';
 import { listPlugins, setPluginEnabled, createExamplePlugin, installBundledPlugin, openPluginsFolder, deletePlugin } from './services/bridge.js';
 import { openChatWindow, focusChatWindow, closeChatWindow, listenChatWindows, sendToChatWindow } from './services/bridge.js';
 import { CHANGELOG, VERSION } from './core/changelog.js';
@@ -1891,7 +1892,9 @@ pluginHost = initPluginHost({
     listJobs: async () => (await listScheduledTasks()).map(task => ({ id: task.id, title: task.title, status: task.status, harness: task.harness, model: task.model || '', intervalSeconds: task.intervalSeconds || null, nextRunAt: task.nextRunAt || null, lastResult: task.lastResult || null })),
     jobRuns: async id => (await getScheduledTaskRuns(id)).map(run => ({ runId: run.runId, status: run.status, startedAt: run.startedAt, finishedAt: run.finishedAt || null, result: run.result || null })),
     metricsSummary: async range => {
-      const report = summarizeMetrics(normalizeMetrics((await chatMetrics()).records || []), { range });
+      const rows = normalizeMetrics((await chatMetrics()).records || []);
+      await loadPrices(rows);
+      const report = summarizeMetrics(rows, { range }, Date.now() / 1000, knownPrices());
       return { range, tokens: report.tokens, input: report.input, output: report.output, cacheRate: report.cacheRate, cost: report.cost, sessions: report.runs, toolEvents: report.toolCount, calls: outcomeTotals(report.outcomes) };
     },
   },
@@ -1998,7 +2001,7 @@ if (native) {
     else if (action === 'compact') await compactConversation(id);
     else if (action === 'approve' && typeof runId === 'string' && option && typeof option.id === 'string') await answerApproval(runId, requestId, option).catch(() => {});
     else if (action === 'clear' && !running(id)) freshSession(id, 'Context cleared. The agent starts fresh from the next message.'); // confirmed in that window
-    else if (action === 'dock') { dock(id); workspace?.splitFocused('right', id); }
+    else if (action === 'dock') { dock(id); workspace?.openInTab(id); }
     else if (action === 'rename' && conversation && typeof title === 'string' && title.trim()) updateConversation(id, item => ({ ...item, title: title.replace(/\s+/g, ' ').trim().slice(0, 120) }));
     else if (action === 'dangerous' && conversation && typeof enabled === 'boolean') setDangerous(id, enabled);
     else if (action === 'model' && conversation && typeof model === 'string' && !running(id) && !preparingRun) setModel(model.slice(0, 200), conversation);

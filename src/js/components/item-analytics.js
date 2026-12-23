@@ -4,6 +4,7 @@ import { renderUsageChart } from './usage-chart.js';
 import { renderOutcomesChart } from './outcomes-chart.js';
 import { summarizeMetrics, outcomeTotals } from '../core/metrics.js';
 import { getHarness } from '../core/catalog.js';
+import { loadPrices, knownPrices, costValue, costNote, costTitle } from '../core/pricing.js';
 import { renderSubagents } from './subagents.js';
 
 // The Dashboard's charts and numbers for one job or one session: the same
@@ -24,12 +25,14 @@ function select(options, value, label, onChange) {
   return wrap;
 }
 
-function stat(label, value, note, kind, color) {
+function stat(label, value, note, kind, color, title = '') {
   const card = element('div', 'ui-filter ui-stat metrics-stat');
   card.style.setProperty('--filter', color);
   const top = element('span', 'ui-filter-top'), mark = element('span', 'ui-filter-icon');
   mark.append(icon(kind));
-  top.append(mark, element('strong', 'metrics-stat-value', value));
+  const strong = element('strong', 'metrics-stat-value', value);
+  if (title) strong.title = title;
+  top.append(mark, strong);
   card.append(top, element('span', 'ui-filter-label metric-label', label), element('small', '', note));
   return card;
 }
@@ -43,7 +46,9 @@ export function renderItemAnalytics(container, rows, { what = 'this item' } = {}
     container.replaceChildren(element('h3', 'item-analytics-title', 'Usage'), element('p', 'metrics-empty', `No usage recorded for ${what} yet. Charts appear once its agent reports tokens or tool calls.`));
     return;
   }
-  const report = summarizeMetrics(rows, { range: settings.range });
+  const report = summarizeMetrics(rows, { range: settings.range }, Date.now() / 1000, knownPrices());
+  // Prices not known yet: draw now, and again once they arrive.
+  void loadPrices(rows).then(changed => { if (changed && container.isConnected) redraw(); });
   const outcomes = outcomeTotals(report.outcomes);
 
   const head = element('div', 'metrics-figure-head');
@@ -60,7 +65,7 @@ export function renderItemAnalytics(container, rows, { what = 'this item' } = {}
   tiles.append(
     stat('Tokens', report.usageReports ? compact(report.tokens) : '—', report.usageReports ? `${compact(report.input)} in · ${compact(report.output)} out` : 'Not reported', 'bolt', 'var(--tile-home)'),
     stat('Cache hits', report.cacheRate === null ? '—' : `${(report.cacheRate * 100).toFixed(1)}%`, 'Cached reads ÷ all input', 'stack', 'var(--tile-chat)'),
-    stat('Cost', report.cost === null ? '—' : `$${report.cost.toLocaleString(undefined, { maximumFractionDigits: 2 })}`, report.cost === null ? 'Not reported by the agent' : 'Recorded by the agent · USD', 'coin', 'var(--tile-accounts)'),
+    stat('Cost', costValue(report), costNote(report), 'coin', 'var(--tile-accounts)', costTitle(report)),
     stat('Success rate', outcomes.rate === null ? '—' : `${(outcomes.rate * 100).toFixed(1)}%`, `${number(outcomes.ok)} worked · ${number(outcomes.errors)} failed`, 'done', 'var(--tile-jobs)'),
   );
 

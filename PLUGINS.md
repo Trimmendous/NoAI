@@ -64,7 +64,7 @@ await noai.chats.remove(id)           // deletes a chat this plugin started (not
 await noai.agents.list()              // [{ id, label, models: [{ id, label }] }]                     agents:read
 await noai.jobs.list()                // [{ id, title, status, nextRunAt, … }]                       jobs:read
 await noai.jobs.runs(jobId)           // [{ runId, status, startedAt, finishedAt, result }]          jobs:read
-await noai.metrics.summary('7d')      // { tokens, cacheRate, cost, sessions, toolEvents, calls }     metrics:read
+await noai.metrics.summary('7d')      // { tokens, cacheRate, cost (USD, estimated at API prices where not reported), sessions, toolEvents, calls }     metrics:read
 await noai.notify('Done!', 'info')    // or 'error'                                                  notify
 await noai.storage.set('key', value)  // small per-plugin storage (256 KB)
 await noai.storage.get('key')

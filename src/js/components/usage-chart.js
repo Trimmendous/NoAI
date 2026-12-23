@@ -10,10 +10,10 @@ function svgNode(tag, attrs={}, text) {
 export function renderUsageChart(container, report, {metric='total',style='bar'}={}) {
   container.replaceChildren();
   const cost=metric==='cost', tools=metric==='tools';
-  const series=cost?[['cost','Recorded USD']]:tools?[['tools','Tool events']]:categories;
-  const available=cost?report.costReports:tools?report.toolCount:report.usageReports;
+  const series=cost?[['cost','Cost (USD)']]:tools?[['tools','Tool events']]:categories;
+  const available=cost?report.points.some(point=>point.costReports):tools?report.toolCount:report.usageReports;
   if(!available) {
-    container.append(element('p','metrics-empty',cost?'Cost unavailable. Local usage records do not provide additive USD costs. No token-price estimates or subscription charges are inferred.':tools?'No tool activity recorded in this period.':'No token usage recorded in this period.'));
+    container.append(element('p','metrics-empty',cost?'No cost for this period: no usage was reported, or these models have no price.':tools?'No tool activity recorded in this period.':'No token usage recorded in this period.'));
     return;
   }
   const legend=element('div','chart-legend');
@@ -23,7 +23,7 @@ export function renderUsageChart(container, report, {metric='total',style='bar'}
   const value=point=>cost?point.cost:tools?point.tools:point.total;
   const max=Math.max(1e-9,...points.map(value));
   const x=i=>p.l+(i+.5)/points.length*inner, y=v=>h-p.b-v/max*(h-p.t-p.b);
-  const svg=svgNode('svg',{viewBox:`0 0 ${w} ${h}`,class:'metrics-chart',role:'group','aria-label':cost?'Recorded cost in USD':tools?'Tool events over time':'Token composition over time'});
+  const svg=svgNode('svg',{viewBox:`0 0 ${w} ${h}`,class:'metrics-chart',role:'group','aria-label':cost?'Cost in USD, recorded or estimated at API prices':tools?'Tool events over time':'Token composition over time'});
   for(let i=0;i<=4;i++){
     const v=max*i/4;
     svg.append(svgNode('line',{x1:p.l,x2:w-p.r,y1:y(v),y2:y(v),class:'chart-grid'}),svgNode('text',{x:p.l-10,y:y(v)+4,'text-anchor':'end',class:'chart-label'},cost?`$${format(v)}`:Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1}).format(v)));

@@ -4,7 +4,8 @@ import { element, basename } from './dom.js';
 import { summaryCard } from './summary.js';
 import { renderMarkdown } from './markdown.js';
 import { getHarness } from '../core/catalog.js';
-import { normalizeMetrics, sessionOutcomes } from '../core/metrics.js';
+import { normalizeMetrics, sessionOutcomes, recordedCost } from '../core/metrics.js';
+import { loadPrices, knownPrices, rowCost, groupCostText, formatCost } from '../core/pricing.js';
 import { renderSessionStats } from './session-stats.js';
 import { renderItemAnalytics } from './item-analytics.js';
 import { agentColor, agentTile, filterTiles, relativeTime, row } from './ui.js';
@@ -42,6 +43,7 @@ const COLUMNS = [
   {label:'Errors', className:'is-errors', sort:'errors'},
   {label:'Context', className:'is-context', sort:'context'},
   {label:'Tokens', className:'is-tokens', sort:'tokens'},
+  {label:'Cost', className:'is-cost', sort:'cost'},
 ];
 
 function contextCell(session) {
@@ -63,6 +65,39 @@ function tokensCell(session) {
   const t = session.tokens || {};
   cell.title = [`Input ${full(t.input || 0)}`, `Cache read ${full(t.cacheRead || 0)}`, `Cache write ${full(t.cacheWrite || 0)}`, `Output ${full(t.output || 0)}`,
     ...(tokens.subagentCount ? [`Subagents ${full(tokens.subagents)}`] : []), `Total ${full(tokens.total)}`].join('\n');
+  return cell;
+}
+
+/**
+ * What each session cost (`harness:sessionId` → { reported, cost, costKinds }):
+ * every usage record priced on its own (a cost the agent recorded wins), so
+ * long-context requests get their own rates. See pricing.js.
+ */
+export function sessionCosts(rows, prices) {
+  const costs = new Map();
+  for (const row of rows) {
+    if (!row.sessionId || !row.reported) continue;
+    const key = `${row.harness}:${row.sessionId}`;
+    const entry = costs.get(key) || { reported: true, cost: 0, costKinds: { recorded: 0, estimated: 0, free: 0, unpriced: 0 } };
+    const spent = rowCost(row, prices, recordedCost(row));
+    entry.cost += spent.amount; entry.costKinds[spent.kind]++;
+    costs.set(key, entry);
+  }
+  return costs;
+}
+
+function costCell(spent) {
+  const cell = element('span', 'session-cost');
+  if (!spent) return emptyCell(cell, 'No usage records for this session');
+  const text = groupCostText(spent);
+  cell.append(element('strong', '', text));
+  const { estimated, recorded, unpriced, free } = spent.costKinds;
+  cell.title = [`${formatCost(spent.cost)} USD`,
+    estimated ? 'Estimated at API list prices from the tokens reported. On a subscription you don’t pay this.' : '',
+    recorded ? `${recorded} ${recorded === 1 ? 'cost' : 'costs'} reported by the agent` : '',
+    unpriced ? `${unpriced} ${unpriced === 1 ? 'call' : 'calls'} without a price` : '',
+    free && !estimated && !recorded ? 'Runs on this computer: free' : ''].filter(Boolean).join('\n');
+  if (text === 'No price' || text === 'Free (local)') cell.classList.add('is-muted');
   return cell;
 }
 
@@ -134,6 +169,9 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
   // Calls and failures per session (`harness:sessionId`), from the metrics importer.
   let outcomes = new Map();
   const outcomeOf = session => outcomes.get(`${session.harness}:${session.sessionId}`);
+  // What each session cost, from the same records (estimated at API prices).
+  let metricRows = [], costs = new Map();
+  const costOf = session => costs.get(`${session.harness}:${session.sessionId}`);
   // Sort and filters are remembered on this device.
   const saved = (() => { try { return JSON.parse(localStorage.getItem('noai.sessionsView') || '{}') || {}; } catch { return {}; } })();
   if ([...sort.options].some(option => option.value === saved.sort)) sort.value = saved.sort;
@@ -213,6 +251,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
       tokens:(a,b) => (sessionTokens(b)?.total ?? -1)-(sessionTokens(a)?.total ?? -1) || b.updatedAt-a.updatedAt,
       context:(a,b) => (contextPercent(b) ?? -1)-(contextPercent(a) ?? -1) || b.updatedAt-a.updatedAt,
       errors:(a,b) => (errorPercent(outcomeOf(b)) ?? -1)-(errorPercent(outcomeOf(a)) ?? -1) || b.updatedAt-a.updatedAt,
+      cost:(a,b) => (costOf(b)?.cost ?? -1)-(costOf(a)?.cost ?? -1) || b.updatedAt-a.updatedAt,
       'fewest-tokens':(a,b) => (sessionTokens(a)?.total ?? Infinity)-(sessionTokens(b)?.total ?? Infinity) || b.updatedAt-a.updatedAt,
       messages:(a,b) => (b.messageCount || 0)-(a.messageCount || 0) || b.updatedAt-a.updatedAt,
       duration:(a,b) => ((b.updatedAt-(b.startedAt || b.updatedAt)) - (a.updatedAt-(a.startedAt || a.updatedAt))) || b.updatedAt-a.updatedAt,
@@ -237,7 +276,7 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
         leading: agentTile(session.harness, label),
         title: session.title || 'Untitled session',
         subtitle: [where, session.model || 'Default model', relativeTime(session.updatedAt), session.archived ? 'Archived' : session.conversation ? 'Noai' : ''].filter(Boolean).join(' · '),
-        trailing: [errorCell(outcomeOf(session)), contextCell(session), tokensCell(session)],
+        trailing: [errorCell(outcomeOf(session)), contextCell(session), tokensCell(session), costCell(costOf(session))],
         onClick: () => void open(session),
       });
       item.classList.add('session-row');
@@ -257,8 +296,10 @@ export function initSessions({list, detail, getConversations, fetchMetrics, navi
     loading = (async () => {
       try {
         const [data, metrics] = await Promise.all([list(), fetchMetrics ? fetchMetrics().catch(() => null) : null]);
-        if (metrics) outcomes = sessionOutcomes(normalizeMetrics(metrics.records || []));
+        if (metrics) { metricRows = normalizeMetrics(metrics.records || []); outcomes = sessionOutcomes(metricRows); costs = sessionCosts(metricRows, knownPrices()); }
         sessions = mergeChains(combineSessions(data.sessions || [], getConversations()), getConversations()); render();
+        // Prices not known yet: show the table now, the costs once they arrive.
+        if (metricRows.length) void loadPrices(metricRows).then(changed => { if (changed) { costs = sessionCosts(metricRows, knownPrices()); render(); } });
         $('#sessions-status').textContent = data.errors || data.parseErrors ? `${data.errors || 0} unreadable files · ${data.parseErrors || 0} malformed records skipped. Partial histories are shown.` : native ? '' : 'Showing saved Noai conversations';
       } catch (error) { $('#sessions-status').textContent = `Could not read sessions: ${String(error)}`; }
       finally { $('#sessions-refresh').disabled = false; loading = null; }

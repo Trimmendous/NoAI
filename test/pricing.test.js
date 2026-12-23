@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { estimateCost, rowCost, formatCost, priceKey } from '../src/js/core/pricing.js';
+import { estimateCost, costParts, rowCost, formatCost, priceKey } from '../src/js/core/pricing.js';
+import { costSlices } from '../src/js/components/cost-donut.js';
 import { normalizeMetrics, summarizeMetrics } from '../src/js/core/metrics.js';
 
 const sonnet = { i: 3, o: 15, cr: 0.3, cw: 3.75, t: { above: 200000, i: 6, o: 22.5, cr: 0.6, cw: 7.5 } };
@@ -36,4 +37,15 @@ test('the Dashboard adds estimates to recorded costs and keeps cache writes apar
   assert.deepEqual(report.costKinds, { recorded: 1, estimated: 1, free: 0, unpriced: 1 });
   assert.equal(report.groups.find(group => group.model === 'unknown-model').costKinds.unpriced, 1);
   assert.equal(summarizeMetrics(rows.slice(2), { range: 'all' }, 103, prices).cost, null, 'nothing priced means no cost');
+});
+
+test('the cost splits by kind of token, and the donut keeps only parts with a cost', () => {
+  const parts = costParts({ inputTokens: 100000, cacheReadTokens: 60000, cacheWriteTokens: 20000, outputTokens: 10000 }, sonnet);
+  assert.ok(Math.abs(parts.input - 0.06) < 1e-12 && Math.abs(parts.cacheRead - 0.018) < 1e-12 && Math.abs(parts.cacheWrite - 0.075) < 1e-12 && Math.abs(parts.output - 0.15) < 1e-12);
+  const { total, slices } = costSlices({ input: 1, cacheRead: 0, cacheWrite: 0.5, output: 2.5, recorded: 0 });
+  assert.equal(total, 4);
+  assert.deepEqual(slices.map(slice => [slice.key, slice.share]), [['input', 0.25], ['cacheWrite', 0.125], ['output', 0.625]]);
+  assert.equal(formatCost(1089.5, { short: true }), '$1,090');
+  assert.equal(formatCost(12345, { short: true }), '$12.3K');
+  assert.equal(formatCost(42.5, { short: true }), '$42.50');
 });
