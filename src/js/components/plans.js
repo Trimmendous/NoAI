@@ -1,5 +1,5 @@
 import { recordSamples, planPaces, firstLimit } from '../core/pace.js';
-import { recordCycles, limitTracking, limitHistoryPlans, toggleLimitHistoryPlan } from '../core/limit-history.js';
+import { recordCycles } from '../core/limit-history.js';
 import { element } from './dom.js';
 import { agentTile, relativeTime } from './ui.js';
 
@@ -53,28 +53,7 @@ export function usedText(window) {
 function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 function setAttr(node, name, value) { if (node.getAttribute(name) !== value) node.setAttribute(name, value); }
 
-/** A plan card's limit history switch: a small chart glyph that tints when its history shows. */
-function historyToggle(snapshot, onToggle) {
-  const button = element('button', 'plans-history-toggle');
-  button.type = 'button';
-  const glyph = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  glyph.setAttribute('viewBox', '0 0 24 24'); glyph.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', 'M4 19h16M6 15l4-4 3 3 5-6');
-  glyph.append(path);
-  button.append(glyph);
-  const sync = () => {
-    const on = limitHistoryPlans().includes(snapshot.id);
-    button.setAttribute('aria-pressed', String(on));
-    button.setAttribute('aria-label', `${snapshot.label} limit history`);
-    button.title = on ? `Hide ${snapshot.label}’s limit history` : `Show ${snapshot.label}’s limit history below. It’s recorded in the background either way.`;
-  };
-  button.addEventListener('click', () => { toggleLimitHistoryPlan(snapshot.id); sync(); onToggle(); });
-  sync();
-  return button;
-}
-
-export function initPlans(container, { onReset, openAccounts, onHistoryToggle = () => {} }) {
+export function initPlans(container, { onReset, openAccounts }) {
   let snapshots = [], timer = null, resetAsked = new Set();
 
   function render(list = snapshots) {
@@ -105,7 +84,6 @@ export function initPlans(container, { onReset, openAccounts, onHistoryToggle = 
       copy.append(element('strong', '', snapshot.label), element('span', '', snapshot.plan || ''));
       if (snapshot.fetchedAt) top.title = `Updated ${relativeTime(snapshot.fetchedAt).toLowerCase()}`;
       top.append(agentTile(snapshot.id, snapshot.label, 'is-small'), copy);
-      if (limitTracking()) top.append(historyToggle(snapshot, onHistoryToggle));
       card.dataset.provider = snapshot.id;
       // The limit you'll hit first at this pace (filled in by tick).
       card.append(top, element('p', 'plan-headline'));

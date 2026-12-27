@@ -1633,6 +1633,13 @@ impl Harness for OhMyPi {
                 .await;
         })
     }
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        vec![SetupStep::run(
+            "Noai asks Oh My Pi, which asks each provider you’re signed in to there.",
+            "omp usage --json",
+        )]
+    }
+
     fn account_guide(&self) -> Vec<AccountSection> {
         account_guide("omp")
     }

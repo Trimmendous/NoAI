@@ -12,6 +12,21 @@
   --radius-pill: 980px;
   --ease: cubic-bezier(.25, .1, .25, 1);
   --palette-graphite: #8e8e93;
+  /* An agent's chat bubble, and the wells inside it (code, steps, table heads).
+     Mixed from the theme's own colours, so every theme gets a matching pair. */
+  --bubble: color-mix(in srgb, var(--ink) 10%, var(--surface));
+  --bubble-well: color-mix(in srgb, var(--surface) 68%, transparent);
+  --bubble-link: color-mix(in srgb, var(--accent-text) 72%, var(--ink));
+  /* The accent as text, icons and lines. The same as --accent, except for a
+     colour you picked that would be hard to read there (core/theme.js). */
+  --accent-text: var(--accent);
+  /* The accent picker's colour field, hue bar and rings: the same in every theme. */
+  --picker-hue: #ff0000;
+  --picker-ring: #ffffff;
+  --picker-tint: linear-gradient(to right, #ffffff, rgba(255, 255, 255, 0));
+  --picker-shade: linear-gradient(to top, #000000, rgba(0, 0, 0, 0));
+  --picker-hues: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  --picker-spectrum: conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #007aff, #af52de, #ff3b30);
 }
 
 :root,

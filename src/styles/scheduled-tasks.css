@@ -7,7 +7,7 @@
 .scheduled-field-wide { grid-column: 1 / -1; }
 .scheduled-field > span small, .scheduled-field > small { color: var(--ink-muted); font-size: 11px; font-weight: 400; }
 .scheduled-field textarea { min-height: 110px; resize: vertical; line-height: 1.5; }
-.scheduled-link-button { justify-self: start; padding: 0; border: 0; color: var(--accent); background: none; font-size: 13px; font-weight: 500; }
+.scheduled-link-button { justify-self: start; padding: 0; border: 0; color: var(--accent-text); background: none; font-size: 13px; font-weight: 500; }
 .scheduled-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 22px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .scheduled-choice legend { float: left; width: 100%; padding: 0; margin-bottom: 6px; color: var(--ink); font-size: 13px; font-weight: 500; }
 .scheduled-choice label, .scheduled-auto-resume { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-size: 13px; cursor: pointer; }
@@ -57,7 +57,7 @@
 .scheduled-run-heading { cursor: pointer; align-items: center; justify-content: flex-start; flex-wrap: wrap; padding: 6px 0; }
 .scheduled-run-heading::before { content: '▸'; }
 .scheduled-run[open] > summary::before { content: '▾'; }
-.scheduled-session-link { margin-left: auto; color: var(--accent); font-weight: 500; }
+.scheduled-session-link { margin-left: auto; color: var(--accent-text); font-weight: 500; }
 .scheduled-run > .scheduled-agent { margin-top: 8px; }
 .scheduled-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink-soft); font-size: 12px; }
 #scheduled-list { margin-bottom: 32px; }
@@ -101,7 +101,7 @@
 .scheduled-run-heading { font-size: 12px; gap: 9px; }
 .scheduled-run-agent { font-size: 12px; padding-left: 15px; }
 .scheduled-card-actions { padding-top: 2px; }
-.scheduled-card-actions .secondary-button { padding: 4px 0; margin-right: 16px; background: transparent; color: var(--accent); font-size: 13px; }
+.scheduled-card-actions .secondary-button { padding: 4px 0; margin-right: 16px; background: transparent; color: var(--accent-text); font-size: 13px; }
 .scheduled-card-actions .secondary-button:hover { color: var(--accent-hover); background: transparent; }
 .session-stats-grid > div { background: transparent; padding: 10px 0; border-bottom: 1px solid var(--line); border-radius: 0; }
 .session-stats dd { font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
@@ -116,7 +116,7 @@
 .scheduled-card { cursor: pointer; }
 .scheduled-card:hover { box-shadow: var(--raised-shadow); }
 .job-title-button { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.job-title-button:hover { color: var(--accent); }
+.job-title-button:hover { color: var(--accent-text); }
 .job-detail-view { width: min(100%, 1000px); }
 #job-content > .session-stats-grid { gap: 24px; margin-bottom: 28px; }
 #job-content dt { color: var(--ink-muted); font-size: 12px; }

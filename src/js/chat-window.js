@@ -3,7 +3,7 @@ import { initPageFind } from './components/page-find.js';
 // window sends it the chat (`noai:chat-window-sync`) and does whatever is
 // asked here (`noai:chat-window-action`: ready, send, stop, dock, and the
 // composer's controls: dangerous, model, continue and the queue).
-import { createMessageRenderer, setApprovalHandler } from './components/messages.js';
+import { createMessageRenderer, enableRunButtons, setApprovalHandler } from './components/messages.js';
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { attachScrollJump } from './components/scroll-jump.js';
@@ -12,6 +12,8 @@ import { applyTheme } from './core/theme.js';
 import { applyAccessibility } from './core/accessibility.js';
 import { initMatrixRain } from './components/matrix-rain.js';
 import { openWebLink } from './services/bridge.js';
+import { initCommandRunner } from './components/command-runner.js';
+import { canRunCommands, runCommand, typeIntoCommand, stopCommand, listenCommands } from './services/bridge.js';
 import { element } from './components/dom.js';
 
 const $ = selector => document.querySelector(selector);
@@ -28,7 +30,7 @@ function render() {
   document.title = chat ? `${chat.title} · Noai` : 'Noai chat';
   if (!renamingTitle) $('#chat-window-title').textContent = chat?.title || 'Chat not found';
   $('#chat-window-meta').textContent = chat ? [chat.agent, chat.model, chat.project].filter(Boolean).join(' · ') : '';
-  renderMessages(chat ? { id: chat.id, harness: chat.harness, agentLabel: chat.agent, messages: chat.messages } : null);
+  renderMessages(chat ? { id: chat.id, harness: chat.harness, agentLabel: chat.agent, projectPath: chat.projectPath, messages: chat.messages } : null);
   renderContextMeter($('#chat-window-context'), chat?.context, chat?.resumeId);
   $('#chat-window-stop').hidden = !chat?.running;
   // While the agent works, sending queues the message in the main window.
@@ -106,6 +108,16 @@ applyTheme();
 applyAccessibility();
 initMatrixRain($('#matrix-rain'));
 setLinkHandler(openWebLink);
+function addToMessage(_chatId, write) {
+  const input = $('#chat-window-input');
+  input.value = write(input.value);
+  fitTextarea(input);
+  render();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  input.scrollTop = input.scrollHeight;
+}
+void initCommandRunner({ canRunCommands, runCommand, typeIntoCommand, stopCommand, listenCommands, addToMessage }, () => { enableRunButtons(); render(); });
 // The main window saves appearance changes; follow them here too.
 addEventListener('storage', event => {
   if (event.key === 'noai.appearance') applyTheme();

@@ -13,7 +13,7 @@
 .chat-tab-close { flex: none; width: 22px; height: 22px; margin-right: 5px; border: 0; border-radius: 6px; color: var(--ink-muted); background: transparent; font-size: 15px; line-height: 1; opacity: 0; }
 .chat-tab:hover .chat-tab-close, .chat-tab.is-active .chat-tab-close, .chat-tab-close:focus-visible { opacity: 1; }
 .chat-tab-close:hover { color: var(--ink); background: var(--fill-hover); }
-.chat-tab-pin { display: inline-flex; align-items: center; justify-content: center; opacity: 1; color: var(--accent); }
+.chat-tab-pin { display: inline-flex; align-items: center; justify-content: center; opacity: 1; color: var(--accent-text); }
 .chat-tab-pin svg { width: 13px; height: 13px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .chat-tab.is-pinned { flex-basis: 170px; }
 .chat-tab-rename { flex: 1; min-width: 0; margin: 4px 0 4px 8px; padding: 3px 6px; border: 0; border-radius: 6px; outline: 2px solid var(--focus); color: var(--ink); background: var(--surface); font: inherit; font-size: 12.5px; }
@@ -42,7 +42,7 @@
 .chat-pane.is-focused .pane-head { box-shadow: inset 0 -2px 0 var(--accent); }
 .pane-title { flex: 1; overflow: hidden; color: var(--ink-muted); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .chat-pane.is-focused .pane-title { color: var(--ink); }
-.pane-badge { color: var(--accent); font-size: 11px; font-weight: 600; }
+.pane-badge { color: var(--accent-text); font-size: 11px; font-weight: 600; }
 .pane-badge:empty { display: none; }
 .pane-tool { width: 26px; height: 26px; color: var(--ink-muted); }
 .pane-tool svg { width: 15px; height: 15px; }
@@ -98,14 +98,14 @@ body.is-dragging-chat .chat-pane > * { pointer-events: none; }
 /* A newer release: the version tag gets a dot and flashes. How often depends
    on the size of the update: major every few seconds, minor now and then,
    patch once in a blue moon (each flash is the first few % of its cycle). */
-.version-button.has-update { position: relative; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.version-button.has-update { position: relative; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .version-button.has-update::after { content: ''; position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--sidebar, var(--canvas)); }
 .version-button.update-major { animation: version-flash 4s ease-in-out infinite; }
 .version-button.update-minor { animation: version-flash-rare 30s ease-in-out infinite; }
 .version-button.update-patch { animation: version-flash-blue-moon 300s ease-in-out infinite; }
-@keyframes version-flash { 0%, 30%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } 10%, 20% { background: var(--accent); color: var(--accent-ink); } }
-@keyframes version-flash-rare { 0%, 6%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } 2%, 4% { background: var(--accent); color: var(--accent-ink); } }
-@keyframes version-flash-blue-moon { 0%, 1%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } .3%, .7% { background: var(--accent); color: var(--accent-ink); } }
+@keyframes version-flash { 0%, 30%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text); } 10%, 20% { background: var(--accent); color: var(--accent-ink); } }
+@keyframes version-flash-rare { 0%, 6%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text); } 2%, 4% { background: var(--accent); color: var(--accent-ink); } }
+@keyframes version-flash-blue-moon { 0%, 1%, 100% { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text); } .3%, .7% { background: var(--accent); color: var(--accent-ink); } }
 :root[data-motion='reduce'] .version-button.has-update { animation: none; }
 @media (prefers-reduced-motion: reduce) { .version-button.has-update { animation: none; } }
 .update-dialog { width: min(560px, calc(100vw - 32px)); }
@@ -117,7 +117,7 @@ body.is-dragging-chat .chat-pane > * { pointer-events: none; }
 .changelog-body { gap: 14px; }
 .changelog-entry { padding: 14px 16px; border-radius: var(--radius-md); background: var(--surface-subtle); }
 .changelog-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.changelog-head strong { font-family: var(--font-mono); font-size: 12px; color: var(--accent); }
+.changelog-head strong { font-family: var(--font-mono); font-size: 12px; color: var(--accent-text); }
 .changelog-date { color: var(--ink-muted); font-size: 12px; }
 .changelog-entry h3 { margin: 6px 0 4px; font-size: 15px; font-weight: 600; }
 .changelog-entry ul { margin: 0; padding-left: 18px; color: var(--ink-soft); }
@@ -167,7 +167,7 @@ body.sidebar-collapsed .sidebar .nav-item .plugin-nav-icon { display: inline-gri
 .palette-footer { margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--ink-muted); font-size: 11px; }
 .plugin-nav-head { display: flex; align-items: center; justify-content: space-between; }
 .plugin-manage { padding: 0 2px; border: 0; color: var(--ink-muted); background: transparent; font-size: 11px; font-weight: 500; }
-.plugin-manage:hover { color: var(--accent); }
+.plugin-manage:hover { color: var(--accent-text); }
 body.sidebar-collapsed .plugin-nav-head { display: none; }
 .plugin-row .ui-row-trailing { gap: 10px; }
 .plugin-busy { color: var(--ink-muted); font-size: 12px; white-space: nowrap; }
@@ -209,7 +209,7 @@ body.sidebar-collapsed .plugin-nav-head { display: none; }
 .changelog-build + .changelog-build { border-top: 1px solid var(--line); }
 .changelog-build-copy { display: grid; flex: 1; gap: 2px; min-width: 0; font-size: 13px; }
 .changelog-build-copy > span { color: var(--ink-muted); font-size: 12px; }
-.changelog-build.is-newer .changelog-build-copy > span { color: var(--accent); }
+.changelog-build.is-newer .changelog-build-copy > span { color: var(--accent-text); }
 .changelog-build-notes summary { width: fit-content; margin-top: 4px; color: var(--ink-soft); font-size: 12px; cursor: pointer; }
 .changelog-build-notes .message-markdown { margin-top: 6px; font-size: 13px; }
 #changelog-body { display: grid; gap: 14px; }
@@ -299,7 +299,7 @@ body.sidebar-collapsed .sidebar .nav-item { position: relative; }
 .handoffs-target:disabled { opacity: .55; cursor: default; }
 .handoffs-target .ui-tile { flex: none; width: 20px; height: 20px; border-radius: 6px; font-size: 10px; }
 .handoffs-target span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#handoffs-toggle.is-active { color: var(--accent); }
+#handoffs-toggle.is-active { color: var(--accent-text); }
 
 /* Narrow windows: the conversation keeps the room. */
 @media (max-width: 980px) {
@@ -318,7 +318,7 @@ body.sidebar-collapsed .sidebar .nav-item { position: relative; }
 .chat-tree-action { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; color: var(--ink-muted); background: var(--surface); font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
 .chat-tree-action:hover { color: var(--ink); background: var(--fill-hover); }
 .chat-tree-action svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-.chat-tree-pin.is-on { color: var(--accent); }
+.chat-tree-pin.is-on { color: var(--accent-text); }
 .chat-tree-pin.is-on svg { fill: currentColor; }
 /* A pinned chat keeps its pin visible. */
 .chat-tree-line:has(.chat-tree-pin.is-on) .chat-tree-actions { opacity: 1; background: none; }
@@ -338,7 +338,7 @@ body.sidebar-collapsed .sidebar .nav-item { position: relative; }
 .chat-tree-menu { position: fixed; z-index: 60; min-width: 190px; max-width: 260px; max-height: 60vh; overflow-y: auto; padding: 5px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: 0 14px 40px rgba(0, 0, 0, .3); }
 .chat-tree-menu-item { display: block; width: 100%; padding: 6px 10px 6px 26px; border: 0; border-radius: 6px; color: var(--ink); background: none; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-tree-menu-item:hover, .chat-tree-menu-item:focus-visible { background: var(--fill-hover); outline: none; }
-.chat-tree-menu-item.is-checked::before { content: '✓'; position: absolute; left: 9px; color: var(--accent); }
+.chat-tree-menu-item.is-checked::before { content: '✓'; position: absolute; left: 9px; color: var(--accent-text); }
 .chat-tree-menu-item.is-danger { color: var(--error); }
 .chat-tree-menu-item:disabled { opacity: .45; cursor: default; background: none; }
 .chat-tree-menu-heading { padding: 6px 10px 2px; color: var(--ink-muted); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .02em; }

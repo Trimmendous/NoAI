@@ -14,7 +14,7 @@
 .wordmark .wordmark-glyph { width: auto; height: .73em; margin-left: .03em; overflow: visible; }
 .wordmark-glyph { stroke: none; }
 .wordmark-stem { fill: var(--ink); }
-.wordmark-cursor { fill: var(--accent); animation: wordmark-blink 1.1s steps(1) infinite; }
+.wordmark-cursor { fill: var(--accent-text); animation: wordmark-blink 1.1s steps(1) infinite; }
 @keyframes wordmark-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .wordmark-cursor { animation: none; } }
 

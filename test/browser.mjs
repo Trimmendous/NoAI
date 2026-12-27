@@ -124,8 +124,13 @@ try {
         if (command === 'get_harness_models') return [{ id: 'fixture-model', label: 'Fixture model' }];
         if (command === 'check_cli_releases') {
           const version = localStorage.getItem('test.latestCli') || '1.2.3';
-          return [{ id:'codex', installedVersion:'fixture', version, available:true, url:'https://github.com/openai/codex/releases/latest' }];
+          return [{ id:'codex', installedVersion:'fixture', version, available:true, updateMethod:'npm', url:'https://github.com/openai/codex/releases/latest' }];
         }
+        if (command === 'update_installed_cli' && args.id === 'codex') throw {
+          title: 'CLI update needs attention',
+          summary: 'npm couldn’t write to the CLI’s installation.',
+          steps: [{ text: 'Retry after fixing npm permissions.', command: 'npm install --global @openai/codex@latest' }],
+        };
         if (command === 'get_provider_usage') return [{ id: 'codex', label: 'Codex', accountLabel: 'Fixture account', plan: 'Fixture plan', source: 'provider', status: 'available', fetchedAt: 1000, windows: [{ label: 'Session', usedPercent: 42, resetsAt: 2100000000 }] }];
         if (command === 'get_rate_gates') return {};
         if (command === 'get_resume_jobs') return structuredClone(window.testJobs);
@@ -299,6 +304,15 @@ try {
   const installedUpdate = chat.locator('.account-card').filter({ hasText: 'Fixture plan' });
   await installedUpdate.getByText('CLI update available · v1.2.4', { exact:true }).waitFor();
   assert.equal(await chat.locator('.account-cli-update').count(), 1);
+  await installedUpdate.getByRole('button', { name: 'Update CLI' }).click();
+  const updateHelp = chat.getByRole('dialog', { name: 'CLI update needs attention' });
+  await updateHelp.getByText('npm couldn’t write to the CLI’s installation.').waitFor();
+  await native.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await updateHelp.getByRole('button', { name: 'Copy', exact: true }).click();
+  await updateHelp.getByRole('button', { name: 'Copied', exact: true }).waitFor();
+  assert.equal(await chat.evaluate(() => navigator.clipboard.readText()), 'npm install --global @openai/codex@latest');
+  await updateHelp.getByRole('button', { name: 'Close' }).click();
+  await updateHelp.waitFor({ state: 'hidden' });
   await chat.locator('#refresh-accounts').click();
   await installedUpdate.getByText('CLI update available · v1.2.4', { exact:true }).waitFor();
   assert.equal(await updateDot.isVisible(), false);
@@ -514,8 +528,6 @@ try {
   assert.equal(await chat.locator('#metrics-harness').inputValue(), '');
   assert.equal(await chat.locator('#metrics-model').inputValue(), '');
   assert.match(await chat.locator('#metrics-totals').innerText(), /370/);
-  await chat.locator('.metrics-daily-section > summary').click();
-  assert.match(await chat.locator('#metrics-daily').innerText(), /370/);
   await chat.locator('#metrics-harness').selectOption('claude');
   assert.match(await chat.locator('#metrics-totals').innerText(), /240/);
   assert.equal(await chat.locator('#metrics-breakdown tr').count(), 1);

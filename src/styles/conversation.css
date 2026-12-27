@@ -1,13 +1,12 @@
 /* Conversation pages (a session's or a job run's), in the spirit of Messages:
-   your turns are compact bubbles on the right, the agent's replies are cards
-   on the page, and tool calls and thinking are quiet rows that open. */
+   your turns are compact bubbles on the right, the agent's replies are grey
+   bubbles on the left, and tool calls and thinking are quiet rows that open. */
 .session-conversation-view #session-transcript,
 .job-conversation-view .job-conversation-stream { gap: 16px; padding: 4px 0 28px; border-radius: 0; background: transparent; box-shadow: none; }
 
-/* The agent's turns: a full-width card, so replies stand apart from the page
-   (and from your bubbles) in light and dark. */
+/* The agent's turns: the same grey bubble as in chats (--bubble). */
 .session-conversation-view .session-message:not(.is-user):not(.is-notice),
-.job-conversation-view .job-message.is-agent:not(.is-notice) { align-self: stretch; max-width: none; min-width: 0; margin: 0; padding: 12px 16px 14px; border: 1px solid var(--line); border-radius: 18px 18px 18px 6px; color: var(--ink); background: var(--surface); box-shadow: var(--card-shadow); }
+.job-conversation-view .job-message.is-agent:not(.is-notice) { box-sizing: border-box; align-self: flex-start; width: fit-content; max-width: max(88%, min(100%, 480px)); min-width: min(100%, 220px); margin: 0; padding: 10px 15px 12px; border: 0; border-radius: 20px 20px 20px 6px; color: var(--ink); background: var(--bubble); box-shadow: none; }
 
 /* Your turns. */
 .session-conversation-view .session-message.is-user,

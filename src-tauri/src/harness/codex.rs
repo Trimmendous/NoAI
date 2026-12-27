@@ -204,6 +204,20 @@ impl Harness for Codex {
         })
     }
 
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        vec![
+            SetupStep::run(
+                "Noai asks the Codex CLI’s own server (account/read and account/rateLimits/read). It doesn’t run a model.",
+                "codex app-server --listen stdio://",
+            ),
+            SetupStep::run(
+                "With a ChatGPT sign-in, Codex gets them from OpenAI.",
+                "https://chatgpt.com/backend-api/wham/usage",
+            ),
+            SetupStep::link("Compare them on your ChatGPT usage page.", "https://chatgpt.com/settings/usage"),
+        ]
+    }
+
     fn account_guide(&self) -> Vec<AccountSection> {
         vec![
             AccountSection::new(

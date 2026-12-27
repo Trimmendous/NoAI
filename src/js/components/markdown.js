@@ -57,7 +57,10 @@ function lines(texts) {
   return fragment;
 }
 
-function codeBlock(language, code) {
+/** What each code block was made from: `{ language, code, guessed, closed }`. `closed` is false while its end hasn't arrived. */
+export const codeSource = new WeakMap();
+
+function codeBlock(language, code, closed) {
   const wrapper = element('div', 'code-block');
   const header = element('div', 'code-header');
   header.append(element('span', '', language || 'code'));
@@ -77,6 +80,7 @@ function codeBlock(language, code) {
   // An unlabelled block that turned out to be shell, JSON or a diff says so.
   if (!language && body.dataset.language) header.firstChild.textContent = body.dataset.language;
   wrapper.append(header, pre);
+  codeSource.set(wrapper, { language, code, guessed: body.dataset.language || '', closed });
   return wrapper;
 }
 
@@ -143,8 +147,9 @@ export function renderMarkdown(text, className = '') {
       const body = [];
       index += 1;
       while (index < source.length && !source[index].trim().startsWith(fence[1])) body.push(source[index++]);
+      const closed = index < source.length;
       index += 1;
-      root.append(codeBlock(fence[2], body.join('\n')));
+      root.append(codeBlock(fence[2], body.join('\n'), closed));
       return index;
     }
     const heading = /^\s*(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);

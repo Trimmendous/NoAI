@@ -1,5 +1,7 @@
 const validThemes = new Set(['system', 'light', 'dark', 'matrix']);
 const validPalettes = new Set(['graphite', 'sage', 'blue', 'purple', 'amber']);
+const ACCENT_KEY = 'noai.accent';
+const HEX = /^#[0-9a-f]{6}$/;
 const APPEARANCE_KEY = 'noai.appearance';
 const PLUGIN_THEMES_KEY = 'noai.pluginThemes';
 export const PLUGIN_THEME = /^plugin:[a-z0-9-]{1,40}:[a-z0-9-]{1,40}$/;
@@ -49,7 +51,7 @@ export function parseColour(value) {
   return [+match[1], +match[2], +match[3], Math.max(0, Math.min(1, alpha))];
 }
 const over = (top, bottom) => top.slice(0, 3).map((v, i) => v * top[3] + bottom[i] * (1 - top[3])).concat(1);
-const toHex = rgb => `#${rgb.slice(0, 3).map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`;
+export const toHex = rgb => `#${rgb.slice(0, 3).map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`;
 function luminance(rgb) {
   const [r, g, b] = rgb.slice(0, 3).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -98,9 +100,67 @@ function guardStatus(root, dark) {
   for (const [name, value] of Object.entries(fixed)) { root.style.setProperty(name, value); statusVars.push(name); }
 }
 
-/** Near-black or white, whichever reads better on `accent`. */
+/** Near-black or white, whichever reads better on `accent`; pure black for the few mid tones where near-black falls short of 4.5:1. */
 export function accentInk(accent) {
-  return contrast(accent, [20, 20, 20, 1]) >= contrast(accent, [255, 255, 255, 1]) ? '#141414' : '#ffffff';
+  const dark = contrast(accent, [20, 20, 20, 1]), light = contrast(accent, [255, 255, 255, 1]);
+  if (Math.max(dark, light) < 4.5) return '#000000';
+  return dark >= light ? '#141414' : '#ffffff';
+}
+
+// ---- Your own accent colour ------------------------------------------------
+const ACCENT_VARS = ['--accent', '--accent-ink', '--accent-hover', '--accent-text', '--accent-soft', '--surface-selected', '--focus'];
+const blend = (from, to, share) => from.slice(0, 3).map((v, i) => v + (to[i] - v) * share).concat(1);
+const BLACK = [0, 0, 0, 1], WHITE = [255, 255, 255, 1];
+
+/** "#f80", "F80", "ff8800" or "#FF8800" → "#ff8800"; empty when it isn't a colour. */
+export function normalizeHex(value) {
+  const colour = parseColour(`#${String(value || '').trim().replace(/^#/, '')}`);
+  return colour ? toHex(colour) : '';
+}
+
+/**
+ * Every accent token from one colour. Fills use the colour as picked, nudged
+ * only when it would vanish into the page (white on white). Text on a fill is
+ * black or white, whichever contrasts more. Links and labels, which sit on the
+ * page itself, step darker or lighter until they reach 4.5:1.
+ */
+export function accentTokens(hex, { surface, canvas, dark }) {
+  const base = dark ? BLACK : WHITE, away = dark ? WHITE : BLACK;
+  const page = canvas ? over(canvas, base) : base;
+  const panel = surface ? over(surface, page) : page;
+  let fill = parseColour(hex);
+  const visible = back => contrast(fill, back) >= 1.25 || Math.hypot(...[0, 1, 2].map(i => fill[i] - back[i])) >= 60;
+  for (let step = 0; step < 30 && !(visible(panel) && visible(page)); step += 1) fill = blend(fill, away, .04);
+  const ink = accentInk(fill);
+  const soft = blend(panel, fill, dark ? .2 : .12), selected = blend(panel, fill, dark ? .26 : .15);
+  let text = fill;
+  for (let step = 0; step < 60 && [panel, page, soft, selected].some(back => contrast(text, back) < 4.6); step += 1) text = blend(text, away, .06);
+  return {
+    '--accent': toHex(fill), '--accent-ink': ink,
+    // Away from its text colour, so hovering never costs contrast.
+    '--accent-hover': toHex(blend(fill, ink === '#ffffff' ? BLACK : WHITE, .14)),
+    '--accent-text': toHex(text), '--accent-soft': toHex(soft), '--surface-selected': toHex(selected),
+    '--focus': `rgba(${text.slice(0, 3).map(Math.round).join(', ')}, 0.5)`,
+  };
+}
+
+/** Matrix and most plugin themes bring their own accent; yours waits for the others. */
+export function themeOwnsAccent(theme) {
+  return theme === 'matrix' || Boolean(PLUGIN_THEME.test(theme || '') && pluginThemes()[theme]?.colors?.['--accent']);
+}
+
+let accentKey;
+function applyAccent(root, hex, dark, context) {
+  const key = hex ? `${hex}|${dark}|${context}` : '';
+  if (key === accentKey) return;
+  accentKey = key;
+  if (!hex) return;
+  const style = globalThis.getComputedStyle?.(root);
+  const read = name => parseColour(style?.getPropertyValue(name));
+  const tokens = accentTokens(hex, { surface: read('--surface'), canvas: read('--canvas'), dark });
+  for (const [name, value] of Object.entries(tokens)) root.style?.setProperty?.(name, value);
+  // For the next first paint (theme-init.js), before any stylesheet has loaded.
+  try { globalThis.localStorage?.setItem(ACCENT_KEY, JSON.stringify({ dark, tokens })); } catch { /* not kept */ }
 }
 const SAFE_BACKGROUND = /^(noaiplugin:\/\/localhost|http:\/\/noaiplugin\.localhost)\/[a-z0-9-]{1,40}\/[\w./-]{1,200}$/;
 
@@ -119,7 +179,8 @@ export function applyTheme(preferences = {}) {
   const source = { ...storedAppearance(), ...preferences };
   const plugin = PLUGIN_THEME.test(source.theme || '') ? pluginThemes()[source.theme] : null;
   const theme = validThemes.has(source.theme) || plugin ? source.theme : 'system';
-  const palette = validPalettes.has(source.palette) ? source.palette : 'blue';
+  const customAccent = HEX.test(source.customAccent || '') ? source.customAccent : '';
+  const palette = validPalettes.has(source.palette) || (source.palette === 'custom' && customAccent) ? source.palette : 'blue';
   // Matrix is a dark theme with its own green look; every dark-mode rule still applies.
   const dark = plugin ? plugin.base === 'dark' : theme === 'dark' || theme === 'matrix' || (theme === 'system' && globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches);
   if (globalThis.document?.documentElement) {
@@ -128,6 +189,15 @@ export function applyTheme(preferences = {}) {
     if (theme === 'matrix') root.dataset.skin = 'matrix';
     else if (plugin) root.dataset.skin = 'plugin';
     else delete root.dataset.skin;
+    root.dataset.palette = palette;
+    // Your own accent: cleared before a theme's colours go on, set again after them.
+    const accent = palette === 'custom' && !themeOwnsAccent(theme) ? customAccent : '';
+    const accentContext = plugin ? `${theme}|${JSON.stringify(plugin.colors)}` : '';
+    if ((accent ? `${accent}|${dark}|${accentContext}` : '') !== accentKey) {
+      for (const name of [...ACCENT_VARS, ...statusVars]) root.style?.removeProperty?.(name);
+      statusVars = [];
+      statusKey = null;
+    }
     // A plugin theme sets its colours directly; switching away removes them.
     for (const name of appliedVars) root.style?.removeProperty?.(name);
     appliedVars = [];
@@ -139,6 +209,7 @@ export function applyTheme(preferences = {}) {
       appliedVars.push('--theme-backdrop', '--theme-backdrop-opacity');
       root.dataset.backdrop = 'on';
     } else delete root.dataset.backdrop;
+    applyAccent(root, accent, dark, accentContext);
     // Re-checked when the theme or colour-vision mode changes.
     const key = plugin ? `${theme}|${dark}|${root.dataset.vision || ''}|${JSON.stringify(plugin.colors)}` : '';
     if (key !== statusKey) {
@@ -148,10 +219,9 @@ export function applyTheme(preferences = {}) {
       if (plugin) guardStatus(root, dark);
     }
     root.dataset.themePreference = theme;
-    root.dataset.palette = palette;
   }
   try {
-    globalThis.localStorage?.setItem(APPEARANCE_KEY, JSON.stringify({ theme, palette, v: 2 }));
+    globalThis.localStorage?.setItem(APPEARANCE_KEY, JSON.stringify({ theme, palette, ...(customAccent ? { customAccent } : {}), v: 2 }));
   } catch {
     // Browser preview storage may be disabled.
   }

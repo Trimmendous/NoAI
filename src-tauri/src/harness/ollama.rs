@@ -250,6 +250,13 @@ impl Harness for Ollama {
         Box::pin(async { None })
     }
 
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        vec![SetupStep::run(
+            "Noai asks your Ollama server for its version, and /api/tags and /api/ps for its models. Ollama has no usage limits.",
+            &format!("{}/api/version", base_url()),
+        )]
+    }
+
     fn account_guide(&self) -> Vec<AccountSection> {
         vec![
             AccountSection::new(

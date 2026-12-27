@@ -51,6 +51,27 @@ pub fn inherit_admission_slots(_command: &mut Command, _slots: &[std::fs::File])
 
 pub fn isolate_process_group(_command: &mut Command) {}
 
+/// Running commands from chats needs a ConPTY, which isn't done yet.
+pub const TERMINAL_SUPPORTED: bool = false;
+
+pub fn spawn_in_terminal(
+    _command: Command,
+) -> std::io::Result<(std::process::Child, std::fs::File)> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+pub fn read_terminal(
+    _terminal: &std::fs::File,
+    _buffer: &mut [u8],
+    _wait: std::time::Duration,
+) -> std::io::Result<Option<usize>> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+pub fn terminal_hides_input(_terminal: &std::fs::File) -> bool {
+    false
+}
+
 /// Not done on Windows yet: whatever the window writes as it closes stays.
 pub fn remove_after_exit(_paths: &[PathBuf]) {}
 

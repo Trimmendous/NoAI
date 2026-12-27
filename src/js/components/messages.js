@@ -1,6 +1,7 @@
 import { element, timeLabel } from './dom.js';
 import { toolInputNode, toolPreview } from './code.js';
 import { blockSource } from './markdown.js';
+import { addRunButtons } from './command-runner.js';
 import { dayKey, dayLabel, fullDateTime } from '../core/day-label.js';
 import { getHarness } from '../core/catalog.js';
 import { renderMarkdown } from './markdown.js';
@@ -64,6 +65,9 @@ function addBlockCopies(container) {
   }
 }
 
+let runsCommands = false;
+/** Shell blocks get a Run button from now on (see command-runner.js). */
+export function enableRunButtons() { runsCommands = true; }
 let approvalHandler = null;
 /** Who answers approval questions: `(runId, requestId, option)` → Promise. */
 export function setApprovalHandler(handler) { approvalHandler = handler; }
@@ -325,7 +329,9 @@ export function createMessageRenderer(container) {
           catch { copy.textContent = 'Copy unavailable'; }
           setTimeout(() => { copy.textContent = message.role === 'assistant' ? 'Copy all' : 'Copy'; }, 1500);
         });
-        node.append(header, content, status, copy);
+        // A reply's Copy all sits with its name and time, above the bubble.
+        if (message.role === 'assistant') { header.append(copy); node.append(header, content, status); }
+        else node.append(header, content, status, copy);
         entry = { node, content, status, avatar, author };
         nodes.set(message.id, entry);
 
@@ -343,17 +349,23 @@ export function createMessageRenderer(container) {
       const fallback = steps && !steps.some(part => part.kind === 'text') && message.content ? [{ kind: 'text', text: message.content }] : [];
       // The status is part of the key so approval cards update when the reply ends.
       const displayText = steps ? JSON.stringify([...steps, ...fallback, message.status]) : message.content || '';
-      if (entry.text !== displayText) {
+      const live = message.role === 'assistant' && ['streaming', 'waiting'].includes(message.status);
+      // Run waits for the whole reply, and needs the chat's folder.
+      const runKey = message.role === 'assistant' && !live ? `${runsCommands}:${conversation.projectPath || ''}` : '';
+      if (entry.text !== displayText || entry.runKey !== runKey) {
         // Rows the reader opened stay open as more steps arrive.
         const open = new Set([...entry.content.querySelectorAll('details.message-step')].flatMap((details, index) => details.open ? [index] : []));
         entry.content.replaceChildren(steps ? renderParts([...steps, ...fallback], message) : renderContent(displayText, message.role));
         if (message.role === 'assistant') addBlockCopies(entry.content);
+        if (runKey) addRunButtons(entry.content, conversation.id, message.id, conversation.projectPath);
         entry.content.querySelectorAll('details.message-step').forEach((details, index) => { if (open.has(index)) details.open = true; });
+        // Nothing written yet (or ever): no empty bubble, just the live strip or how it ended.
+        entry.content.hidden = message.role === 'assistant' && !entry.content.textContent.trim() && !entry.content.querySelector('img');
         entry.text = displayText;
+        entry.runKey = runKey;
       }
       entry.copyText = message.content || (steps || []).filter(part => part.kind === 'text').map(part => part.text).join('\n\n');
       entry.node.querySelector('.message-copy').hidden = !entry.copyText;
-      const live = message.role === 'assistant' && ['streaming', 'waiting'].includes(message.status);
       const label = live ? `${message.status}:${workingLabel(message)}` : '';
       if (live) { if (entry.label !== label) { entry.status.replaceChildren(workingNode(message)); entry.label = label; } }
       else entry.label = '';

@@ -1,258 +1,249 @@
 import { element } from './dom.js';
-import { limitTimeline } from '../core/limit-history.js';
+import { agentColor, agentTile } from './ui.js';
+import { hiddenUsageHistory, limitName, planUsage, setUsageHistoryShown, usageColumns } from '../core/limit-history.js';
 
-const SVG = 'http://www.w3.org/2000/svg';
-const svg = (tag, attrs = {}) => {
-  const node = document.createElementNS(SVG, tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
-  return node;
-};
+// Dashboard › Usage history: how much of each plan you used out of what was
+// available. One card per agent (switched on and off at the top), one column
+// per usage window: the whole column is what you could have used, the filled
+// part is what you did.
+
+const LIMIT_KEY = 'noai.limitHistory.limit';
 const compact = value => Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(Math.round(value));
-const fullNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const when = at => new Date(at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const SERIES = [['capacity', 'Max capacity'], ['used', 'Tokens used']];
+const percent = share => `${Math.round(share * 100)}%`;
+const day = at => new Date(at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const time = at => new Date(at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const plural = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
+const level = share => (share >= .9 ? ' is-bad' : share >= .75 ? ' is-warn' : '');
 
-function axisText(x, y, text, anchor = 'start') {
-  const label = svg('text', { x, y, 'text-anchor': anchor, class: 'limit-history-axis' });
-  label.textContent = text;
-  return label;
+function span(start, end) {
+  if (start === end) return `${day(start)}, ${time(start)}`;
+  if (end - start > 86400) return `${day(start)} – ${day(end)}`;
+  return `${day(start)}, ${time(start)} – ${day(start) === day(end) ? '' : `${day(end)}, `}${time(end)}`;
 }
 
-function lineChart(segments, from, now, visible, bucket, onSelect) {
-  const width = 560, height = 162, left = 48, right = width - 9, top = 12, bottom = height - 25;
-  let max = 2;
-  for (const { points } of segments) {
-    for (const point of points) {
-      for (const [key] of SERIES) if (visible[key] && point[key] != null) max = Math.max(max, point[key]);
-    }
-  }
-  const x = at => left + (right - left) * (at - from) / Math.max(1, now - from);
-  const y = value => bottom - (bottom - top) * value / max;
-  const chart = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'limit-history-chart', role: 'group',
-    'aria-label': bucket ? 'Token bucket capacity and usage net of refills' : 'Maximum token capacity and cumulative recorded tokens per quota window' });
-  for (const value of [0, max / 2, max]) {
-    const pos = y(value);
-    chart.append(svg('line', { x1: left, x2: right, y1: pos, y2: pos, class: value ? 'limit-history-grid' : 'limit-history-base' }), axisText(left - 6, pos + 4, compact(value), 'end'));
-  }
-  chart.append(axisText(left, height - 5, when(from)), axisText(right, height - 5, now >= Date.now() / 1000 - 120 ? 'Now' : when(now), 'end'));
-  for (const [key] of SERIES) {
-    if (!visible[key]) continue;
-    for (const segment of segments) {
-      const className = `limit-history-line is-${key}${key === 'capacity' && segment.capacityEstimated ? ' is-estimated' : ''}`;
-      const draw = points => {
-        if (!points.length) return;
-        if (points.length === 1) {
-          const [{ at, [key]: value }] = points;
-          chart.append(svg('circle', { cx: x(at), cy: y(value), r: 2.5, class: `${className} limit-history-point` }));
-          return;
-        }
-        const path = points.map(({ at, [key]: value }, index) =>
-          `${index ? (bucket ? 'L' : 'H') : 'M'}${x(at).toFixed(2)}${index && !bucket ? 'V' : ' '}${y(value).toFixed(2)}`).join(' ');
-        chart.append(svg('path', { d: path, class: className }));
-      };
-      let contiguous = [];
-      for (const point of segment.points) {
-        if (point[key] == null) { draw(contiguous); contiguous = []; }
-        else contiguous.push(point);
-      }
-      draw(contiguous);
-    }
-  }
-  const choices = segments.flatMap(segment => segment.points
-    .filter(point => SERIES.some(([key]) => visible[key] && point[key] != null))
-    .map(point => ({ point, estimated: segment.capacityEstimated })));
-  const marker = svg('line', { class: 'limit-history-selection', y1: top, y2: bottom, 'aria-hidden': 'true' });
-  const plot = svg('rect', {
-    class: 'limit-history-plot', x: left, y: top, width: right - left, height: bottom - top,
-    tabindex: 0, role: 'button', 'aria-haspopup': 'dialog',
-  });
-  let selected = choices.length - 1;
+function columnTitle(column) {
+  if (column.by === 'day') return day(column.start);
+  if (column.by === 'week') return `${day(column.start)} – ${day(column.end)}`;
+  return `${span(column.start, column.end)}${column.current ? ' (now)' : ''}`;
+}
+function columnValue(column, bucket) {
+  const parts = [`${percent(column.share)} used${column.by ? ' on average' : column.current ? ' so far' : ''}`];
+  if (column.by) parts.push(plural(column.count, bucket ? 'reading' : 'window'), `highest ${percent(column.peak)}`);
+  else if (column.tokens > 0) parts.push(`${compact(column.tokens)} tokens recorded here`);
+  return parts.join(' · ');
+}
 
-  function select(index) {
-    selected = index;
-    const { point } = choices[index];
-    const position = x(point.at);
-    marker.setAttribute('x1', position);
-    marker.setAttribute('x2', position);
-    plot.setAttribute('aria-label', `Open token details for ${when(point.at)}. Use arrow keys to choose a time.`);
-  }
-
-  plot.addEventListener('click', event => {
-    const transform = chart.getScreenCTM();
-    if (event.detail && transform) {
-      const cursor = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
-      let horizontal = Infinity;
-      let vertical = Infinity;
-      choices.forEach(({ point }, index) => {
-        const dx = Math.abs(cursor.x - x(point.at));
-        const dy = Math.min(...SERIES.filter(([key]) => visible[key] && point[key] != null)
-          .map(([key]) => Math.abs(cursor.y - y(point[key]))));
-        if (dx < horizontal || (dx === horizontal && dy < vertical)) {
-          horizontal = dx;
-          vertical = dy;
-          selected = index;
-        }
-      });
-    }
-    select(selected);
-    plot.focus({ preventScroll: true });
-    onSelect(choices[selected], plot);
+function chart(columns, usage, bucket, focusKey) {
+  const wrap = element('div', 'usage-history-chart');
+  const axis = element('div', 'usage-history-axis');
+  axis.setAttribute('aria-hidden', 'true');
+  for (const text of ['100%', '50%', '0%']) axis.append(element('span', '', text));
+  const body = element('div', 'usage-history-body');
+  body.style.setProperty('--count', String(columns.length));
+  const plot = element('div', 'usage-history-plot');
+  plot.setAttribute('role', 'group');
+  plot.setAttribute('aria-label', 'Share of the limit used. Use the arrow keys to move between columns.');
+  const readout = element('p', 'usage-history-readout');
+  const title = element('strong'), value = element('span');
+  readout.append(title, value);
+  const nodes = columns.map((column, index) => {
+    const node = element('button', `usage-history-column${level(column.peak)}${column.current ? ' is-current' : ''}`);
+    node.type = 'button';
+    node.dataset.focus = `${focusKey}|${column.start}`;
+    node.setAttribute('aria-label', `${columnTitle(column)}: ${columnValue(column, bucket)}`);
+    const track = element('span', 'usage-history-track'), fill = element('span', 'usage-history-fill');
+    fill.style.setProperty('height', `${Math.max(column.share > 0 ? 2 : 0, column.share * 100)}%`);
+    track.append(fill);
+    node.append(track);
+    node.addEventListener('pointerenter', () => show(index));
+    node.addEventListener('focus', () => show(index));
+    node.addEventListener('click', () => show(index));
+    return node;
   });
+  function show(index) {
+    nodes.forEach((node, at) => { node.classList.toggle('is-active', at === index); node.tabIndex = at === index ? 0 : -1; });
+    title.textContent = columnTitle(columns[index]);
+    value.textContent = columnValue(columns[index], bucket);
+  }
   plot.addEventListener('keydown', event => {
-    if (['Enter', ' '].includes(event.key)) {
-      event.preventDefault();
-      onSelect(choices[selected], plot);
-    } else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
-      event.preventDefault();
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
-        : selected + (event.key === 'ArrowLeft' ? -1 : 1);
-      select(Math.max(0, Math.min(choices.length - 1, next)));
-    }
+    const at = nodes.indexOf(document.activeElement);
+    const next = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: nodes.length - 1 }[event.key];
+    if (at < 0 || next === undefined) return;
+    event.preventDefault();
+    nodes[Math.max(0, Math.min(nodes.length - 1, next))].focus();
   });
-  select(selected);
-  chart.append(marker, plot);
-  return chart;
+  plot.append(...nodes);
+  if (columns.length > 1) {
+    const average = element('span', 'usage-history-average');
+    average.setAttribute('aria-hidden', 'true');
+    average.style.setProperty('bottom', `${usage.share * 100}%`);
+    plot.append(average);
+  }
+  const dates = element('div', 'usage-history-dates');
+  dates.setAttribute('aria-hidden', 'true');
+  const last = columns.at(-1);
+  if (columns.length > 1) dates.append(element('span', '', day(columns[0].start)));
+  dates.append(element('span', '', last.current ? 'Now' : day(last.start)));
+  body.append(plot, dates);
+  wrap.append(axis, body);
+  show(columns.length - 1);
+  return [wrap, readout];
 }
 
-function valueText(value, estimated = false) {
-  return value == null ? 'Unavailable' : `${estimated ? '≈' : ''}${compact(value)}`;
-}
-
-function table(segments, bucket) {
-  const details = element('details', 'limit-history-table');
-  details.append(element('summary', '', 'Show as a table'));
-  const grid = element('table');
-  const head = element('thead');
-  const headings = element('tr');
-  for (const label of [bucket ? 'Reading' : 'Quota window', 'Max capacity', bucket ? 'Used after refills' : 'Tokens used']) {
-    const cell = element('th', '', label);
-    cell.scope = 'col';
-    headings.append(cell);
+function bar(parts, label) {
+  const track = element('div', 'usage-history-bar');
+  track.setAttribute('role', 'img');
+  track.setAttribute('aria-label', label);
+  for (const { share, color } of parts) {
+    const fill = element('span');
+    fill.style.setProperty('width', `${share * 100}%`);
+    fill.style.setProperty('background', color);
+    track.append(fill);
   }
-  head.append(headings);
-  const body = element('tbody');
-  const readings = bucket
-    ? segments[0].points.slice(-30).reverse().map(point => ({ point }))
-    : segments.slice(-30).reverse().map(segment => ({
-      point: segment.points.at(-1), start: segment.cycle.start, estimated: segment.capacityEstimated,
-    }));
-  for (const { point, start, estimated } of readings) {
-    const row = element('tr');
-    row.append(element('td', '', start == null ? when(point.at) : `${when(start)} – ${when(point.at)}`),
-      element('td', '', valueText(point.capacity, estimated)), element('td', '', valueText(point.used)));
-    body.append(row);
-  }
-  grid.append(head, body);
-  details.append(grid);
-  return details;
+  return track;
 }
 
 export function initLimitHistory(container) {
-  // The Dashboard's time frame (`since`…`until`, null = all time / now) and the plans switched on.
-  let history = {}, rows = [], now = 0, since = null, until = null, harness = '', providers = [];
-  const visible = { capacity: true, used: true };
-  const heading = element('div', 'plans-head limit-history-head');
-  heading.append(element('h3', '', 'Limit history'), element('p', '', 'Tokens used accumulate within each quota window. Dashed capacity is estimated from recorded usage and the provider’s used percentage. Select a point to see its values.'));
-  const controls = element('div', 'limit-history-controls');
-  for (const [key, title] of SERIES) {
-    const label = element('label', '');
-    const toggle = element('input');
-    toggle.type = 'checkbox';
-    toggle.checked = true;
-    toggle.addEventListener('change', () => { visible[key] = toggle.checked; draw(); });
-    label.append(toggle, element('span', `limit-history-key is-${key}`, title));
-    controls.append(label);
-  }
-  const grid = element('div', 'limit-history-grid-cards');
-  const dialog = element('dialog', 'edit-dialog limit-history-dialog');
-  const dialogTitle = element('h3', '', 'Token details');
-  dialogTitle.id = `${container.id || 'limit-history'}-point-title`;
-  dialog.setAttribute('aria-labelledby', dialogTitle.id);
-  const subtitle = element('p', 'limit-history-summary');
-  const details = element('dl', 'limit-history-point-values');
-  const content = element('div', 'limit-history-point-content');
-  content.append(dialogTitle, subtitle, details);
-  const close = element('button', 'secondary-button', 'Close');
-  close.type = 'button';
-  close.autofocus = true;
-  close.addEventListener('click', () => dialog.close());
-  let selectedPlot;
-  dialog.addEventListener('close', () => {
-    if (selectedPlot?.isConnected) selectedPlot.focus({ preventScroll: true });
-  });
-  const actions = element('div', 'dialog-actions');
-  actions.append(close);
-  dialog.append(content, actions);
-  container.replaceChildren(heading, controls, grid, dialog);
+  // The Dashboard's time frame (`since`…`until`, null = all time / now) and agent filter.
+  let history = {}, rows = [], now = 0, since = null, until = null, harness = '', enabled = true;
+  let chosen = {};
+  try { chosen = JSON.parse(localStorage.getItem(LIMIT_KEY) || '{}') || {}; } catch { /* start over */ }
 
-  function openPoint(entry, { point, estimated }, plot) {
-    selectedPlot = plot;
-    subtitle.textContent = `${entry.providerLabel} · ${entry.label} · ${new Date(point.at * 1000).toLocaleString()}`;
-    details.replaceChildren();
-    for (const [label, value, approximate] of [
-      ['Max capacity', point.capacity, estimated],
-      [entry.bucket ? 'Tokens used after refills' : 'Tokens used', point.used, false],
-    ]) {
-      const item = element('div', '');
-      const measurement = element('dd');
-      measurement.append(element('span', '', value == null ? 'Unavailable' : `${fullNumber.format(value)} tokens`));
-      if (value != null && approximate) measurement.append(element('small', '', 'Estimated'));
-      item.append(element('dt', '', label), measurement);
-      details.append(item);
+  const heading = element('div', 'plans-head usage-history-head');
+  heading.append(element('h3', '', 'Usage history'), element('p', '', 'How much of each plan you used, out of what was available.'));
+  const chips = element('div', 'usage-history-chips');
+  chips.setAttribute('role', 'group');
+  chips.setAttribute('aria-label', 'Agents shown');
+  const total = element('div', 'usage-history-total');
+  const grid = element('div', 'usage-history-cards');
+  container.replaceChildren(heading, chips, total, grid);
+
+  /** Every agent with something recorded: { id, label, entries }, shortest window first. */
+  function agents() {
+    const found = new Map();
+    for (const [key, entry] of Object.entries(history)) {
+      if (harness && entry.provider !== harness) continue;
+      if (!(entry.bucket ? entry.levels?.length : entry.cycles?.length || entry.current)) continue;
+      if (!found.has(entry.provider)) found.set(entry.provider, { id: entry.provider, label: entry.providerLabel || entry.provider, entries: [] });
+      found.get(entry.provider).entries.push({ key, ...entry });
     }
-    dialog.showModal();
+    const list = [...found.values()].sort((a, b) => a.label.localeCompare(b.label));
+    for (const agent of list) agent.entries.sort((a, b) => (a.windowSeconds || Infinity) - (b.windowSeconds || Infinity) || a.label.localeCompare(b.label));
+    return list;
+  }
+
+  function limitPicker(agent, selected) {
+    const names = agent.entries.map(entry => limitName(entry, agent.entries));
+    if (names.length === 1) return element('span', 'usage-history-limit', names[0]);
+    const select = element('select', 'ui-popup');
+    select.setAttribute('aria-label', `${agent.label} limit`);
+    select.dataset.focus = `limit|${agent.id}`;
+    agent.entries.forEach((entry, index) => {
+      const option = element('option', '', names[index]);
+      option.value = entry.key;
+      option.selected = entry === selected;
+      select.append(option);
+    });
+    select.addEventListener('change', () => {
+      chosen = { ...chosen, [agent.id]: select.value };
+      try { localStorage.setItem(LIMIT_KEY, JSON.stringify(chosen)); } catch { /* not kept */ }
+      draw();
+    });
+    return select;
+  }
+
+  function card(agent, entry, usage) {
+    const node = element('article', 'usage-history-card');
+    node.dataset.provider = agent.id;
+    const top = element('div', 'usage-history-card-head');
+    top.append(agentTile(agent.id, agent.label, 'is-small'), element('h4', '', agent.label), limitPicker(agent, entry));
+    node.append(top);
+    if (!usage) {
+      node.append(element('p', 'usage-history-note', 'Nothing recorded for this limit in this time frame.'));
+      return node;
+    }
+    const headline = element('p', 'usage-history-headline');
+    // The open window first: it's the number Accounts shows. Then how finished windows went.
+    if (usage.now != null) headline.append(element('strong', '', percent(usage.now)), element('span', '', 'used so far in this window'));
+    if (!usage.current) {
+      const past = element('span', usage.now != null ? 'usage-history-past' : '');
+      past.append(element('strong', '', percent(usage.share)), element('span', '', entry.bucket ? 'used on average' : usage.count === 1 ? 'used in the last finished window' : 'used on average in finished windows'));
+      headline.append(...(usage.now != null ? [past] : past.childNodes));
+    }
+    node.append(headline);
+    const facts = [];
+    if (usage.available != null) {
+      const about = usage.estimated ? '≈ ' : '';
+      facts.push(`${compact(usage.used)} of ${about}${compact(usage.available)} tokens${usage.covered < usage.count ? ` (in ${usage.covered} of ${plural(usage.count, 'window')})` : ''}`);
+    }
+    facts.push(plural(usage.count, entry.bucket ? 'reading' : usage.current ? 'open window' : 'finished window'));
+    if (usage.full) facts.push(`${usage.full} at 95% or more`);
+    node.append(element('p', 'usage-history-note', facts.join(' · ')));
+    const columns = usageColumns(usage.windows);
+    node.append(...chart(columns, usage, entry.bucket, entry.key));
+    const each = { day: 'day, averaged', week: 'week, averaged' }[columns[0].by] || (entry.bucket ? 'reading' : 'window');
+    node.append(element('p', 'usage-history-key', `Each column is one ${each}.${columns.length > 1 ? ' The dashed line is your average.' : ''}`));
+    return node;
+  }
+
+  /** All shown agents together, once at least two have token figures to add up. */
+  function drawTotal(shown) {
+    const known = shown.filter(({ usage }) => usage?.available > 0);
+    total.hidden = known.length < 2;
+    total.replaceChildren();
+    if (total.hidden) return;
+    const available = known.reduce((sum, { usage }) => sum + usage.available, 0);
+    const used = known.reduce((sum, { usage }) => sum + usage.used, 0);
+    const about = known.some(({ usage }) => usage.estimated) ? '≈ ' : '';
+    const top = element('div', 'usage-history-total-head');
+    top.append(element('strong', '', `${about}${percent(used / available)} used together`), element('span', '', `${compact(used)} of ${about}${compact(available)} tokens`));
+    total.append(top, bar(known.map(({ agent, usage }) => ({ share: usage.used / available, color: agentColor(agent.id) })), `${percent(used / available)} of available tokens used`));
   }
 
   function draw() {
-    const entries = Object.values(history).filter(entry => providers.includes(entry.provider) && (!harness || entry.provider === harness)
-      && (entry.bucket ? entry.unit === 'tokens' && /bucket/i.test(entry.label) && entry.levels?.length : entry.cycles?.length || entry.current));
-    container.hidden = !entries.length;
-    grid.replaceChildren();
-    if (container.hidden) return;
+    const all = enabled ? agents() : [];
+    container.hidden = !all.length;
+    // A redraw keeps the keyboard where it was.
+    const focused = container.contains(document.activeElement) ? document.activeElement.dataset.focus : '';
+    const off = hiddenUsageHistory();
     const end = until == null ? now : Math.min(until, now);
-    const earliest = entries.reduce((first, entry) => Math.min(first,
-      entry.levels?.[0]?.at ?? Infinity, entry.cycles?.[0]?.start ?? entry.cycles?.[0]?.end ?? Infinity,
-      entry.current?.start ?? Infinity), end - 1);
-    const from = since ?? earliest;
-    entries.sort((a, b) => a.providerLabel.localeCompare(b.providerLabel) || (a.windowSeconds || Infinity) - (b.windowSeconds || Infinity));
-    for (const entry of entries) {
-      const segments = limitTimeline(entry, rows, from, end).filter(segment => segment.points.length);
-      const card = element('article', 'limit-history-card');
-      const title = element('h4', '');
-      title.append(element('span', '', entry.providerLabel), element('span', 'limit-history-limit', entry.label));
-      card.append(title);
-      const last = segments.at(-1);
-      const point = last?.points.at(-1);
-      if (!point) {
-        card.append(element('p', 'limit-history-summary', 'No readings in this time range.'));
-      } else {
-        const usedLabel = entry.bucket ? 'Bucket used after refills' : 'Recorded tokens used';
-        card.append(element('p', 'limit-history-summary',
-          `${when(point.at)} · Max capacity ${valueText(point.capacity, last.capacityEstimated)} · ${usedLabel} ${valueText(point.used)}`));
-        const anyVisible = segments.some(segment => segment.points.some(point =>
-          SERIES.some(([key]) => visible[key] && point[key] != null)));
-        if (anyVisible) card.append(lineChart(segments, from, end, visible, entry.bucket, (selection, plot) => openPoint(entry, selection, plot)));
-        else card.append(element('p', 'limit-history-summary', visible.capacity || visible.used ? 'Selected data is unavailable.' : 'Turn on a line to show it.'));
-        card.append(table(segments, entry.bucket));
-      }
-      grid.append(card);
-    }
+    chips.replaceChildren(...all.map(agent => {
+      const on = !off.includes(agent.id);
+      const chip = element('button', 'usage-history-chip');
+      chip.type = 'button';
+      chip.dataset.focus = `chip|${agent.id}`;
+      chip.setAttribute('aria-pressed', String(on));
+      chip.title = `${on ? 'Hide' : 'Show'} ${agent.label}. It’s recorded either way.`;
+      chip.append(agentTile(agent.id, agent.label, 'is-small'), element('span', '', agent.label));
+      chip.addEventListener('click', () => { setUsageHistoryShown(agent.id, !on); draw(); });
+      return chip;
+    }));
+    const shown = all.filter(agent => !off.includes(agent.id)).map(agent => {
+      const options = agent.entries.map(entry => ({ agent, entry, usage: planUsage(entry, rows, since, end) }));
+      // Your pick, else the limit with the most to show.
+      return options.find(option => option.entry.key === chosen[agent.id])
+        || options.reduce((best, option) => ((option.usage?.windows.length || 0) > (best.usage?.windows.length || 0) ? option : best));
+    });
+    drawTotal(shown);
+    grid.replaceChildren(...shown.map(({ agent, entry, usage }) => card(agent, entry, usage)));
+    if (all.length && !shown.length) grid.append(element('p', 'usage-history-note', 'Choose an agent above to see its history.'));
+    if (focused) [...container.querySelectorAll('[data-focus]')].find(node => node.dataset.focus === focused)?.focus({ preventScroll: true });
   }
 
-  function render(next, nextRows = [], time = Date.now() / 1000) {
+  function render(next, nextRows = [], at = Date.now() / 1000) {
     history = next || {};
     rows = nextRows;
-    now = time;
+    now = at;
     draw();
   }
-  /** The Dashboard's time frame and agent filter, and which plans' history to show. */
+  /** The Dashboard's time frame and agent filter, and whether history is recorded at all. */
   function configure(options) {
-    const key = () => JSON.stringify([since, until, harness, providers]);
+    const key = () => JSON.stringify([since, until, harness, enabled]);
     const before = key();
     if ('since' in options) since = options.since ?? null;
     if ('until' in options) until = options.until ?? null;
     if ('harness' in options) harness = options.harness || '';
-    if ('providers' in options) providers = [...(options.providers || [])];
+    if ('enabled' in options) enabled = !!options.enabled;
     if (before === key()) return;
     if (now) draw(); else container.hidden = true;
   }

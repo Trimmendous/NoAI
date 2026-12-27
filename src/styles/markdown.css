@@ -17,7 +17,7 @@
 .markdown del { color: var(--ink-muted); }
 .markdown hr { height: 1px; margin: 18px 0; border: 0; background: var(--line); }
 .markdown blockquote { margin: 10px 0; padding: 2px 0 2px 14px; color: var(--ink-soft); border-left: 3px solid var(--accent); }
-.markdown .md-link { color: var(--accent); text-decoration: none; border-radius: 3px; }
+.markdown .md-link { color: var(--accent-text); text-decoration: none; border-radius: 3px; }
 .markdown .md-link:hover { text-decoration: underline; text-underline-offset: 2px; }
 .markdown code { padding: 1px 5px; border-radius: 5px; background: var(--fill); font-family: var(--font-mono); font-size: .88em; }
 .markdown .md-task { list-style: none; margin-left: -20px; display: flex; gap: 8px; align-items: baseline; }
@@ -29,6 +29,28 @@
 .code-header .text-button { padding: 3px 8px; border-radius: var(--radius-pill); color: var(--ink-soft); font-size: 11px; }
 .code-header .text-button:hover { background: var(--fill-hover); }
 .code-block pre { margin: 0; padding: 12px 14px; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--font-mono); background: none; box-shadow: none; }
+/* Run on a shell block: the terminal under it. */
+.code-header > span:first-child { margin-right: auto; }
+.code-header .code-run { color: var(--accent-text); font-weight: 600; }
+.command-panel { border-top: 1px solid var(--line); font-size: 12.5px; }
+.command-panel[hidden], .command-panel [hidden] { display: none; }
+.command-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; }
+.command-ask p { flex: 1 1 240px; margin: 0; color: var(--ink); }
+.command-ask .command-confirm { color: var(--error); }
+.command-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 6px 8px 6px 14px; }
+.command-state { display: inline-flex; align-items: center; gap: 7px; color: var(--command); font-weight: 600; }
+.command-state::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ''; }
+.command-panel { --command: var(--info); }
+.command-panel[data-state="done"] { --command: var(--success); }
+.command-panel[data-state="failed"] { --command: var(--error); }
+.command-panel[data-state="stopped"] { --command: var(--ink-soft); }
+.command-where { overflow: hidden; min-width: 0; margin-right: auto; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
+.command-bar .text-button { padding: 3px 8px; border-radius: var(--radius-pill); color: var(--ink-soft); font-size: 11.5px; }
+.command-bar .text-button:hover { background: var(--fill-hover); }
+.code-block .command-output { overflow: auto; min-height: 20px; max-height: 320px; padding: 4px 14px 12px; color: var(--ink); overscroll-behavior: contain; }
+.command-output:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.command-input { display: flex; gap: 8px; padding: 0 10px 10px; }
+.command-input .text-field { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12.5px; }
 .code-block pre code { padding: 0; background: none; font-size: inherit; }
 
 .markdown-table-wrap { max-width: 100%; margin: 12px 0; overflow-x: auto; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--line); }

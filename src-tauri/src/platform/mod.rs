@@ -43,7 +43,8 @@ use windows as family;
 
 pub use family::{
     file_identity, inherit_admission_slots, isolate_process_group, kill_process_tree,
-    remove_after_exit, restrict_dir, restrict_new_file, sync_parent_dir,
+    read_terminal, remove_after_exit, restrict_dir, restrict_new_file, spawn_in_terminal,
+    sync_parent_dir, terminal_hides_input, TERMINAL_SUPPORTED,
 };
 pub use os::{
     boot_time, disable_wake, enable_spellcheck, enable_wake, installer_rank, keep_awake,

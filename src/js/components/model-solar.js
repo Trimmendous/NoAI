@@ -1,6 +1,7 @@
-import { hostedLine, makersLine } from '../core/model-vendor.js';
+import { makersLine } from '../core/model-vendor.js';
 import { element } from './dom.js';
 import { agentColor, agentLogo, agentTile } from './ui.js';
+import { describeModel, placeModelCard } from './model-card.js';
 
 // Models tab, solar view: every installed agent is a sun in its own little
 // solar system, and its models are planets orbiting it. Planets are sized by
@@ -8,7 +9,7 @@ import { agentColor, agentLogo, agentTile } from './ui.js';
 // unused ones are dim, and models from your settings or history ride dashed
 // orbits. Each system has its own star field and nebula, seeded by the
 // agent's ID and tinted with its colour, so no two skies match. Select a
-// planet to pause and see its model.
+// planet, or the sun, to pause and open the same card as Flocks and Graph.
 
 const NS = 'http://www.w3.org/2000/svg';
 const W = 420, H = 300, CX = W / 2, CY = H / 2 + 6;
@@ -124,8 +125,14 @@ function sky(defs, root, key, rand, motion) {
 export function renderSolar(systems, { reducedMotion = false, onChat = null } = {}) {
   const card = element('figure', 'solar-card');
   const grid = element('div', 'solar-grid');
+  const stage = element('div', 'flock-stage');
+  const details = element('div', 'flock-details');
+  details.hidden = true;
+  details.setAttribute('role', 'dialog');
+  details.setAttribute('aria-label', 'Model details');
+  stage.append(grid, details);
   const toolbar = element('div', 'solar-toolbar');
-  const hint = element('span', 'flock-hint', 'Select a planet to pause and see its model.');
+  const hint = element('span', 'flock-hint', 'Select a planet, or the sun, to pause and see its details.');
   const pause = element('button', 'secondary-button');
   pause.type = 'button';
   toolbar.append(hint, pause);
@@ -166,9 +173,12 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
     const sunGlow = svg('radialGradient', { id: `${key}-sun` });
     sunGlow.append(stop('0%', '--solar-sun-core'), stop('38%', '--solar-sun-glow'), stop('62%', '--agent', 0.85), stop('100%', '--agent', 0));
     defs.append(sunGlow);
-    const sun = svg('g', { class: 'solar-sun' });
+    const sun = svg('g', { class: 'solar-sun', tabindex: 0, role: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': `${agent.label}, ${models.length} model${models.length === 1 ? '' : 's'}` });
     sun.append(svg('circle', { cx: CX, cy: CY, r: 46, fill: `url(#${key}-sun)`, class: 'solar-corona' }), svg('circle', { cx: CX, cy: CY, r: 19, class: 'solar-core' }));
     root.append(sun);
+    const chooseSun = event => { event.stopPropagation(); select({ panel, agent, models, leader: true, node: sun }); };
+    sun.addEventListener('click', chooseSun);
+    sun.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); chooseSun(event); } });
 
     // Planets in front of the sun pass over it; those behind pass under it.
     const back = svg('g'), front = svg('g');
@@ -177,7 +187,7 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
     const planets = layout.map((item, n) => {
       const { model } = item;
       const name = model.label || model.id;
-      const node = svg('g', { class: `solar-planet${item.used ? '' : ' is-idle'}`, tabindex: 0, role: 'button', 'aria-label': `${name}${item.used ? `, ${compact(model.used)} tokens in 30 days` : ', not used lately'}` });
+      const node = svg('g', { class: `solar-planet${item.used ? '' : ' is-idle'}`, tabindex: 0, role: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': `${name}${item.used ? `, ${compact(model.used)} tokens in 30 days` : ', not used lately'}` });
       node.append(svg('title', {}, `${name}${item.used ? ` · ${compact(model.used)} tokens in 30 days` : ' · not used lately'}`));
       // A bigger, invisible target so small planets are easy to hit.
       node.append(svg('circle', { r: Math.max(12, item.size + 6), class: 'solar-hit' }));
@@ -190,11 +200,11 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
       // Busy systems name the used models; the rest show on hover or focus.
       const always = layout.length <= 8 || item.used;
       node.append(svg('text', { y: (item.size + 11).toFixed(1), 'text-anchor': 'middle', class: `solar-label${always ? '' : ' is-on-demand'}` }, name.length > 24 ? `${name.slice(0, 23)}…` : name));
-      const choose = event => { event.stopPropagation(); select({ panel, agent, model, models, item, orbit: ringNodes.get(item.ring) }); };
+      const choose = event => { event.stopPropagation(); select({ panel, agent, model, models, node, orbit: ringNodes.get(item.ring) }); };
       node.addEventListener('click', choose);
       node.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(event); } });
       back.append(node);
-      return { node, item };
+      return { node, item, choose };
     });
 
     const head = element('header', 'solar-head');
@@ -204,12 +214,10 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
     const makers = makersLine(agent, models);
     copy.append(element('strong', '', agent.label), element('span', '', `${models.length} model${models.length === 1 ? '' : 's'} · ${usedCount} used lately${makers ? ` · ${makers}` : ''}`));
     head.append(copy);
-    const details = element('div', 'solar-details');
-    details.hidden = true;
     if (!models.length) root.append(svg('text', { x: CX, y: H - 26, 'text-anchor': 'middle', class: 'solar-empty' }, 'No models listed yet'));
-    panel.append(head, root, details);
+    panel.append(head, root);
     grid.append(panel);
-    const system = { panel, root, planets, back, front, hover: false, phase: rand() * 10, details, visible: true };
+    const system = { panel, root, planets, back, front, hover: false, phase: rand() * 10, visible: true };
     panel.addEventListener('pointerenter', () => { system.hover = true; });
     panel.addEventListener('pointerleave', () => { system.hover = false; });
     orbiting.push(system);
@@ -221,57 +229,47 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
   });
 
   function select(pick) {
-    if (selected?.model === pick.model) { clear(); return; }
+    if (selected?.node === pick.node) { clear(); return; }
     clear(false);
     selected = pick;
-    pick.panel.classList.add('has-selection');
-    const planet = orbiting.flatMap(system => system.planets).find(entry => entry.item.model === pick.model);
-    planet?.node.classList.add('is-selected');
+    // The sun stands for the whole system, so its planets stay bright.
+    pick.panel.classList.toggle('has-selection', !pick.leader);
+    pick.node.classList.add('is-selected');
+    pick.node.setAttribute('aria-expanded', 'true');
     pick.orbit?.classList.add('is-selected');
-    const { agent, model, models, item } = pick;
-    const total = models.reduce((sum, entry) => sum + (entry.used || 0), 0);
-    const from = { agent: `Listed by ${agent.label}`, saved: `Last listed by ${agent.label} (it couldn’t list models just now)`, settings: `From your ${agent.label} settings`, history: 'Seen in your history', noai: 'Added by you in Noai' }[model.source] || '';
-    const close = element('button', 'flock-close', '×');
-    close.type = 'button';
-    close.setAttribute('aria-label', 'Close and let the planets move on');
-    close.addEventListener('click', event => { event.stopPropagation(); clear(); });
-    // A strip under the sky (it never covers the planets): name and usage,
-    // the model ID to copy, Chat, and close.
-    const title = element('div', 'solar-details-title');
-    title.append(element('strong', '', model.label || model.id), element('span', '', [item.used ? `${compact(model.used)} tokens in 30 days · ${Math.round(total ? model.used / total * 100 : 0)}% of ${agent.label}` : 'Not used lately', from, hostedLine(agent, model)].filter(Boolean).join(' · ')));
-    const id = element('div', 'solar-details-id');
-    const code = element('code', '', model.id);
-    const copy = element('button', 'text-button', 'Copy');
-    copy.type = 'button';
-    copy.addEventListener('click', async event => {
-      event.stopPropagation();
-      try { await navigator.clipboard.writeText(model.id); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); }
-      catch { copy.textContent = 'Select to copy'; }
-    });
-    id.append(code, copy);
-    const actions = element('div', 'solar-details-actions');
-    if (onChat) {
-      const chat = element('button', 'primary-button is-compact', 'Chat');
-      chat.type = 'button';
-      chat.title = `Start a chat with ${model.label || model.id}`;
-      chat.addEventListener('click', event => { event.stopPropagation(); onChat(agent.id, model.id); });
-      actions.append(chat);
-    }
-    actions.append(close);
-    pick.panel.querySelector('.solar-details').replaceChildren(title, id, actions);
-    pick.panel.querySelector('.solar-details').hidden = false;
-    hint.textContent = 'Paused. Select the planet again or press Escape to carry on.';
+    details.style.setProperty('--agent', agentColor(pick.agent.id));
+    details.replaceChildren(...describeModel(pick, {
+      onClose: close, onChat, closeLabel: 'Close and let the planets move on',
+      onPick: model => {
+        const planet = orbiting.find(system => system.panel === pick.panel)?.planets.find(entry => entry.item.model.id === model.id);
+        if (!planet) return;
+        planet.choose(new Event('click'));
+        planet.node.focus({ preventScroll: true });
+      },
+    }));
+    details.hidden = false;
+    placeModelCard(stage, details, pick.node);
+    hint.textContent = 'Paused. Select it again or press Escape to carry on.';
     setPaused();
   }
 
   function clear(update = true) {
     if (!selected) return;
     selected.panel.classList.remove('has-selection');
-    selected.panel.querySelector('.solar-details').hidden = true;
-    for (const node of card.querySelectorAll('.solar-planet.is-selected, .solar-orbit.is-selected')) node.classList.remove('is-selected');
+    selected.node.classList.remove('is-selected');
+    selected.node.setAttribute('aria-expanded', 'false');
+    selected.orbit?.classList.remove('is-selected');
     selected = null;
-    hint.textContent = 'Select a planet to pause and see its model.';
+    details.hidden = true;
+    details.replaceChildren();
+    hint.textContent = 'Select a planet, or the sun, to pause and see its details.';
     if (update) setPaused();
+  }
+  /** Closes the card and hands the keyboard back to what opened it. */
+  function close() {
+    const node = selected?.node;
+    clear();
+    node?.focus({ preventScroll: true });
   }
 
   function draw() {
@@ -282,7 +280,12 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
         node.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
         // Below the sun's line it's in front; above, behind.
         const parent = Math.sin(angle) >= 0 ? system.front : system.back;
-        if (node.parentNode !== parent) parent.append(node);
+        if (node.parentNode !== parent) {
+          // Moving a node drops its focus, so hand it back.
+          const focused = document.activeElement === node;
+          parent.append(node);
+          if (focused) node.focus({ preventScroll: true });
+        }
       }
     }
   }
@@ -310,12 +313,12 @@ export function renderSolar(systems, { reducedMotion = false, onChat = null } = 
   requestAnimationFrame(now => { last = now; frame(now); });
 
   pause.addEventListener('click', () => { paused = !paused; setPaused(); });
-  card.addEventListener('keydown', event => { if (event.key === 'Escape' && selected) { event.stopPropagation(); clear(); } });
-  card.addEventListener('click', event => { if (selected && !event.target.closest('.solar-details')) clear(); });
+  card.addEventListener('keydown', event => { if (event.key === 'Escape' && selected) { event.stopPropagation(); close(); } });
+  card.addEventListener('click', event => { if (selected && !event.target.closest('.flock-details')) clear(); });
   setPaused();
 
   const key = element('figcaption', 'solar-key');
   key.append(element('span', 'solar-key-item is-used', 'Used in the last 30 days (bigger = more tokens)'), element('span', 'solar-key-item', 'Not used lately'), element('span', 'solar-key-item is-custom', 'Dashed orbit: from your settings or history'));
-  card.append(grid, key, toolbar);
+  card.append(stage, key, toolbar);
   return card;
 }

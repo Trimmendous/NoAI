@@ -276,6 +276,13 @@ impl Harness for Antigravity {
         Box::pin(async { None })
     }
 
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        vec![SetupStep::run(
+            "Noai runs Antigravity’s own /usage command. It doesn’t run a model, and the CLI doesn’t say which Google address it uses.",
+            "agy --output-format json --print=/usage",
+        )]
+    }
+
     fn account_guide(&self) -> Vec<AccountSection> {
         vec![
             AccountSection::new(

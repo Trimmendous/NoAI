@@ -47,7 +47,7 @@ try {
  await page.waitForFunction(()=>document.querySelector('#metrics-chart svg'));
  assert.ok(await page.locator('#view-home').isVisible());
  const calls=await page.evaluate(()=>window.__fixture.metricsCalls);
- for(const range of ['24h','30d','all','7d'])await page.locator(`input[name="metrics-range"][value="${range}"]`).check({force:true});
+ for(const range of ['24h','30d','all','7d'])await page.locator('#metrics-range').selectOption(range);
  await page.selectOption('#metrics-style','line');assert.equal(await page.locator('#metrics-chart polyline').count(),3);
  await page.selectOption('#metrics-style','bar');assert.ok(await page.locator('#metrics-chart rect').count()>0);
  assert.equal(await page.evaluate(()=>window.__fixture.metricsCalls),calls,'Chart controls must not rescan history');

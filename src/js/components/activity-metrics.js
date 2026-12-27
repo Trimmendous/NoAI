@@ -18,14 +18,13 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
   let savedCost={harness:'',model:''};
   try{savedCost={...savedCost,...JSON.parse(localStorage.getItem('noai.metrics-cost')||'{}')};}catch{/* storage unavailable */}
   let rows=[],jobRuns=[],jobError='',loading=false,hasData=!native,updated='',sourceNote='';
-  // The two tables at the end page through their rows; a new filter starts them at page 1.
-  const DAILY_PAGE=14,BREAKDOWN_PAGE=10;
-  let dailyPage=0,breakdownPage=0,pageKey='';
+  // The table at the end pages through its rows; a new filter starts it at page 1.
+  const BREAKDOWN_PAGE=10;
+  let breakdownPage=0,pageKey='';
   const harness=$('#metrics-harness'),model=$('#metrics-model'),metric=$('#metrics-value'),style=$('#metrics-style');
   // The one period for the whole Dashboard: a segmented control at the top.
-  const periodInputs=[...document.querySelectorAll('input[name="metrics-range"]')];
-  const range={get value(){return periodInputs.find(input=>input.checked)?.value || '7d';}};
-  try{const value=localStorage.getItem('noai.metrics-range');const input=periodInputs.find(item=>item.value===value);if(input)input.checked=true;}catch{/* storage unavailable */}
+  const range=$('#metrics-range');
+  try{const value=localStorage.getItem('noai.metrics-range');if([...range.options].some(option=>option.value===value))range.value=value;}catch{/* storage unavailable */}
   // Custom: two dates, remembered too. Defaults to the last 7 days.
   const fromInput=$('#metrics-from'),toInput=$('#metrics-to');
   const isoDay=seconds=>{const d=new Date(seconds*1000);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
@@ -74,7 +73,7 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
   const groupCost=groupCostText;
 
   function render() {
-    for(const node of document.querySelectorAll('#view-home .metrics-totals, #view-home .metrics-insights, #view-home .metrics-job-summary, #view-home .metrics-figure, #view-home .metrics-tools-section, #view-home .metrics-subagents, #view-home .metrics-daily-section, #view-home .metrics-table-wrap'))node.hidden=!hasData;
+    for(const node of document.querySelectorAll('#view-home .metrics-totals, #view-home .metrics-insights, #view-home .metrics-job-summary, #view-home .metrics-figure, #view-home .metrics-tools-section, #view-home .metrics-subagents, #view-home .metrics-table-wrap'))node.hidden=!hasData;
     const span=frame();
     const filters={harness:harness.value,model:model.value,...span.filters};
     onFilters({harness:harness.value,since:span.since,until:span.until});
@@ -114,16 +113,7 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
     card.append(element('span','metric-label','Compared with preceding period'),element('strong','',!change?'All-time view':`${change.absolute>=0?'+':''}${number(change.absolute)} tokens`),element('p','',!change?'Choose a shorter period to compare.':change.percent===null?'No recorded baseline; percentage unavailable.':`${change.percent>=0?'+':''}${change.percent.toFixed(1)}% · previous ${number(report.previous)} tokens`));insights.append(card);
     $('#metrics-chart-caption').textContent=`${usageReport.step===3600?'Hourly':usageReport.step===86400?'Daily':`${usageReport.step/86400}-day`} totals in your local timezone · Partial first/last buckets. Input without cache reads includes cache writes when not separately recorded.${usageReport.baselineOnly?' Resumed sessions without a prior reading establish a baseline first.':''}`;
     const key=JSON.stringify([filters,span.choice]);
-    if(key!==pageKey){pageKey=key;dailyPage=0;breakdownPage=0;}
-    const daily=$('#metrics-daily');daily.replaceChildren();
-    const days=pageOf(report.daily,dailyPage,DAILY_PAGE);dailyPage=days.page;
-    for(const day of days.items) {
-      const row=element('tr');
-      for(const value of [new Date(day.at*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}),number(day.input),number(day.output),number(day.cached),number(day.total),number(day.tools),day.costReports?formatCost(day.cost):'—'])row.append(element('td','',value));
-      daily.append(row);
-    }
-    $('#metrics-daily-empty').hidden=report.daily.length>0;
-    placePager(daily.closest('.metrics-table-wrap'),'metrics-daily-pager',pager({label:'Daily totals pages',...days,noun:'days',go:target=>{dailyPage=target;render();}}));
+    if(key!==pageKey){pageKey=key;breakdownPage=0;}
     const tools=$('#metrics-tools');tools.replaceChildren();
     if(!report.tools.length) tools.append(element('p','metrics-empty','No tool events in this selection.'));
     for(const tool of report.tools.slice(0,12)) {
@@ -165,7 +155,7 @@ export function initActivityMetrics({fetchMetrics, fetchJobRuns, native, getUsag
   $('#metrics-cost-harness').addEventListener('change',()=>{$('#metrics-cost-model').value='';savedCost.model='';savedCost.harness=$('#metrics-cost-harness').value;saveCost();options();render();});
   $('#metrics-cost-model').addEventListener('change',()=>{savedCost.model=$('#metrics-cost-model').value;saveCost();render();});
   for(const node of [model,metric,style,$('#metrics-outcomes-style')])node.addEventListener('change',render);
-  for(const input of periodInputs)input.addEventListener('change',()=>{try{localStorage.setItem('noai.metrics-range',range.value);}catch{/* storage unavailable */}render();if(range.value==='custom')fromInput.focus();});
+  range.addEventListener('change',()=>{try{localStorage.setItem('noai.metrics-range',range.value);}catch{/* storage unavailable */}render();if(range.value==='custom')fromInput.focus();});
   for(const input of [fromInput,toInput])input.addEventListener('change',()=>{try{localStorage.setItem('noai.metrics-custom',JSON.stringify({from:fromInput.value,to:toInput.value}));}catch{/* storage unavailable */}render();});
   for(const id of saved)$(`#${id}`).addEventListener('change',event=>{try{localStorage.setItem(`noai.${id}`,event.target.value);}catch{/* storage unavailable */}});
   // The harness and model filters sit at the right of the time frame; once they

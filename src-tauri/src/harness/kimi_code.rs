@@ -19,7 +19,7 @@
 //! and profile endpoints, and a turn refused for the plan).
 
 use crate::adapters::RunRequest;
-use crate::providers::{HarnessModel, ProviderUsageSnapshot, ProviderUsageWindow};
+use crate::providers::{HarnessModel, ProviderUsageSnapshot, ProviderUsageWindow, SetupStep};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -156,6 +156,19 @@ pub fn usage_windows(payload: &Value) -> Vec<ProviderUsageWindow> {
         })
     })
     .collect()
+}
+
+pub fn usage_sources() -> Vec<SetupStep> {
+    vec![
+        SetupStep::run(
+            "Noai asks Kimi for your limits, with the sign-in Kimi Code keeps on this computer.",
+            &format!("{}/usages", base_url()),
+        ),
+        SetupStep::run(
+            "Your plan’s name comes from here.",
+            &format!("{}/me", base_url()),
+        ),
+    ]
 }
 
 pub async fn usage(id: &'static str, label: &'static str) -> ProviderUsageSnapshot {

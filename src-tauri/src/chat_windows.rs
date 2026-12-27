@@ -57,6 +57,7 @@ pub fn open_chat_window(
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
+            crate::chat_commands::stop_window(&label);
             let _ = handle.emit_to("main", "noai:chat-window-closed", &conversation_id);
         }
     });

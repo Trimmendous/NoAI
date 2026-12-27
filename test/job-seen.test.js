@@ -40,6 +40,28 @@ test('mark all and deleted jobs', () => {
   assert.equal(seen.isUnseen(tasks[1]), true);
 });
 
+test('a failure you saw is new again once that run succeeds, but not when you retry or cancel it', () => {
+  const seen = createJobSeen(memory());
+  seen.sync([]);
+  const failed = { id: 'a', status: 'needs_attention', lastRunId: 'r1', lastResult: 'x' };
+  seen.markSeen(failed);
+  for (const status of ['needs_attention', 'failed', 'running', 'scheduled', 'cancelled']) assert.equal(seen.isUnseen({ ...failed, status }), false, status);
+  const done = { ...failed, status: 'completed' };
+  assert.equal(seen.isUnseen(done), true);
+  assert.equal(seen.markSeen(done), true);
+  assert.equal(seen.isUnseen(done), false);
+});
+
+test('mark all can be undone', () => {
+  const seen = createJobSeen(memory());
+  seen.sync([]);
+  const tasks = [{ id: 'a', status: 'failed', lastRunId: 'r1' }, { id: 'b', status: 'completed', lastRunId: 'r9' }];
+  seen.markAll(tasks);
+  seen.markUnseen(['a', 'b']);
+  seen.sync(tasks);
+  assert.equal(seen.unseen(tasks).length, 2);
+});
+
 test('quota summary names each plan window, and resets passed windows to zero', () => {
   const now = 1000;
   assert.equal(quotaSummary([], now), 'Subscription quota not reported by your agents');

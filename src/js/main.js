@@ -11,7 +11,7 @@ import { attachScrollJump } from './components/scroll-jump.js';
 import { initHandoffs } from './components/handoffs.js';
 import { handoffPrompt, chatDigest, addLink, newGroupId } from './core/chat-tree.js';
 import { initLimitHistory } from './components/limit-history.js';
-import { limitHistory, limitHistoryPlans, limitTracking, setLimitTracking } from './core/limit-history.js';
+import { limitHistory, limitTracking, setLimitTracking } from './core/limit-history.js';
 import { compactionIssue, extendChain, foldRecords } from './core/session-chain.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
 import { initInsights } from './components/insights.js';
@@ -21,11 +21,12 @@ import { initChatList } from './components/chat-list.js';
 import { initActivityMetrics } from './components/activity-metrics.js';
 import { createStore, createInitialWorkspace, createConversation, createMessage, PART_LIMIT } from './core/state.js';
 import { getHarness, preferredHarness, harnessOptionLabel, setHarnesses, pickableHarnesses } from './core/catalog.js';
-import { initTheme } from './core/theme.js';
+import { initTheme, normalizeHex, themeOwnsAccent } from './core/theme.js';
+import { initAccentPicker } from './components/accent-picker.js';
 import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate, getCustomLimits, setCustomLimits, resetCustomLimit, agentCommands } from './services/bridge.js';
 import { loadInitialWorkspace, createWorkspacePersistence } from './services/workspace.js';
 import { basename, element, toast } from './components/dom.js';
-import { createMessageRenderer, setApprovalHandler, setRetryHandler } from './components/messages.js';
+import { createMessageRenderer, enableRunButtons, setApprovalHandler, setRetryHandler } from './components/messages.js';
 import { renderAccounts } from './components/panels.js';
 import { initCustomLimits } from './components/custom-limits.js';
 import { initOffHours, weekFrom } from './components/off-hours.js';
@@ -39,6 +40,7 @@ import { getDigest, setDigest, runDigestNow, openWebLink, pauseScheduledTask, re
 import { initMatrixRain } from './components/matrix-rain.js';
 import { initWorkspace } from './components/workspace.js';
 import { initPluginHost } from './plugins/host.js';
+import { initSettingsSearch } from './components/settings-search.js';
 import { initPalette } from './components/palette.js';
 import { initPlans } from './components/plans.js';
 import { createJobSeen } from './core/job-seen.js';
@@ -69,6 +71,8 @@ import { openChatWindow, focusChatWindow, closeChatWindow, listenChatWindows, se
 import { CHANGELOG, VERSION } from './core/changelog.js';
 import { applyAccessibility, readAccessibility, ACCESSIBILITY_DEFAULTS } from './core/accessibility.js';
 import { setLinkHandler, renderMarkdown } from './components/markdown.js';
+import { initCommandRunner } from './components/command-runner.js';
+import { canRunCommands, runCommand, typeIntoCommand, stopCommand, listenCommands } from './services/bridge.js';
 import { initTour } from './components/tour.js';
 import { createDemoBridge } from './core/tour-demo.js';
 import { getTour, setTour, setDemoBridge, demoActive } from './services/bridge.js';
@@ -127,6 +131,11 @@ catch (error) {
 const store = createStore(initial);
 splash.step(0.35, 'Getting things ready…');
 const theme = initTheme(initial.preferences);
+const accentPicker = initAccentPicker({
+  container: $('#accent-picker'), swatch: $('.palette-custom'),
+  preview: customAccent => theme.update({ ...store.getState().preferences, palette: 'custom', customAccent }),
+  save: customAccent => savePreferences({ palette: 'custom', customAccent }),
+});
 initMatrixRain($('#matrix-rain'));
 const persistence = createWorkspacePersistence({ onError: () => toast('Changes could not be saved. Keep Noai open and try again.', 'error') });
 // Jobs with a result you haven't opened yet: a dot on Jobs in the sidebar.
@@ -142,7 +151,7 @@ function updateJobsBadge(tasks) {
   button.title = count ? `${count} job${count === 1 ? ' has a' : 's have'} new result${count === 1 ? '' : 's'}` : '';
 }
 const scheduledTasks = initScheduledTasks({
-  seen: { ...jobSeen, sync: tasks => { if (!demoActive()) jobSeen.sync(tasks); }, markSeen: task => !demoActive() && jobSeen.markSeen(task), markAll: tasks => !demoActive() && jobSeen.markAll(tasks) }, onTasks: updateJobsBadge,
+  seen: { ...jobSeen, sync: tasks => { if (!demoActive()) jobSeen.sync(tasks); }, isUnseen: task => !demoActive() && jobSeen.isUnseen(task), unseen: tasks => demoActive() ? [] : jobSeen.unseen(tasks), markSeen: task => !demoActive() && jobSeen.markSeen(task), markAll: tasks => !demoActive() && jobSeen.markAll(tasks) }, onTasks: updateJobsBadge,
   findSession: findLocalSession,
   onInsight: task => openInsights({ kind: 'job', id: task.id, title: task.title }),
   navigate: setView, list: listScheduledTasks, create: createScheduledTask, edit: editScheduledTask, retry: retryScheduledTask, cancel: cancelScheduledTask, pause: pauseScheduledTask, resume: resumeScheduledTask,
@@ -192,7 +201,7 @@ async function loadJobRuns() {
   return results;
 }
 const metricsPanel = initActivityMetrics({fetchMetrics:chatMetrics, native, fetchJobRuns:loadJobRuns, fetchPrices:modelPrices, getUsage:() => usage,
-  // The Dashboard's one period and agent filter drive Limit history too.
+  // The Dashboard's one period and agent filter drive Usage history too.
   onFilters:({ since, until, harness }) => limitHistoryPanel?.configure({ since, until, harness })});
 let metricsTimer;
 // Insights: a metrics report for a time frame, a session or a job.
@@ -504,9 +513,11 @@ function render() {
   if (settingsReturn) $('#settings-back').textContent = `← Back to ${settingsReturn.title || 'previous page'}`;
   theme.update(state.preferences);
   // Plugin pages follow the app's colours.
-  const look = `${document.documentElement.dataset.theme}|${state.preferences.theme}|${state.preferences.palette}`;
+  const look = `${document.documentElement.dataset.theme}|${state.preferences.theme}|${state.preferences.palette}|${state.preferences.customAccent || ''}`;
   if (look !== lastLook) { lastLook = look; pluginHost?.retheme(); }
   document.querySelectorAll('input[name="theme"], input[name="palette"]').forEach(input => { input.checked = input.value === state.preferences[input.name]; });
+  accentPicker.render(state.preferences);
+  $('#accent-note').textContent = themeOwnsAccent(state.preferences.theme) ? 'This theme has its own accent colour. Yours is kept for the other themes.' : 'Used for buttons, highlights and your chat bubbles.';
   $('#auto-resume-setting').checked = state.preferences.autoResume;
   $('#ask-approvals-setting').checked = state.preferences.askApprovals;
   $('#background-mode-setting').checked = state.preferences.backgroundMode;
@@ -559,6 +570,15 @@ function openCliNotes(provider, release) {
 
 for (const id of ['#cli-release-close', '#cli-release-x']) $(id).addEventListener('click', () => $('#cli-release-dialog').close());
 
+function openCliUpdateHelp(provider, guide) {
+  $('#cli-update-help-title').textContent = guide.title;
+  $('#cli-update-help-agent').textContent = provider.label;
+  $('#cli-update-help-summary').textContent = guide.summary;
+  $('#cli-update-help-steps').replaceChildren(...setupSteps(guide.steps));
+  const dialog = $('#cli-update-help-dialog');
+  if (!dialog.open) dialog.showModal();
+}
+
 async function updateCli(provider, release) {
   const id = provider.harness;
   if (!release.updateMethod || updatingClis.has(id)) return;
@@ -569,7 +589,8 @@ async function updateCli(provider, release) {
     toast(`${provider.label} reports v${installed} installed.`);
     await refreshRuntime({ forceCliCheck: true });
   } catch (error) {
-    toast(`Could not update ${provider.label}: ${String(error)}`, 'error');
+    if (Array.isArray(error?.steps)) openCliUpdateHelp(provider, error);
+    else toast(`Could not update ${provider.label}: ${String(error)}`, 'error');
   } finally {
     updatingClis.delete(id);
     render();
@@ -650,16 +671,14 @@ async function refreshUsage() {
   finally { checkingUsage = false; $('#refresh-accounts').disabled = false; render(); }
 }
 
-// Dashboard → Limit history: each limit's windows, with tokens from local history.
+// Dashboard → Usage history: each plan's windows, with tokens from local history.
 // var: the metrics panel above configures it as soon as it renders.
 var limitHistoryPanel = initLimitHistory($('#limit-history'));
-// Each plan card's History switch picks whose history shows; none picked hides the section.
-function shownLimitPlans() { return limitTracking() ? limitHistoryPlans() : []; }
-limitHistoryPanel.configure({ ...metricsPanel.filters(), providers: shownLimitPlans() });
+limitHistoryPanel.configure({ ...metricsPanel.filters(), enabled: limitTracking() });
 // Drawn only while the Dashboard shows, and only when something changed.
 var limitHistoryKey = ''; // var: setView may draw before this line runs
 async function drawLimitHistory() {
-  if (view !== 'home' || document.hidden || !shownLimitPlans().length) return;
+  if (view !== 'home' || document.hidden || !limitTracking()) return;
   const history = limitHistory();
   let records = [];
   try { records = (await chatMetrics()).records || []; } catch { /* reported capacity is still available */ }
@@ -1005,6 +1024,23 @@ async function retryWaitingRun(runId) {
   setTimeout(() => void refreshJobs(), 11000);
 }
 setRetryHandler(retryWaitingRun);
+/** Puts a command's output in its chat's message box. Nothing is sent. */
+function addToMessage(chatId, write) {
+  const input = $('#prompt-input'), chat = store.getState().conversations.find(item => item.id === chatId);
+  if (!chat) return;
+  if (active()?.id !== chatId) {
+    updateConversation(chatId, item => ({ ...item, draft: write(item.draft || '') }));
+    toast(`Added to your message in “${chat.title}”`);
+    return;
+  }
+  input.value = write(input.value);
+  setDraft(input.value);
+  render();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  input.scrollTop = input.scrollHeight;
+}
+void initCommandRunner({ canRunCommands, runCommand, typeIntoCommand, stopCommand, listenCommands, addToMessage }, () => { enableRunButtons(); render(); });
 // Back online: runs waiting on a lost connection try again right away.
 window.addEventListener('online', () => {
   for (const run of runs.values()) if (run.waiting && run.waitKind === 'connection') void retryWaitingRun(run.runId).catch(() => {});
@@ -1251,7 +1287,15 @@ function showSettingsSection(name) {
 }
 const privacyPanel = initPrivacy({ native, footprint: privacyFootprint, erase: eraseNoaiData, openFolder: revealFolder, toast });
 document.querySelectorAll('.settings-nav-item').forEach(item => item.addEventListener('click', () => showSettingsSection(item.dataset.settingsSection)));
+// Search across every section: the results take the place of the section list.
+const settingsSearch = initSettingsSearch({
+  view: $('#view-settings'), input: $('#settings-search'), nav: $('#settings-nav'), results: $('#settings-results'), status: $('#settings-search-status'),
+  showSection: showSettingsSection, prepare: () => renderPluginSettings(),
+  // Themes come a page at a time: narrow them to the one that was found.
+  showChoice: (node, title) => { if (node.closest('#theme-options')) { $('#theme-search').value = title; $('#theme-search').dispatchEvent(new Event('input')); } },
+});
 function leaveSettings() {
+  settingsSearch.clear();
   const back = settingsReturn || { view: 'chat', hash: '' };
   settingsReturn = null;
   // Put back the page's address (e.g. #session=…) without reloading it.
@@ -1260,7 +1304,8 @@ function leaveSettings() {
 }
 $('#settings-back').addEventListener('click', leaveSettings);
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && view === 'settings' && !event.target.closest?.('input, textarea, select')) leaveSettings();
+  // From the search box too, once it's empty.
+  if (event.key === 'Escape' && view === 'settings' && (!event.target.closest?.('input, textarea, select') || event.target.id === 'settings-search')) leaveSettings();
 });
 // ---- Accessibility -------------------------------------------------------------
 function showAccessibility(settings = readAccessibility()) {
@@ -1457,8 +1502,8 @@ document.addEventListener('keydown', event => {
   } else if (event.key === 'Escape' && view === 'help' && !typing) leaveHelp();
 });
 
-// ⌘, (Ctrl+, elsewhere) opens Settings, as in other Mac apps.
-document.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); setView('settings'); } });
+// ⌘, (Ctrl+, elsewhere) opens Settings, ready to search.
+document.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); setView('settings'); $('#settings-search').focus(); $('#settings-search').select(); } });
 
 // Waking the computer for jobs. Turning it on may show the system's admin
 // prompt once (macOS, Linux); the background service applies it within a minute.
@@ -1602,7 +1647,11 @@ $('#job-instructions-form').addEventListener('submit', async event => {
   finally { button.disabled = false; }
 });
 $('#view-settings').addEventListener('change', event => {
-  if (['theme', 'palette'].includes(event.target.name)) savePreferences({ [event.target.name]: event.target.value });
+  if (event.target.name === 'palette' && event.target.value === 'custom') {
+    // The first time, start from the accent in use now.
+    const now = normalizeHex(getComputedStyle(document.documentElement).getPropertyValue('--accent'));
+    savePreferences({ palette: 'custom', customAccent: store.getState().preferences.customAccent || now || '#007aff' });
+  } else if (['theme', 'palette'].includes(event.target.name)) savePreferences({ [event.target.name]: event.target.value });
 });
 $('#auto-resume-setting').addEventListener('change', event => savePreferences({ autoResume: event.target.checked }));
 $('#ask-approvals-setting').addEventListener('change', event => savePreferences({ askApprovals: event.target.checked }));
@@ -1641,15 +1690,17 @@ function drawSetup(label, setup) {
   $('#setup-steps').replaceChildren(...setupSteps(setup.steps));
 }
 /** Numbered steps; a step with a command gets a copyable code line. */
-function setupSteps(steps) {
+/** `showUrls` writes each link's address out under its text, for lists of sources. */
+function setupSteps(steps, { showUrls = false } = {}) {
   return steps.map(step => {
     const item = element('li', '', step.text);
     if (step.url?.startsWith('https://')) {
-      const link = element('button', 'text-button', step.text);
+      const link = element('button', `text-button${showUrls ? ' source-url' : ''}`, showUrls ? step.url : step.text);
       link.type = 'button';
       link.title = step.url;
       link.addEventListener('click', () => void openWebLink(step.url).catch(error => toast(String(error), 'error')));
-      item.replaceChildren(link);
+      if (showUrls) item.append(link);
+      else item.replaceChildren(link);
     }
     if (step.command) {
       const line = element('div', 'setup-command');
@@ -1694,12 +1745,14 @@ function drawAccount() {
   // The plan only: never an email or account name.
   $('#account-identity').textContent = snapshot?.plan ? `Plan: ${snapshot.plan}` : '';
   const origin = snapshot ? [snapshot.detail, snapshot.source === 'provider' ? 'From the provider' : snapshot.source, snapshot.fetchedAt ? `checked ${new Date(snapshot.fetchedAt * 1000).toLocaleString()}` : ''].filter(Boolean).join(' · ') : '';
-  const sections = [...(snapshot?.setup ? [{ title: snapshot.setup.title, summary: snapshot.setup.summary, steps: snapshot.setup.steps }] : []), ...provider.account, ...(origin ? [{ title: 'Where these numbers come from', summary: origin, steps: [] }] : [])];
+  const sections = [...(snapshot?.setup ? [{ title: snapshot.setup.title, summary: snapshot.setup.summary, steps: snapshot.setup.steps }] : []), ...provider.account, ...(origin || provider.usageSources.length ? [{ title: 'Where these numbers come from', summary: origin, steps: provider.usageSources, sources: true }] : []),
+    ...(provider.releases ? [{ ...provider.releases, sources: true }] : [])];
   if (provider.harness && !provider.installed) sections.unshift({ title: 'Not installed', summary: `Noai can\u2019t find the ${provider.label} command on this computer. Install it, then press Check again.`, steps: [] });
   $('#account-sections').replaceChildren(...(sections.length ? sections : [{ title: 'No steps reported', summary: `${provider.label} doesn\u2019t describe its account to Noai.`, steps: [] }]).map(part => {
     const block = element('section', 'account-section');
-    block.append(element('h3', '', part.title), element('p', 'dialog-description', part.summary));
-    if (part.steps?.length) { const list = element('ol', 'setup-steps'); list.append(...setupSteps(part.steps)); block.append(list); }
+    block.append(element('h3', '', part.title));
+    if (part.summary) block.append(element('p', 'dialog-description', part.summary));
+    if (part.steps?.length) { const list = element(part.sources ? 'ul' : 'ol', `setup-steps${part.sources ? ' is-sources' : ''}`); list.append(...setupSteps(part.steps, { showUrls: part.sources })); block.append(list); }
     return block;
   }));
 }
@@ -1764,14 +1817,14 @@ document.addEventListener('keydown', event => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) void persistence.flush().catch(() => {}); });
 
 
-plans = initPlans($('#plans-overview'), { onReset: () => void refreshUsage(), openAccounts: () => setView('accounts'),
-  onHistoryToggle: () => { limitHistoryPanel.configure({ providers: shownLimitPlans() }); limitHistoryKey = ''; void drawLimitHistory(); } });
+plans = initPlans($('#plans-overview'), { onReset: () => void refreshUsage(), openAccounts: () => setView('accounts') });
 // Settings › Automation: recording limit history (on unless turned off here).
 $('#limit-tracking-setting').checked = limitTracking();
 $('#limit-tracking-setting').addEventListener('change', event => {
   setLimitTracking(event.target.checked);
-  limitHistoryPanel.configure({ providers: shownLimitPlans() });
+  limitHistoryPanel.configure({ enabled: limitTracking() });
   plans.render(usage);
+  void drawLimitHistory();
 });
 plans.render(usage);
 
@@ -1934,6 +1987,8 @@ const palette = initPalette({
     { key: 'changelog', title: 'What’s new', run: showChangelog },
     { key: 'check-updates', title: 'Check for updates', run: () => void checkUpdates({ manual: true }) },
     { key: 'tour', title: 'Take the tour', hint: 'A walk through every page, with sample data', run: () => void tour.start() },
+    // Every setting (not each single theme), opened in place.
+    ...settingsSearch.index().filter(entry => !entry.option && entry.crumb !== 'Settings').map((entry, index) => ({ key: `setting-${index}`, title: entry.title, hint: `Settings › ${entry.crumb}`, run: () => { setView('settings'); settingsSearch.reveal(entry); } })),
     ...HELP_SECTIONS.map(section => ({ key: `help-${section.id}`, title: `Help: ${section.title}`, hint: section.subtitle, run: () => { setView('help'); void helpPanel?.open(section.id); } })),
     ...(pluginHost?.commands() || []).filter(command => command.context !== 'chat' || active()).map(command => ({
       key: `plugin-${command.key}`, title: command.title, hint: command.plugin.name,
@@ -1953,7 +2008,7 @@ function chatWindowPayload(conversation) {
     id: conversation.id, title: conversation.title, harness: conversation.harness,
     agent: getHarness(conversation.harness)?.label || conversation.harness, model: conversation.model || '',
     project: conversation.projectPath ? basename(conversation.projectPath) : '',
-    messages: conversation.messages, running: !!run, queued: conversation.queue?.length || 0, resumeId: conversation.resumeId || '', context: conversation.context || null,
+    messages: conversation.messages, projectPath: conversation.projectPath || '', running: !!run, queued: conversation.queue?.length || 0, resumeId: conversation.resumeId || '', context: conversation.context || null,
     // The composer's controls, mirrored: bypass, model, Continue and the queue.
     dangerous: !!conversation.dangerouslyBypassPermissions, bypassLabel: `Dangerously bypass permissions for ${getHarness(conversation.harness)?.label || conversation.harness}`,
     bypassDescription: bypassDescription(conversation.harness, run, !!conversation.dangerouslyBypassPermissions),

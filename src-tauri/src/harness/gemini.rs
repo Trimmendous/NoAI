@@ -212,6 +212,16 @@ impl Harness for Gemini {
         })
     }
 
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        vec![
+            SetupStep::run(
+                "Noai asks Google Cloud Monitoring for your project’s Gemini API quotas, with the Google Cloud CLI’s sign-in.",
+                "https://monitoring.googleapis.com/v3/projects/<your project>/timeSeries",
+            ),
+            SetupStep::link("Compare them on Google AI Studio’s rate limit page.", "https://aistudio.google.com/rate-limit"),
+        ]
+    }
+
     fn account_guide(&self) -> Vec<AccountSection> {
         vec![
             AccountSection::new(

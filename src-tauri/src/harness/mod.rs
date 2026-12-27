@@ -30,7 +30,7 @@ mod vibe;
 
 use crate::adapters::{JobPermissions, RunEvent, RunRequest};
 use crate::local_metrics::FileState;
-use crate::providers::{AccountSection, HarnessModel, ProviderUsageSnapshot};
+use crate::providers::{AccountSection, HarnessModel, ProviderUsageSnapshot, SetupStep};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -257,6 +257,13 @@ pub trait Harness: Send + Sync {
     /// How to check, change, configure and sign out of this agent's account,
     /// shown when the account is clicked. Steps only; Noai never runs them.
     fn account_guide(&self) -> Vec<AccountSection>;
+    /// Where `usage` gets its numbers: the exact command or address Noai asks
+    /// (`SetupStep::run`, shown with Copy) and the provider's own usage page
+    /// (`SetupStep::link`). Only list what the code really uses. Empty: this
+    /// agent reports no usage.
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        Vec::new()
+    }
     /// Latest reset of an exhausted usage window, when the CLI reports one.
     fn exhausted_reset(&self, _now: u64) -> BoxFuture<Option<u64>> {
         Box::pin(async { None })

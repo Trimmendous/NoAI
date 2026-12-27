@@ -51,7 +51,7 @@
 .ui-pill.is-good { color: var(--success); background: color-mix(in srgb, var(--success) 13%, transparent); }
 .ui-pill.is-warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 13%, transparent); }
 .ui-pill.is-bad { color: var(--error); background: color-mix(in srgb, var(--error) 11%, transparent); }
-.ui-pill.is-accent { color: var(--accent); background: var(--accent-soft); }
+.ui-pill.is-accent { color: var(--accent-text); background: var(--accent-soft); }
 .ui-pill.is-muted { color: var(--ink-muted); background: var(--fill); }
 
 .ui-ring { display: block; flex: none; width: 56px; height: 56px; overflow: visible; }
@@ -114,11 +114,11 @@
 .account-more.is-open .account-menu { display: grid; }
 .account-menu-item { padding: 6px 10px; border: 0; border-radius: 7px; color: var(--ink); background: transparent; font-size: 13px; text-align: left; white-space: nowrap; }
 .account-menu-item:hover, .account-menu-item:focus-visible { outline: none; background: var(--fill); }
-.plan-button.text-button { padding: 4px 8px; border: 0; border-radius: var(--radius-pill); color: var(--accent); background: transparent; font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.plan-button.text-button { padding: 4px 8px; border: 0; border-radius: var(--radius-pill); color: var(--accent-text); background: transparent; font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .plan-button.text-button:hover { background: var(--fill); }
 /* Go / Wait / Stop light of an agent's jobs. */
 .gate-controls { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.gate-button.text-button { padding: 4px 8px; border: 0; border-radius: var(--radius-pill); color: var(--accent); background: transparent; font-size: 12px; font-weight: 500; cursor: pointer; }
+.gate-button.text-button { padding: 4px 8px; border: 0; border-radius: var(--radius-pill); color: var(--accent-text); background: transparent; font-size: 12px; font-weight: 500; cursor: pointer; }
 .gate-button.text-button:hover { background: var(--fill); }
 .ui-pill.is-button { border: 0; font: inherit; font-size: 12px; cursor: pointer; }
 .ui-pill.is-button:hover { filter: brightness(.95); }
@@ -186,10 +186,10 @@
 
 /* Dashboard filter menus and remaining ▶ disclosures. */
 .home-view .metrics-controls select.ui-popup { width: auto; min-width: 0; height: 34px; border: 0; background-color: var(--fill); box-shadow: none; }
-.chart-data > summary, .metrics-daily-section > summary, .session-file > summary { display: inline-flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
-.chart-data > summary::-webkit-details-marker, .metrics-daily-section > summary::-webkit-details-marker, .session-file > summary::-webkit-details-marker { display: none; }
-.chart-data > summary::after, .metrics-daily-section > summary::after, .session-file > summary::after { content: ''; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .18s var(--ease); }
-.chart-data[open] > summary::after, .metrics-daily-section[open] > summary::after, .session-file[open] > summary::after { transform: rotate(45deg); }
+.chart-data > summary, .session-file > summary { display: inline-flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
+.chart-data > summary::-webkit-details-marker, .session-file > summary::-webkit-details-marker { display: none; }
+.chart-data > summary::after, .session-file > summary::after { content: ''; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .18s var(--ease); }
+.chart-data[open] > summary::after, .session-file[open] > summary::after { transform: rotate(45deg); }
 .activity-view .ui-row-trailing { padding-top: 2px; font-size: 12px; }
 
 

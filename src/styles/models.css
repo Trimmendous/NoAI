@@ -33,3 +33,12 @@
 .model-centre.has-logo .model-centre-disc { fill: color-mix(in srgb, var(--agent) 12%, var(--surface)); stroke: var(--agent); stroke-width: 3; }
 .model-centre.has-logo .model-centre-label { fill: var(--ink); }
 .model-centre-logo { pointer-events: none; }
+
+/* Models and the agent in the middle open the details card (flocks.css). */
+.model-node, .model-centre { cursor: pointer; outline: none; }
+.model-node:hover .model-node-bg { fill: var(--surface-subtle); stroke: var(--agent); }
+.model-node:is(.is-selected, :focus-visible) .model-node-bg { stroke: var(--agent); stroke-width: 2.5; }
+.model-centre:is(:hover, .is-selected, :focus-visible) .model-centre-halo { fill: color-mix(in srgb, var(--agent) 26%, transparent); }
+.model-graph.has-selection :is(.model-node, .model-link):not(.is-selected) { opacity: .4; }
+.model-graph.has-selection .model-node:is(:hover, :focus-visible) { opacity: 1; }
+.model-link.is-selected { stroke: var(--agent); stroke-opacity: 1; }

@@ -216,6 +216,20 @@ impl Harness for Claude {
         })
     }
 
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        vec![
+            SetupStep::run(
+                "Claude Code reports its limits with every run, and Noai reads them there. When the last report is over 10 minutes old, Noai runs this with a one-line prompt.",
+                "claude --print --output-format stream-json --verbose --model haiku",
+            ),
+            SetupStep::run(
+                "Claude Code gets them with each reply from Anthropic’s API.",
+                "https://api.anthropic.com/v1/messages",
+            ),
+            SetupStep::link("Compare them on your Claude usage page.", "https://claude.ai/settings/usage"),
+        ]
+    }
+
     fn account_guide(&self) -> Vec<AccountSection> {
         vec![
             AccountSection::new(

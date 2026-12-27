@@ -1,4 +1,5 @@
 //! Public release metadata for the installed agent CLIs.
+use crate::providers::{AccountSection, SetupGuide, SetupStep};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,6 +21,10 @@ fn repository(id: &str) -> Option<&'static str> {
         "vibe" => Some("mistralai/mistral-vibe"),
         _ => None,
     }
+}
+
+fn latest_release_url(repo: &str) -> String {
+    format!("https://api.github.com/repos/{repo}/releases/latest")
 }
 
 fn version(raw: &str) -> Option<Version> {
@@ -65,9 +70,7 @@ async fn check(
 ) -> Option<CliRelease> {
     let current = version(&installed.version)?;
     let release: Release = client
-        .get(format!(
-            "https://api.github.com/repos/{repo}/releases/latest"
-        ))
+        .get(latest_release_url(repo))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -204,6 +207,56 @@ async fn installable_version(client: &reqwest::Client, source: &PackageSource) -
     source.read(&body)
 }
 
+/// Where Noai looks for an agent's new versions and release notes, and where
+/// this computer's copy is updated from. Shown in its Account window.
+pub fn release_sources(id: &str, installed: bool) -> AccountSection {
+    let title = "Where new versions and release notes come from";
+    let Some(repo) = repository(id) else {
+        return AccountSection::new(
+            title,
+            "Noai doesn’t check for new versions of this agent.",
+            vec![],
+        );
+    };
+    let mut steps = vec![
+        SetupStep::link(
+            "The latest version number and its release notes.",
+            &latest_release_url(repo),
+        ),
+        SetupStep::link(
+            "Every release, to read in your browser.",
+            &format!("https://github.com/{repo}/releases"),
+        ),
+    ];
+    if let Some(plan) = installed.then(|| update_plan(id)).flatten() {
+        steps.push(match &plan.source {
+            Some(source) => SetupStep::link(
+                &format!(
+                    "Your copy was installed with {}, so an update is only offered once it’s here.",
+                    source.name()
+                ),
+                &source.url(),
+            ),
+            None => SetupStep::run(
+                "Your copy updates itself with its built-in updater.",
+                &format!(
+                    "{} {}",
+                    plan.program
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                    plan.args.join(" ")
+                ),
+            ),
+        });
+    }
+    AccountSection::new(
+        title,
+        "Noai compares your installed version with the agent’s latest release on GitHub.",
+        steps,
+    )
+}
+
 /// The npm packages an agent's CLI ships as, newest name first.
 fn npm_packages(id: &str) -> &'static [&'static str] {
     match id {
@@ -320,8 +373,8 @@ fn update_plan(id: &str) -> Option<UpdatePlan> {
     }
 
     let packages = npm_packages(id);
-    let (root, package) = npm_package_of(&target, packages)
-        .or_else(|| npm_shim_package(&target, packages))?;
+    let (root, package) =
+        npm_package_of(&target, packages).or_else(|| npm_shim_package(&target, packages))?;
     if package == LEGACY_OPENCODE {
         return None;
     }
@@ -358,10 +411,93 @@ fn command(program: &Path, args: &[String]) -> Result<tokio::process::Command, S
     Ok(command)
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum CliUpdateError {
+    Message(String),
+    Guide(SetupGuide),
+}
+
+impl From<String> for CliUpdateError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&str> for CliUpdateError {
+    fn from(message: &str) -> Self {
+        Self::Message(message.into())
+    }
+}
+
+fn permission_guide(plan: &UpdatePlan, output: &str) -> Option<SetupGuide> {
+    let output = output.to_ascii_lowercase();
+    if ![
+        "eacces",
+        "eperm",
+        "permission denied",
+        "access is denied",
+        "not writable",
+    ]
+    .iter()
+    .any(|message| output.contains(message))
+    {
+        return None;
+    }
+
+    let (summary, steps) = match &plan.source {
+        Some(PackageSource::Npm("@anthropic-ai/claude-code")) => (
+            "npm couldn’t write to the Claude Code installation. Anthropic’s native installer can install Claude Code for your user account.",
+            vec![SetupStep::link(
+                "Open Anthropic’s native installation instructions",
+                "https://code.claude.com/docs/en/setup#install-claude-code",
+            )],
+        ),
+        Some(PackageSource::Npm(_)) => (
+            "npm couldn’t write to the CLI’s installation. Set up a user-owned global npm directory or use a Node version manager.",
+            vec![
+                SetupStep::link(
+                    "Open npm’s guide to fixing global install permissions",
+                    "https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally/",
+                ),
+                SetupStep::run(
+                    "After setting up npm for your user account, run this in a terminal.",
+                    &format!("npm {}", plan.args.join(" ")),
+                ),
+            ],
+        ),
+        Some(PackageSource::Formula(_) | PackageSource::Cask(_)) => (
+            "Homebrew couldn’t write to the CLI’s installation. Run Homebrew’s diagnostics in a terminal for instructions specific to this machine.",
+            vec![
+                SetupStep::run("Check the Homebrew installation.", "brew doctor"),
+                SetupStep::run(
+                    "After fixing the reported permissions, retry the update.",
+                    &format!("brew {}", plan.args.join(" ")),
+                ),
+            ],
+        ),
+        None => return None,
+    };
+    Some(SetupGuide {
+        title: "CLI update needs attention".into(),
+        summary: summary.into(),
+        steps,
+    })
+}
+
+fn installed_cli_version(id: &str) -> Option<Version> {
+    let agent = crate::harness::get(id)?;
+    let binary = crate::adapters::find_binary(agent.executable())?;
+    version(&crate::adapters::bounded_version(&binary)?)
+}
+
 static UPDATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tauri::command]
-pub async fn update_installed_cli(app: tauri::AppHandle, id: String) -> Result<String, String> {
+pub async fn update_installed_cli(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<String, CliUpdateError> {
     let _lock = UPDATING
         .try_lock()
         .map_err(|_| "Another CLI update is running.")?;
@@ -392,6 +528,12 @@ pub async fn update_installed_cli(app: tauri::AppHandle, id: String) -> Result<S
             );
         }
     }
+    let before = {
+        let id = id.clone();
+        tokio::task::spawn_blocking(move || installed_cli_version(&id))
+            .await
+            .map_err(|error| error.to_string())?
+    };
     let result = tokio::time::timeout(
         Duration::from_secs(300),
         command(&plan.program, &plan.args)?.output(),
@@ -400,8 +542,14 @@ pub async fn update_installed_cli(app: tauri::AppHandle, id: String) -> Result<S
     .map_err(|_| "The CLI updater timed out.")?
     .map_err(|error| error.to_string())?;
     if !result.status.success() {
-        let failure = String::from_utf8_lossy(&result.stderr);
-        let detail = failure
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        if let Some(guide) =
+            permission_guide(&plan, &stderr).or_else(|| permission_guide(&plan, &stdout))
+        {
+            return Err(CliUpdateError::Guide(guide));
+        }
+        let detail = stderr
             .trim()
             .chars()
             .rev()
@@ -414,20 +562,13 @@ pub async fn update_installed_cli(app: tauri::AppHandle, id: String) -> Result<S
             format!("{} exited with {}.", plan.method, result.status)
         } else {
             detail
-        });
+        }
+        .into());
     }
-    let before = crate::harness::get(&id)
-        .and_then(|agent| crate::adapters::find_binary(agent.executable()))
-        .and_then(|binary| crate::adapters::bounded_version(&binary))
-        .and_then(|raw| version(&raw));
     let method = plan.method;
-    tokio::task::spawn_blocking(move || {
-        let agent = crate::harness::get(&id).ok_or("Agent not found after updating.")?;
-        let binary = crate::adapters::find_binary(agent.executable())
-            .ok_or("CLI not found after updating.")?;
-        let raw = crate::adapters::bounded_version(&binary)
-            .ok_or("Could not verify the installed version.")?;
-        let after = version(&raw).ok_or("Could not verify the installed version.")?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let after = installed_cli_version(&id)
+            .ok_or_else(|| "Could not verify the installed version.".to_owned())?;
         if before.as_ref() == Some(&after) {
             return Err(format!(
                 "{method} has nothing newer than {after} yet. The new release usually reaches it within a few days."
@@ -436,12 +577,65 @@ pub async fn update_installed_cli(app: tauri::AppHandle, id: String) -> Result<S
         Ok(after.to_string())
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())??)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_sources_name_the_addresses_that_are_checked() {
+        let urls = |id| -> Vec<String> {
+            release_sources(id, false)
+                .steps
+                .into_iter()
+                .filter_map(|step| step.url)
+                .collect()
+        };
+        assert_eq!(
+            urls("codex"),
+            [
+                "https://api.github.com/repos/openai/codex/releases/latest",
+                "https://github.com/openai/codex/releases"
+            ]
+        );
+        assert!(urls("grok").is_empty());
+    }
+
+    #[test]
+    fn npm_permission_errors_use_installer_specific_guidance() {
+        let mut plan = UpdatePlan {
+            method: "npm",
+            program: "npm".into(),
+            args: vec![
+                "install".into(),
+                "--global".into(),
+                "@openai/codex@latest".into(),
+            ],
+            npm_package_root: None,
+            source: Some(PackageSource::Npm("@openai/codex")),
+        };
+        let failure = format!(
+            "npm ERR! code EACCES\nnpm ERR! syscall rename\n{}",
+            "additional log output".repeat(50)
+        );
+        let guide = permission_guide(&plan, &failure).unwrap();
+        assert_eq!(
+            guide.steps[1].command.as_deref(),
+            Some("npm install --global @openai/codex@latest")
+        );
+        assert!(permission_guide(&plan, "npm error code ECONNRESET").is_none());
+
+        plan.source = Some(PackageSource::Npm("@anthropic-ai/claude-code"));
+        let guide = permission_guide(&plan, &failure).unwrap();
+        assert!(guide.steps[0]
+            .url
+            .as_deref()
+            .unwrap()
+            .starts_with("https://code.claude.com/"));
+        assert!(guide.steps.iter().all(|step| step.command.is_none()));
+    }
 
     #[test]
     fn reads_cli_versions_and_ignores_build_suffixes_for_ordering() {

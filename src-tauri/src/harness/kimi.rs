@@ -135,6 +135,14 @@ impl Harness for Kimi {
         Box::pin(super::kimi_code::identity())
     }
 
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        if super::kimi_code::home().is_some() {
+            super::kimi_code::usage_sources()
+        } else {
+            vec![]
+        }
+    }
+
     fn account_guide(&self) -> Vec<AccountSection> {
         if super::kimi_code::home().is_some() {
             return vec![

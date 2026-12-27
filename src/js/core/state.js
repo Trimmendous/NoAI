@@ -1,7 +1,8 @@
 export const WORKSPACE_VERSION = 1;
 
 const THEMES = new Set(['system', 'light', 'dark', 'matrix']);
-const PALETTES = new Set(['graphite', 'sage', 'blue', 'purple', 'amber']);
+const PALETTES = new Set(['graphite', 'sage', 'blue', 'purple', 'amber', 'custom']);
+const HEX = /^#[0-9a-f]{6}$/;
 // Version 2 made blue the default. Grey from before then was the old default, not a choice.
 const PALETTE_VERSION = 2;
 const ROLES = new Set(['user', 'assistant', 'system']);
@@ -193,8 +194,10 @@ export function normalizeWorkspace(raw) {
     projectPath: nullableText(input.projectPath),
     preferences: {
       theme: THEMES.has(preferences.theme) || /^plugin:[a-z0-9-]{1,40}:[a-z0-9-]{1,40}$/.test(preferences.theme || '') ? preferences.theme : initial.preferences.theme,
-      palette: PALETTES.has(preferences.palette) && !(preferences.palette === 'graphite' && preferences.paletteVersion !== PALETTE_VERSION) ? preferences.palette : initial.preferences.palette,
+      palette: PALETTES.has(preferences.palette) && (preferences.palette !== 'custom' || HEX.test(preferences.customAccent)) && !(preferences.palette === 'graphite' && preferences.paletteVersion !== PALETTE_VERSION) ? preferences.palette : initial.preferences.palette,
       paletteVersion: PALETTE_VERSION,
+      // Your own accent colour, kept while a ready-made one is in use.
+      ...(HEX.test(preferences.customAccent) ? { customAccent: preferences.customAccent } : {}),
       autoResume: preferences.autoResume !== false,
       backgroundMode: preferences.backgroundMode !== false,
       manualPlans: Object.fromEntries(Object.entries(object(preferences.manualPlans)).filter(([key, value]) => /^[a-z]+$/.test(key) && typeof value === 'string').map(([key, value]) => [key, value.slice(0, 80)])),

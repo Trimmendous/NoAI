@@ -95,6 +95,10 @@ pub struct HarnessStatus {
     pub local: bool,
     /// Steps to check, change, configure or sign out of the account.
     pub account: Vec<crate::providers::AccountSection>,
+    /// The commands and addresses its usage numbers come from.
+    pub usage_sources: Vec<crate::providers::SetupStep>,
+    /// Where its new versions and release notes come from.
+    pub releases: crate::providers::AccountSection,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -188,6 +192,8 @@ pub fn status() -> RuntimeStatus {
                 approvals: harness.approvals(),
                 local: harness.uses_local_server(),
                 account: harness.account_guide(),
+                usage_sources: harness.usage_sources(),
+                releases: crate::harness::releases::release_sources(harness.id(), path.is_some()),
                 version,
                 path: path.map(|path| path.to_string_lossy().into_owned()),
                 detail: None,

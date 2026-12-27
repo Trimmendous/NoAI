@@ -8,7 +8,7 @@ export const TOUR_STEPS = [
   { id: 'welcome', title: 'Welcome to Noai', body: 'A one-minute tour of every page. It uses sample data, so nothing of yours is shown or changed. Use Next (or →), jump with the dots, or skip whenever you like.' },
   { id: 'sidebar', view: 'home', target: '.primary-nav', fallback: '.mobile-menu', title: 'Everything is in the sidebar', body: 'Overview, Work and Setup. Click a page to open it; ⌘\\ hides the sidebar, and on a small window ☰ opens it.' },
   { id: 'dashboard', view: 'home', target: '#metrics-totals', title: 'Your Dashboard', body: 'Tokens, cost, sessions and jobs across every agent, at a glance. Pick the time frame and agent at the top.' },
-  { id: 'dashboard-scroll', view: 'home', target: '.metrics-figure', scroll: true, title: 'Scroll for more', body: 'Below are the usage charts, calls and errors, tool activity and daily totals.' },
+  { id: 'dashboard-scroll', view: 'home', target: '.metrics-figure', scroll: true, title: 'Scroll for more', body: 'Below are the usage charts, calls and errors, and tool activity.' },
   { id: 'chat', view: 'chat', target: '#composer-form', title: 'Chat with any agent', body: 'Type what you want done and press Enter. The agent works in your project and you see every step.' },
   { id: 'chat-pickers', view: 'chat', target: '.composer-selects', title: 'Choose where and who', body: 'Pick the project folder, the agent and its model here. Without a folder, Noai makes a fresh one.' },
   { id: 'jobs', view: 'jobs', target: '#scheduled-new-job', title: 'Jobs run on a schedule', body: 'New job sets up work that runs later or every day, even while Noai is closed.' },

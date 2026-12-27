@@ -45,6 +45,105 @@ pub fn kill_process_tree(pid: u32) {
     }
 }
 
+pub const TERMINAL_SUPPORTED: bool = true;
+
+/// Starts `command` in a terminal of its own (a pty), so programs can ask for a
+/// password or a yes/no. Returns the child, leader of its own process group,
+/// and our end of the terminal: read it for output, write it to type.
+pub fn spawn_in_terminal(mut command: Command) -> std::io::Result<(std::process::Child, File)> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let (mut ours, mut theirs) = (0, 0);
+    let mut size = libc::winsize {
+        ws_row: 30,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: openpty fills two descriptors we then own; a null name and
+    // termios ask for the defaults.
+    let (ours, theirs) = unsafe {
+        if libc::openpty(
+            &mut ours,
+            &mut theirs,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::from_mut(&mut size),
+        ) != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        (File::from_raw_fd(ours), File::from_raw_fd(theirs))
+    };
+    for file in [&ours, &theirs] {
+        // SAFETY: both descriptors are open; other children must not get them.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    command
+        .stdin(theirs.try_clone()?)
+        .stdout(theirs.try_clone()?)
+        .stderr(theirs);
+    // SAFETY: only setsid and ioctl run between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok((command.spawn()?, ours))
+}
+
+/// Waits up to `wait` for output. `None` when there was none, `Some(0)` once
+/// the terminal is closed.
+pub fn read_terminal(
+    terminal: &File,
+    buffer: &mut [u8],
+    wait: Duration,
+) -> std::io::Result<Option<usize>> {
+    use std::os::fd::AsRawFd;
+    let mut poll = libc::pollfd {
+        fd: terminal.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd.
+    match unsafe { libc::poll(&mut poll, 1, wait.as_millis() as libc::c_int) } {
+        0 => return Ok(None),
+        n if n < 0 => {
+            let error = std::io::Error::last_os_error();
+            return if error.kind() == std::io::ErrorKind::Interrupted {
+                Ok(None)
+            } else {
+                Err(error)
+            };
+        }
+        _ => {}
+    }
+    let mut reader = terminal;
+    match reader.read(buffer) {
+        Ok(count) => Ok(Some(count)),
+        // Linux reports a terminal nobody has open any more as EIO.
+        Err(error) if error.raw_os_error() == Some(libc::EIO) => Ok(Some(0)),
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether what is typed stays invisible right now, as at a password prompt.
+pub fn terminal_hides_input(terminal: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: tcgetattr only fills the zeroed struct.
+    unsafe {
+        let mut mode: libc::termios = std::mem::zeroed();
+        libc::tcgetattr(terminal.as_raw_fd(), &mut mode) == 0
+            && mode.c_lflag & libc::ECHO == 0
+            && mode.c_lflag & libc::ICANON != 0
+    }
+}
+
 /// Deletes these paths a few seconds after Noai quits, from a process of its
 /// own, to catch anything written while the app closed. Callers pass only
 /// paths they have checked are Noai's.

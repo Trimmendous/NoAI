@@ -1,6 +1,6 @@
 /* One card style for the whole app: white, rounded, a hairline instead of a
    border, and no heavy shadow. Toolbars sit directly on the backdrop. */
-.metrics-insights, .metrics-tools-section, .metrics-daily-section, .session-stats,
+.metrics-insights, .metrics-tools-section, .session-stats,
 .job-overview, .job-technical, #session-transcript, .job-conversation-stream,
 .metrics-stat, .metrics-figure, .scheduled-card, .scheduled-form, .sessions-table-wrap,
 .account-card, .digest-output, .job-prompt, .job-guide,
@@ -10,7 +10,7 @@
   background: var(--surface);
   box-shadow: var(--card-shadow);
 }
-.metrics-insights, .metrics-tools-section, .metrics-daily-section, .job-overview,
+.metrics-insights, .metrics-tools-section, .job-overview,
 .job-technical, #session-transcript, .job-conversation-stream { padding: 22px; }
 
 /* Toolbars and filters: no box, just controls in a row. */
@@ -40,7 +40,7 @@
 .job-guide pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px 14px; background: var(--surface-subtle); border-radius: var(--radius-sm); font-family: var(--font-mono); }
 .job-guide code { overflow-wrap: anywhere; }
 @media (max-width: 720px) {
-  .metrics-insights, .metrics-tools-section, .metrics-daily-section, .session-stats,
+  .metrics-insights, .metrics-tools-section, .session-stats,
   .job-overview, .job-technical, #session-transcript, .job-conversation-stream { padding: 16px; border-radius: var(--radius-md); }
   .insight-card + .insight-card { border-left: 0; border-top: 1px solid var(--line); padding: 18px 0 0; }
   #scheduled-list { gap: 20px; }

@@ -1,5 +1,6 @@
 mod adapters;
 mod admission;
+mod chat_commands;
 mod chat_windows;
 mod control;
 mod custom_limits;
@@ -140,6 +141,10 @@ pub fn run() {
             runtime::install_bundled_plugin,
             runtime::delete_plugin,
             runtime::open_plugins_folder,
+            chat_commands::can_run_chat_commands,
+            chat_commands::run_chat_command,
+            chat_commands::type_into_chat_command,
+            chat_commands::stop_chat_command,
             chat_windows::open_chat_window,
             chat_windows::focus_chat_window,
             chat_windows::close_chat_window,

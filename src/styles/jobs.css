@@ -51,7 +51,7 @@
 .job-row-flag { color: var(--error); font-size: 11px; font-weight: 600; }
 .job-row-chevron { width: 14px; height: 14px; fill: none; color: var(--line-strong); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .job-list-empty p { margin: 0; padding: 26px 20px; color: var(--ink-muted); font-size: 13px; text-align: center; }
-.job-show-more { display: block; margin: 12px auto 0; padding: 6px 14px; border: 0; border-radius: var(--radius-pill); color: var(--accent); background: transparent; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.job-show-more { display: block; margin: 12px auto 0; padding: 6px 14px; border: 0; border-radius: var(--radius-pill); color: var(--accent-text); background: transparent; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .job-show-more:hover { background: var(--fill); }
 
 /* Icon tiles and status pills. */
@@ -205,8 +205,37 @@
 
 
 /* A job with a result you haven't opened yet. */
-.job-unseen-dot { display: inline-block; width: 8px; height: 8px; margin-inline-end: 7px; border-radius: var(--radius-pill); background: var(--accent); vertical-align: 1px; }
-.job-mark-seen { margin-inline-start: auto; }
+.job-unseen-dot { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: var(--radius-pill); background: var(--accent); }
+
+/* New results: jobs with something unread, from every tab. */
+.job-inbox { margin-bottom: 18px; overflow: hidden; border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--card-shadow); }
+.job-inbox[hidden] { display: none; }
+.job-inbox-head { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 16px; }
+.job-inbox-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.job-inbox-count { min-width: 20px; padding: 1px 6px; border-radius: var(--radius-pill); color: var(--accent-text); background: var(--accent-soft); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
+.job-inbox-clear { margin-inline-start: auto; }
+.job-inbox.is-cleared h3 { color: var(--ink-soft); font-size: 13px; font-weight: 500; }
+.job-inbox-list { margin: 0; padding: 0; list-style: none; }
+.job-inbox-item { display: flex; align-items: center; border-top: 1px solid var(--line); }
+.job-inbox-item:hover { background: var(--fill); }
+.job-inbox-open { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 54px; padding: 8px 4px 8px 16px; border: 0; color: var(--ink); background: none; font: inherit; text-align: left; cursor: pointer; }
+.job-inbox-open:focus-visible, .job-inbox-read:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.job-inbox-copy { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.job-inbox-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-inbox-copy strong { font-size: 14px; font-weight: 600; }
+.job-inbox-line { color: var(--ink-muted); font-size: 12.5px; }
+.job-inbox-end { display: flex; flex: none; align-items: center; gap: 10px; }
+.job-inbox-end time { color: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.job-inbox-read { display: grid; flex: none; place-items: center; width: 32px; height: 32px; margin: 0 10px 0 4px; border: 0; border-radius: 50%; color: var(--ink-muted); background: none; cursor: pointer; }
+.job-inbox-read:hover { color: var(--accent-text); background: var(--accent-soft); }
+.job-inbox-read svg { width: 16px; height: 16px; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.job-inbox-more { display: block; width: 100%; min-height: 40px; border-top: 1px solid var(--line); }
+/* The same jobs in the table below. */
+.job-table-row.is-unread > td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.job-table-row.is-unread > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.job-table-row.is-unread .job-row-title { font-weight: 700; }
+.job-new-pill { display: inline-block; margin-inline-start: 4px; padding: 1px 7px; border-radius: var(--radius-pill); color: var(--accent-text); background: var(--accent-soft); font-size: 11px; font-weight: 600; vertical-align: 1px; }
+@media (max-width: 620px) { .job-inbox-end { flex-direction: column; align-items: flex-end; gap: 3px; } }
 
 #job-content .run-insight-row :is(.ui-row-title, .ui-row-subtitle) {
   white-space: normal;

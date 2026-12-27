@@ -11,7 +11,7 @@ export function isNative() {
 // The tour swaps in sample data: reads it answers come from it, changes are refused,
 // anything else (agents, models, settings) still reaches the app.
 let demo = null;
-const DEMO_CHANGES = /^(create_|edit_|cancel_|retry_|pause_|resume_scheduled|delete_|set_digest|run_digest_now|start_run|set_scheduled_task_auto_resume)/;
+const DEMO_CHANGES = /^(create_|edit_|cancel_|retry_|pause_|resume_scheduled|delete_|set_digest|run_digest_now|start_run|run_chat_command|set_scheduled_task_auto_resume)/;
 /** Answers reads from `handler(command, args)` (return undefined to pass through); null turns it off. */
 export function setDemoBridge(handler) { demo = typeof handler === 'function' ? handler : null; }
 export function demoActive() { return !!demo; }
@@ -164,6 +164,12 @@ export async function listenChatWindows(onAction, onClosed) {
   await tauri().event.listen('noai:chat-window-action', event => onAction(event.payload || {}));
   await tauri().event.listen('noai:chat-window-closed', event => onClosed(String(event.payload || '')));
 }
+/** Commands run from a chat's code blocks: whether this system can, and the running ones' output. */
+export async function canRunCommands() { return isNative() ? invoke('can_run_chat_commands') : false; }
+export async function runCommand({ id, script, shell, folder }) { return invoke('run_chat_command', { id, script, shell, folder }); }
+export async function typeIntoCommand(id, text) { return invoke('type_into_chat_command', { id, text }); }
+export async function stopCommand(id) { return invoke('stop_chat_command', { id }); }
+export async function listenCommands(callback) { return tauri().event.listen('noai:chat-command', event => callback(event.payload)); }
 export async function sendToChatWindow(conversationId, chat) { if (isNative()) return tauri().event.emitTo(`chat-${conversationId}`, 'noai:chat-window-sync', { id: conversationId, chat }); }
 export async function listPlugins() { return live('list_plugins') ? invoke('list_plugins') : []; }
 export async function setPluginEnabled(id, enabled) { return invoke('set_plugin_enabled', { id, enabled }); }

@@ -848,7 +848,8 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const latest = completedRun || stats.runs.find(run => run.runId === task.lastRunId) || stats.runs.at(-1);
     const status = completedRun || task.status === 'running' && latest ? runStatus(latest) : task.status;
     const finished = !!completedRun || task.status === 'cancelled' || !task.intervalSeconds && ['completed', 'failed'].includes(task.status);
-    const row = element('tr', `job-table-row is-${status}`);
+    const unread = seen?.isUnseen(task) && (!completedRun || completedRun.runId === task.lastRunId);
+    const row = element('tr', `job-table-row is-${status}${unread ? ' is-unread' : ''}`);
     row.addEventListener('click', event => { if (!event.target.closest('.job-table-actions button, .job-row-open')) openJob(task); });
     const open = element('button', 'job-row-open');
     open.type = 'button';
@@ -860,10 +861,10 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const runCount = filter === 'completed' && task.intervalSeconds && runCache.has(task.id)
       ? `${count} ${count === 1 ? 'run' : 'runs'}` : '';
     const title = element('span', 'job-row-title', task.title);
-    if (seen?.isUnseen(task) && (!completedRun || completedRun.runId === task.lastRunId)) {
-      const dot = element('span', 'job-unseen-dot');
-      dot.title = 'New result since you last opened this job';
-      title.prepend(dot, element('span', 'sr-only', 'New result: '));
+    if (unread) {
+      const flag = element('span', 'job-new-pill', 'New');
+      flag.title = 'New result since you last opened this job';
+      title.append(' ', flag);
     }
     copy.append(title, element('span', 'job-row-subtitle', [runCount, task.status === 'cancelled' && completedRun ? 'Cancelled' : '', formatScheduledInterval(task.intervalSeconds), agent, where].filter(Boolean).join(' · ')));
     open.append(jobTile(finished ? 'done' : task.intervalSeconds ? 'repeat' : 'clock', status), copy);
@@ -944,10 +945,92 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     return [task.title, task.prompt, task.projectPath, getHarness(task.harness)?.label, task.model].some(text => String(text || '').toLowerCase().includes(query));
   }
 
+  // New results: every job with something you haven't read, whichever tab it's
+  // under, newest first. Opening one reads it; so do its tick and Mark all as read.
+  const INBOX_SIZE = 5;
+  let inboxOpen = false, undoRead = null, undoTimer = null;
+  function readChanged() { renderedSignature = ''; renderList(); onTasks(tasks); }
+  function latestRun(task) { return (runCache.get(task.id) || []).find(run => run.runId === task.lastRunId) || null; }
+  /** The last thing the run said, as one plain line. */
+  function resultLine(task, run) {
+    const said = [...(run?.events || [])].reverse().find(event => ['text', 'error'].includes(event.type) && event.text?.trim())?.text || run?.result || task.lastResult;
+    if (typeof said !== 'string') return '';
+    const lines = said.split('\n').filter(line => line.trim());
+    // A heading ("Summary") says less than the line under it.
+    const line = lines.find(item => !/^\s*#/.test(item)) || lines[0] || '';
+    return line.replace(/^[\s#>*-]+|[*`]+/g, '').trim().slice(0, 200);
+  }
+  function markAllRead(unread) {
+    const ids = unread.map(task => task.id);
+    if (!seen.markAll(unread)) return;
+    undoRead = ids;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => { undoRead = null; readChanged(); }, 8000);
+    readChanged();
+    $('#job-inbox-undo')?.focus({ preventScroll: true });
+  }
+  function renderInbox() {
+    const box = $('#job-inbox');
+    const finished = task => latestRun(task)?.finishedAt || latestRun(task)?.startedAt || 0;
+    const unread = seen ? seen.unseen(tasks).sort((a, b) => finished(b) - finished(a)) : [];
+    // Something new since: the undo no longer describes what's on screen.
+    if (unread.length) { undoRead = null; clearTimeout(undoTimer); }
+    box.hidden = !unread.length && !undoRead;
+    box.classList.toggle('is-cleared', !unread.length);
+    if (box.hidden) { box.replaceChildren(); inboxOpen = false; return; }
+    const head = element('div', 'job-inbox-head');
+    const title = element('h3', '', unread.length ? 'New results' : `Marked ${undoRead.length} as read`);
+    title.id = 'job-inbox-title';
+    head.append(title);
+    if (!unread.length) {
+      const undo = button('Undo', () => { const ids = undoRead; undoRead = null; clearTimeout(undoTimer); seen.markUnseen(ids); readChanged(); }, 'text-button');
+      undo.id = 'job-inbox-undo';
+      head.append(undo);
+      box.replaceChildren(head);
+      return;
+    }
+    head.append(element('span', 'job-inbox-count', String(unread.length)), button('Mark all as read', () => markAllRead(unread), 'text-button job-inbox-clear'));
+    const list = element('ul', 'job-inbox-list');
+    for (const task of inboxOpen ? unread : unread.slice(0, INBOX_SIZE)) {
+      const run = latestRun(task);
+      const status = run ? runStatus(run) : task.status === 'scheduled' ? 'completed' : task.status;
+      const item = element('li', `job-inbox-item is-${status}`);
+      const open = element('button', 'job-inbox-open');
+      open.type = 'button';
+      open.addEventListener('click', () => openJob(task));
+      const copy = element('span', 'job-inbox-copy');
+      copy.append(element('strong', '', task.title));
+      const line = resultLine(task, run);
+      if (line) copy.append(element('span', 'job-inbox-line', line));
+      const end = element('span', 'job-inbox-end');
+      end.append(badge(status));
+      if (finished(task)) end.append(element('time', '', formatShortTime(finished(task))));
+      open.append(element('span', 'job-unseen-dot'), copy, end);
+      const read = element('button', 'job-inbox-read');
+      read.type = 'button';
+      read.title = 'Mark as read';
+      read.setAttribute('aria-label', `Mark ${task.title} as read`);
+      read.append(uiIcon('done'));
+      read.addEventListener('click', () => {
+        const at = [...list.children].indexOf(item);
+        if (!seen.markSeen(task)) return;
+        readChanged();
+        // The keyboard stays in the list, on the next one.
+        const rest = document.querySelectorAll('#job-inbox .job-inbox-read');
+        rest[Math.min(at, rest.length - 1)]?.focus({ preventScroll: true });
+      });
+      item.append(open, read);
+      list.append(item);
+    }
+    box.replaceChildren(head, list);
+    if (unread.length > INBOX_SIZE) box.append(button(inboxOpen ? 'Show fewer' : `Show all ${unread.length}`, () => { inboxOpen = !inboxOpen; renderInbox(); }, 'text-button job-inbox-more'));
+  }
+
   function renderList() {
     const signature = JSON.stringify([new Date().toDateString(), tasks, filter, query, page, sort, [...runCache], [...runErrors], seen?.version()]);
     if (signature === renderedSignature) return;
     renderedSignature = signature;
+    renderInbox();
     const lists = filtered();
     $('#job-search-wrap').hidden = !tasks.length;
     $('#job-tools').hidden = !tasks.length;
@@ -980,17 +1063,6 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const sortSelect = $('#job-sort');
     sortSelect.replaceChildren(...Object.entries(SORTS).map(([id, item]) => new Option(filter === 'completed' && item.completedLabel ? item.completedLabel : item.label, id)));
     sortSelect.value = sort;
-    // "Mark all as seen" beside the sort, only while some jobs have new results.
-    const unseenCount = seen ? seen.unseen(tasks).length : 0;
-    let markAll = $('#job-mark-seen');
-    if (!markAll) {
-      markAll = element('button', 'text-button job-mark-seen', '');
-      markAll.id = 'job-mark-seen'; markAll.type = 'button';
-      markAll.addEventListener('click', () => { if (seen?.markAll(tasks)) { renderedSignature = ''; renderList(); onTasks(tasks); } });
-      $('#job-tools').append(markAll);
-    }
-    markAll.hidden = !unseenCount;
-    markAll.textContent = `Mark ${unseenCount} as seen`;
     if (shown.length) {
       const wrap = element('div', 'job-table-wrap');
       const table = element('table', 'job-table');

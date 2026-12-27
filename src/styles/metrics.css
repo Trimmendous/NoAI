@@ -6,19 +6,17 @@
 .metrics-stat { display: grid; align-content: start; min-width: 0; }
 .metrics-stat-value { overflow-wrap: anywhere; }
 .metrics-stat small { color: var(--ink-muted); font-size: 11px; }
-.metrics-figure h3, .metrics-tools-section h3, .metrics-daily-section h3 { margin: 0 0 12px; font-size: 17px; font-weight: 600; }
+.metrics-figure h3, .metrics-tools-section h3 { margin: 0 0 12px; font-size: 17px; font-weight: 600; }
 .metrics-chart { display: block; width: 100%; height: auto; min-height: 160px; overflow: visible; }
 .chart-grid { stroke: var(--line); stroke-width: 1; }
 .chart-label { fill: var(--ink-muted); stroke: none; font-size: 12px; }
-.chart-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
-.chart-point { fill: var(--accent); stroke: var(--surface); stroke-width: 1.5; }
+.chart-line { fill: none; stroke: var(--accent-text); stroke-width: 2.5; stroke-linejoin: round; }
+.chart-point { fill: var(--accent-text); stroke: var(--surface); stroke-width: 1.5; }
 .chart-point:focus, .chart-point:hover { stroke: var(--focus); stroke-width: 4; outline: none; }
 .metrics-figure figcaption, .metrics-status { color: var(--ink-muted); font-size: 11px; line-height: 1.5; }
 .metrics-status { margin: 12px 0; }
 .metrics-empty { color: var(--ink-muted); font-size: 12px; padding: 18px 0; }
 .metrics-tools-section { margin: 22px 0; }
-.metrics-daily-section { margin: 22px 0; }
-.metrics-daily-note { color: var(--ink-muted); font-size: 11px; line-height: 1.5; margin: 8px 0 0; }
 .metrics-tools { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 24px; }
 .metrics-tool { min-width: 0; }
 .metrics-tool-label { display: flex; gap: 12px; justify-content: space-between; font-size: 12px; color: var(--ink-soft); overflow-wrap: anywhere; }

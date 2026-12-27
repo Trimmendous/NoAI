@@ -2,6 +2,7 @@ import { element } from './dom.js';
 import { getHarness } from '../core/catalog.js';
 import { normalizeMetrics } from '../core/metrics.js';
 import { agentColor, agentLogo, filterTiles, group, pill, row } from './ui.js';
+import { describeModel, placeModelCard } from './model-card.js';
 import { renderFlocks } from './model-flocks.js';
 import { renderSolar } from './model-solar.js';
 import { byVendor, hostVendor } from '../core/model-vendor.js';
@@ -17,6 +18,7 @@ const LAST_LISTED = 'noai.lastListedModels';
 const $ = selector => document.querySelector(selector);
 const NS = 'http://www.w3.org/2000/svg';
 const MONTH = 30 * 86400;
+const AGENT = Symbol('agent');
 const compact = value => Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 
 function svg(tag, attrs = {}, text) {
@@ -36,12 +38,68 @@ export function layoutNodes(count, { cx, cy, rx, ry }) {
   });
 }
 
-function renderGraph(agent, models, usage) {
+/**
+ * The graph and its details card. Selecting a model, or the agent in the
+ * middle, opens the same card as the Flocks view. `selection` is the selected
+ * model's ID, AGENT for the agent or null; `onSelect` hears every change, so a
+ * refresh can redraw the graph with the card still open.
+ */
+function renderGraph(agent, models, usage, { selection = null, onSelect = () => {}, onChat = null } = {}) {
   const width = 760, height = models.length > 10 ? 460 : 400, cx = width / 2, cy = height / 2;
   const color = agentColor(agent.id);
   const max = Math.max(1, ...models.map(model => usage.get(model.id) || 0));
-  const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'model-graph', role: 'img', 'aria-label': `${agent.label} can use ${models.length} model${models.length === 1 ? '' : 's'}: ${models.map(model => model.label).join(', ')}` });
+  const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'model-graph', role: 'group', 'aria-label': `${agent.label} can use ${models.length} model${models.length === 1 ? '' : 's'}. Select one for details.` });
   root.style.setProperty('--agent', color);
+  const stage = element('div', 'flock-stage');
+  const details = element('div', 'flock-details');
+  details.hidden = true;
+  details.setAttribute('role', 'dialog');
+  details.setAttribute('aria-label', 'Model details');
+  details.style.setProperty('--agent', color);
+  const picks = new Map(); // model ID (or AGENT) → { node, link }
+  let selected = null;
+
+  function select(id, { focus = false } = {}) {
+    const pick = picks.get(id);
+    if (!pick) return;
+    clear(false);
+    selected = id;
+    root.classList.add('has-selection');
+    for (const node of [pick.node, pick.link]) node?.classList.add('is-selected');
+    pick.node.setAttribute('aria-expanded', 'true');
+    details.replaceChildren(...describeModel({
+      agent, models: models.map(model => ({ ...model, used: usage.get(model.id) || 0 })), leader: id === AGENT,
+      model: id === AGENT ? null : { ...models.find(model => model.id === id), used: usage.get(id) || 0 },
+    }, { onClose: close, onChat, onPick: model => select(model.id, { focus: true }) }));
+    details.hidden = false;
+    placeModelCard(stage, details, pick.node);
+    if (focus) pick.node.focus({ preventScroll: true });
+    onSelect(id);
+  }
+  function clear(notify = true) {
+    if (selected === null) return;
+    const { node, link } = picks.get(selected);
+    for (const item of [node, link]) item?.classList.remove('is-selected');
+    node.setAttribute('aria-expanded', 'false');
+    root.classList.remove('has-selection');
+    selected = null;
+    details.hidden = true;
+    details.replaceChildren();
+    if (notify) onSelect(null);
+  }
+  /** Closes the card and hands the keyboard back to what opened it. */
+  function close() {
+    const node = picks.get(selected)?.node;
+    clear();
+    node?.focus({ preventScroll: true });
+  }
+  function selectable(node, id, label, link = null) {
+    for (const [key, value] of Object.entries({ tabindex: 0, role: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': label })) node.setAttribute(key, value);
+    picks.set(id, { node, link });
+    const toggle = event => { event.stopPropagation(); if (selected === id) clear(); else select(id); };
+    node.addEventListener('click', toggle);
+    node.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(event); } });
+  }
   const links = svg('g', { class: 'model-links' }), nodes = svg('g', { class: 'model-nodes' });
   const points = layoutNodes(models.length, { cx, cy, rx: width / 2 - 100, ry: height / 2 - 40 });
   models.forEach((model, index) => {
@@ -49,7 +107,8 @@ function renderGraph(agent, models, usage) {
     const used = usage.get(model.id) || 0;
     // A gentle curve, bowed away from the centre line.
     const mx = (cx + x) / 2 + (y - cy) * .12, my = (cy + y) / 2 - (x - cx) * .12;
-    links.append(svg('path', { d: `M${cx},${cy} Q${mx},${my} ${x},${y}`, class: `model-link${used ? ' is-used' : ''}`, 'stroke-width': used ? 1.5 + 3 * Math.sqrt(used / max) : 1.25 }));
+    const link = svg('path', { d: `M${cx},${cy} Q${mx},${my} ${x},${y}`, class: `model-link${used ? ' is-used' : ''}`, 'stroke-width': used ? 1.5 + 3 * Math.sqrt(used / max) : 1.25 });
+    links.append(link);
     const label = model.label || model.id;
     const shown = label.length > 26 ? `${label.slice(0, 25)}…` : label, usageText = used ? compact(used) : '';
     const w = Math.max(84, shown.length * 7.4 + 38 + (used ? usageText.length * 6.8 + 10 : 0)), h = 32;
@@ -59,12 +118,14 @@ function renderGraph(agent, models, usage) {
     node.append(svg('circle', { cx: 15, cy: h / 2, r: 4.5, class: 'model-node-dot' }));
     node.append(svg('text', { x: 26, y: h / 2, class: 'model-node-label' }, shown));
     if (used) node.append(svg('text', { x: w - 13, y: h / 2, class: 'model-node-usage', 'text-anchor': 'end' }, usageText));
+    selectable(node, model.id, `${label}${used ? `, ${compact(used)} tokens in 30 days` : ', not used lately'}`, link);
     nodes.append(node);
   });
   const centre = svg('g', { class: 'model-centre' });
   centre.append(svg('circle', { cx, cy, r: 58, class: 'model-centre-halo' }), svg('circle', { cx, cy, r: 44, class: 'model-centre-disc' }));
   centre.append(svg('text', { x: cx, y: cy - 3, class: 'model-centre-letter' }, agent.label.slice(0, 1).toUpperCase()));
   centre.append(svg('text', { x: cx, y: cy + 19, class: 'model-centre-label' }, agent.label));
+  selectable(centre, AGENT, `${agent.label}, ${models.length} model${models.length === 1 ? '' : 's'}`);
   root.append(links, nodes, centre);
   // With a logo file, the centre shows the logo on a white disc instead of the letter.
   void agentLogo(agent.id).then(logo => {
@@ -73,13 +134,17 @@ function renderGraph(agent, models, usage) {
     centre.querySelector('.model-centre-letter')?.remove();
     centre.append(svg('image', { href: logo.url, x: cx - 20, y: cy - 30, width: 40, height: 40, class: `model-centre-logo${logo.mono ? ' is-mono' : ''}` }));
   });
-  return root;
+  stage.append(root, details);
+  root.addEventListener('click', () => clear());
+  stage.addEventListener('keydown', event => { if (event.key === 'Escape' && selected !== null) { event.stopPropagation(); close(); } });
+  return { stage, select, restore: () => { if (selection !== null) select(selection); } };
 }
 
 export function initModels({ getRuntime, getModels, getCustomModels, fetchMetrics, native, onChat = null }) {
   const view = $('#models-content');
   const cache = new Map();
   let usage = new Map(), seen = new Map(), selected = '', loading = null;
+  let picked = null; // the graph's open card, kept across refreshes
   let mode = 'flocks';
   try { const saved = localStorage.getItem('noai.modelsView'); if (['graph', 'solar'].includes(saved)) mode = saved; } catch { /* storage unavailable */ }
 
@@ -213,7 +278,7 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
       view.replaceChildren(fragment);
       return;
     }
-    fragment.append(filterTiles(agents.map(agent => ({ id: agent.id, label: getHarness(agent.id)?.label || agent.label || agent.id, count: modelsFor(agent.id).length, icon: (agent.label || agent.id).slice(0, 1).toUpperCase(), color: agentColor(agent.id), agent: agent.id })), selected, id => { selected = id; render(); }, 'models-agents'));
+    fragment.append(filterTiles(agents.map(agent => ({ id: agent.id, label: getHarness(agent.id)?.label || agent.label || agent.id, count: modelsFor(agent.id).length, icon: (agent.label || agent.id).slice(0, 1).toUpperCase(), color: agentColor(agent.id), agent: agent.id })), selected, id => { selected = id; picked = null; render(); }, 'models-agents'));
 
     const agent = agents.find(item => item.id === selected);
     const label = getHarness(agent.id)?.label || agent.label || agent.id;
@@ -221,7 +286,8 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
     const usageFor = new Map(models.map(model => [model.id, usage.get(`${agent.id}:${model.id}`) || 0]));
     const card = element('figure', 'model-graph-card');
     card.style.setProperty('--agent', agentColor(agent.id));
-    if (models.length) card.append(renderGraph({ id: agent.id, label }, models, usageFor));
+    const graph = models.length ? renderGraph({ id: agent.id, label, version: agent.version || '', path: agent.path || '' }, models, usageFor, { selection: picked, onSelect: id => { picked = id; }, onChat }) : null;
+    if (graph) card.append(graph.stage);
     else card.append(element('p', 'ui-list-empty', loading ? 'Looking for models…' : `${label} didn’t list any models, none are set in its settings, and none appear in your history yet. You can still type a model ID when starting a chat or job.`));
     const caption = element('figcaption', 'model-graph-caption');
     caption.append(element('span', 'model-key is-used', 'Used in the last 30 days'), element('span', 'model-key', 'Available'), element('span', 'model-key is-custom', 'From your settings or history'));
@@ -235,6 +301,10 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
         title: model.label || model.id,
         subtitle: [model.label && model.label !== model.id ? model.id : '', from].filter(Boolean).join(' · '),
         trailing: [used ? `${compact(used)} tokens · 30 days` : pill('Not used lately')],
+        onClick: () => {
+          card.scrollIntoView({ block: 'nearest' });
+          graph.select(model.id, { focus: true });
+        },
       });
     };
     // A host serving several makers' models shows them nested: "Antigravity › Anthropic".
@@ -246,6 +316,7 @@ export function initModels({ getRuntime, getModels, getCustomModels, fetchMetric
     const details = [agent.version ? `Version ${agent.version}` : '', agent.path || ''].filter(Boolean).join(' · ');
     if (details) fragment.append(element('p', 'ui-footnote', details));
     view.replaceChildren(fragment);
+    graph?.restore();
   }
 
   $('#models-refresh').addEventListener('click', () => void refresh(true));

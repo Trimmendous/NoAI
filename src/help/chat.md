@@ -40,3 +40,13 @@ You can switch **Dangerously bypass permissions** at any time, even while the ag
 ## Agent commands
 
 Type `/` at the start of a message to see the agent's own commands, as in its terminal app: built-in ones, your custom commands and skills, each with what it does. Keep typing to narrow the list, use ↑/↓ to choose, Tab or Enter to fill one in, and Esc to close the list. Noai asks the agent itself for this list, so it follows the agent's updates and your own commands. Claude Code, Gemini CLI and Antigravity can list their commands this way. Gemini CLI and Antigravity run commands only in chats that ask before acting; with permissions bypassed, the text goes to the model as a message. Commands from a project's own folder appear after the agent's first reply there. Commands are sent to the agent as written. Claude Code, for example, understands `/context`, `/cost`, `/model`, `/mcp`, `/compact`, `/clear` and your own custom commands and skills. Most answer without calling a model. `/clear` starts the chat on a fresh session, and the agent forgets what came before. Commands that only work in Claude Code's full-screen terminal (`/help`, `/status`) reply that they aren't available here. A command the agent doesn't know is sent to the model as an ordinary message.
+
+## Run a command from a reply
+
+When a reply contains a shell command, press **Run** above it. The output opens underneath. Hide it, copy it, or press **Stop** to end the command.
+
+- The command runs in the chat's folder, as you. The agent's permission settings don't apply to it, so read it first.
+- Noai asks before commands that look risky, such as ones that use `sudo` or delete files. It can't recognise every risky command.
+- If a command asks for a password or a yes or no, answer in the box under the output. Passwords are hidden and never saved.
+- The agent doesn't see the output by itself. **Add to message** puts the command and its output in your message box, so you can check it, add a question and send it.
+- Output is kept until you close Noai. Run isn't available on Windows yet.

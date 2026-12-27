@@ -132,6 +132,16 @@ impl Harness for Copilot {
         Box::pin(super::copilot_usage::identity())
     }
 
+    fn usage_sources(&self) -> Vec<SetupStep> {
+        vec![
+            SetupStep::run(
+                "Noai asks the Copilot CLI’s own server (session.quota.get, what /usage shows). The CLI doesn’t say which GitHub address it uses.",
+                "copilot --headless --no-auto-update --stdio",
+            ),
+            SetupStep::link("Compare them on your GitHub Copilot page.", "https://github.com/settings/copilot"),
+        ]
+    }
+
     fn account_guide(&self) -> Vec<AccountSection> {
         vec![
             AccountSection::new(
