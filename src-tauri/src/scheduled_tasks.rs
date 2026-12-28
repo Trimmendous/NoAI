@@ -208,6 +208,26 @@ pub struct TaskRun {
     /// The run's git worktree, when the job uses one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::worktrees::Worktree>,
+    /// Set once you stop this run: the agent was asked to stop, or was killed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_request: Option<StopRequest>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopRequest {
+    Asked,
+    Forced,
+}
+
+impl StopRequest {
+    /// The stopped run's result, as its history shows it.
+    pub fn result(self) -> &'static str {
+        match self {
+            Self::Asked => "You stopped this run before it finished.",
+            Self::Forced => "You force stopped this run before it finished.",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -600,6 +620,27 @@ impl ScheduledTasks {
                     .any(|r| r.status == "running" && &r.run_id == id)
         });
         let booted = crate::platform::boot_time();
+        // Noai closed while a run you had stopped was still winding down: it's
+        // stopped, not a surprise to review.
+        let stopped: Vec<_> = journal
+            .runs
+            .iter()
+            .filter(|run| run.status == "running")
+            .filter_map(|run| Some((run.run_id.clone(), run.stop_request?)))
+            .collect();
+        for (run_id, stop) in stopped {
+            journal
+                .queued_launches
+                .retain(|launch| launch.request.run_id != run_id);
+            finish_in(
+                &mut journal,
+                &run_id,
+                "cancelled",
+                stop.result().into(),
+                now(),
+            )?;
+            changed = true;
+        }
         for run in &mut journal.runs {
             if run.status == "running"
                 && !journal
@@ -929,6 +970,10 @@ impl ScheduledTasks {
                 _ => previous.next_run_at,
             };
             let updated = Task {
+                // A waiting retry keeps the job's usual times unless you chose a new one.
+                anchor_at: previous
+                    .anchor_at
+                    .filter(|_| next_run_at == previous.next_run_at),
                 id: previous.id,
                 created_at: previous.created_at,
                 last_run_id: previous.last_run_id,
@@ -951,7 +996,12 @@ impl ScheduledTasks {
     ) -> Result<Task, String> {
         self.update(|journal| {
             let task = journal.tasks.iter_mut().find(|task| task.id == id).ok_or("Scheduled task not found")?;
-            if !matches!(task.status.as_str(), "needs_attention" | "paused" | "failed" | "cancelled")
+            let last = journal.runs.iter().find(|run| Some(&run.run_id) == task.last_run_id.as_ref());
+            // A repeating job goes back on its schedule when a run fails; that run can be tried again before the next one.
+            let missed = task.status == "scheduled" && task.interval_seconds.is_some() && !is_digest(task) && task.pending_resume_id.is_none()
+                && task.anchor_at.is_none()
+                && last.is_some_and(|run| matches!(run.status.as_str(), "failed" | "needs_attention" | "permission_required"));
+            if !missed && !matches!(task.status.as_str(), "needs_attention" | "paused" | "failed" | "cancelled")
                 || task.last_run_id != expected_last_run_id {
                 return Err("Job changed or is already scheduled, running, or successful. Refresh before retrying.".into());
             }
@@ -961,7 +1011,12 @@ impl ScheduledTasks {
             {
                 return Err(AUTOMATIC_APPROVAL_REQUIRED.into());
             }
-            let run = journal.runs.iter().find(|run| Some(&run.run_id) == task.last_run_id.as_ref());
+            let run = last;
+            // The extra run must not move the job's usual times.
+            if let Some(interval) = task.interval_seconds.filter(|_| !is_digest(task)) {
+                let usual = task.next_run_at.map(|next| next.saturating_sub(interval));
+                task.anchor_at = task.anchor_at.or(usual).or(run.map(|run| run.scheduled_at).filter(|at| *at > 0));
+            }
             let mut due = start_at.max(now().saturating_add(60));
             if let Some(run) = run {
                 let harness = run.harness.as_deref().unwrap_or(&task.harness);
@@ -1045,8 +1100,38 @@ impl ScheduledTasks {
         })
     }
 
+    /// Records that you're stopping this run (`None` takes it back). Returns
+    /// what was recorded before. A force stop is never downgraded.
+    pub fn request_stop(
+        &self,
+        run_id: &str,
+        stop: Option<StopRequest>,
+    ) -> Result<Option<StopRequest>, String> {
+        self.update(|journal| {
+            let run = journal
+                .runs
+                .iter_mut()
+                .find(|run| run.run_id == run_id)
+                .ok_or("Scheduled run not found")?;
+            let before = run.stop_request;
+            if stop.is_none() || before != Some(StopRequest::Forced) {
+                run.stop_request = stop;
+            }
+            Ok(before)
+        })
+    }
+
+    pub fn stop_request(&self, run_id: &str) -> Option<StopRequest> {
+        let journal = self.journal.lock().unwrap();
+        journal
+            .runs
+            .iter()
+            .find(|run| run.run_id == run_id)?
+            .stop_request
+    }
+
     /// Stops a scheduled job from starting until it is resumed. A run already
-    /// in progress is not interrupted; cancel it instead.
+    /// in progress is not interrupted; stop it instead.
     pub fn pause(&self, id: &str) -> Result<Task, String> {
         self.update(|journal| {
             let task = journal
@@ -1055,7 +1140,7 @@ impl ScheduledTasks {
                 .find(|task| task.id == id && !is_digest(task))
                 .ok_or_else(|| "Scheduled task not found".to_string())?;
             if task.status != "scheduled" {
-                return Err("Only a job that is waiting for its next run can be paused. Cancel a running job instead.".into());
+                return Err("Only a job that is waiting for its next run can be paused. Stop the run in progress first.".into());
             }
             task.status = "paused".into();
             Ok(task.clone())
@@ -1458,7 +1543,11 @@ impl ScheduledTasks {
                 if task.status != "scheduled" || task.next_run_at.is_none_or(|due| due > at) {
                     continue;
                 }
-                let scheduled_at = task.next_run_at.unwrap_or(at);
+                let mut scheduled_at = task.next_run_at.unwrap_or(at);
+                if !is_digest(task) {
+                    // A retry between two scheduled runs: later runs keep their usual times.
+                    scheduled_at = task.anchor_at.take().unwrap_or(scheduled_at).min(scheduled_at);
+                }
                 let run_id = unique_id("scheduled-run");
                 let conversation_id = unique_id("scheduled-conversation");
                 let resume_id = task.pending_resume_id.take();
@@ -1502,6 +1591,7 @@ impl ScheduledTasks {
                     permissions: task.permissions,
                     events: Arc::default(),
                     worktree: None,
+                    stop_request: None,
                 });
                 claims.push((task.clone(), request));
             }
@@ -1582,53 +1672,67 @@ impl ScheduledTasks {
         result: String,
         at: u64,
     ) -> Result<Option<Task>, String> {
-        self.update(|journal| {
-            let run = journal
-                .runs
-                .iter_mut()
-                .find(|run| run.run_id == run_id)
-                .ok_or_else(|| "Scheduled run not found".to_string())?;
-            if !matches!(run.status.as_str(), "running" | "waiting") {
-                return Ok(None);
-            }
-            run.status = status.into();
-            run.result = Some(result.clone());
-            run.finished_at = Some(at);
-            let scheduled_at = run.scheduled_at;
-            let task = journal
-                .tasks
-                .iter_mut()
-                .find(|task| task.id == run.task_id)
-                .ok_or_else(|| "Scheduled task not found".to_string())?;
-            if task.status == "cancelled" || task.last_run_id.as_deref() != Some(run_id) {
-                return Ok(None);
-            }
-            task.last_result = Some(result);
-            if is_digest(task) {
-                // A digest failure must not stop tomorrow's digest.
-                if task.status != "disabled" {
-                    let anchor = task.anchor_at.unwrap_or(scheduled_at);
-                    task.next_run_at = Some(next_digest(anchor, at, task.digest_days));
-                    task.status = "scheduled".into();
-                }
-                return Ok(Some(task.clone()));
-            }
-            if let Some(interval) = task.interval_seconds.filter(|interval| {
-                *interval > 0 && matches!(status, "completed" | "failed" | "needs_attention")
-            }) {
-                task.schedule_next_occurrence(scheduled_at, at, interval);
-            } else {
-                task.next_run_at = None;
-                task.status = if status == "permission_required" {
-                    "needs_attention"
-                } else {
-                    status
-                }
-                .into();
-            }
-            Ok(Some(task.clone()))
-        })
+        self.update(|journal| finish_in(journal, run_id, status, result, at))
     }
+}
+
+fn finish_in(
+    journal: &mut Journal,
+    run_id: &str,
+    status: &str,
+    result: String,
+    at: u64,
+) -> Result<Option<Task>, String> {
+    let run = journal
+        .runs
+        .iter_mut()
+        .find(|run| run.run_id == run_id)
+        .ok_or_else(|| "Scheduled run not found".to_string())?;
+    if !matches!(run.status.as_str(), "running" | "waiting") {
+        return Ok(None);
+    }
+    run.status = status.into();
+    run.result = Some(result.clone());
+    run.finished_at = Some(at);
+    let scheduled_at = run.scheduled_at;
+    let task = journal
+        .tasks
+        .iter_mut()
+        .find(|task| task.id == run.task_id)
+        .ok_or_else(|| "Scheduled task not found".to_string())?;
+    if task.status == "cancelled" || task.last_run_id.as_deref() != Some(run_id) {
+        return Ok(None);
+    }
+    task.last_result = Some(result);
+    if is_digest(task) {
+        // A digest failure must not stop tomorrow's digest.
+        if task.status != "disabled" {
+            let anchor = task.anchor_at.unwrap_or(scheduled_at);
+            task.next_run_at = Some(next_digest(anchor, at, task.digest_days));
+            task.status = "scheduled".into();
+        }
+        return Ok(Some(task.clone()));
+    }
+    // Stopping one run (cancelled) doesn't end a repeating job; cancelling the
+    // job itself was handled above.
+    if let Some(interval) = task.interval_seconds.filter(|interval| {
+        *interval > 0
+            && matches!(
+                status,
+                "completed" | "failed" | "needs_attention" | "cancelled"
+            )
+    }) {
+        task.schedule_next_occurrence(scheduled_at, at, interval);
+    } else {
+        task.next_run_at = None;
+        task.status = if status == "permission_required" {
+            "needs_attention"
+        } else {
+            status
+        }
+        .into();
+    }
+    Ok(Some(task.clone()))
 }
 
 /// Merge older embedded events with the append-only file. A crash after the file
@@ -2184,7 +2288,10 @@ mod tests {
         store.waiting(&id).unwrap();
         assert!(store.retry(&task.id, now(), Some(id.clone())).is_err());
         let at = now() + 5;
-        store.stopped_resume(&id, "Check account", at).unwrap().unwrap();
+        store
+            .stopped_resume(&id, "Check account", at)
+            .unwrap()
+            .unwrap();
         drop(store);
         let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
         assert_eq!(store.list()[0].status, "needs_attention");
@@ -2783,6 +2890,88 @@ mod journal_benchmark {
             "events": (1..=count).map(fixture_event).collect::<Vec<_>>(),
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn retrying_a_failed_repeating_run_keeps_the_usual_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        let start = now();
+        let input: CreateTaskInput = serde_json::from_value(serde_json::json!({
+            "title": "Fixture", "prompt": "Work", "harness": "codex",
+            "projectPath": dir.path(), "startAt": start, "intervalSeconds": 3600,
+        }))
+        .unwrap();
+        let id = store.create(input).unwrap().id;
+        let run = |store: &ScheduledTasks, at: u64, status: &str| {
+            let (task, request) = store.claim_due(at).unwrap().pop().unwrap();
+            store
+                .finish(&request.run_id, status, "x".into(), at + 10)
+                .unwrap();
+            assert_eq!(task.id, id);
+            request.run_id
+        };
+        let failed = run(&store, start, "needs_attention");
+        let usual = store.list()[0].next_run_at.unwrap();
+        assert_eq!(usual, start + 3600);
+        let retried = store.retry(&id, start, Some(failed)).unwrap();
+        let due = retried.next_run_at.unwrap();
+        assert!(due < usual);
+        // Already queued: not twice.
+        assert!(store.retry(&id, start, retried.last_run_id).is_err());
+        let worked = run(&store, due, "completed");
+        assert_eq!(store.list()[0].next_run_at, Some(usual));
+        // Nothing to try again after a run that worked.
+        assert!(store.retry(&id, start, Some(worked)).is_err());
+    }
+
+    #[test]
+    fn stopping_a_run_keeps_a_repeating_job_scheduled_even_across_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        let input = |every: Option<u64>| -> CreateTaskInput {
+            serde_json::from_value(serde_json::json!({
+                "title": "Fixture", "prompt": "Work", "harness": "codex",
+                "projectPath": dir.path(), "startAt": now(), "intervalSeconds": every,
+            }))
+            .unwrap()
+        };
+        let (repeating, once) = (
+            store.create(input(Some(3600))).unwrap().id,
+            store.create(input(None)).unwrap().id,
+        );
+        let find = |store: &ScheduledTasks, id: &str| {
+            let mut tasks = store.list().into_iter();
+            tasks.find(|task| task.id == id).unwrap()
+        };
+        store.claim_due(now()).unwrap();
+        let run = find(&store, &repeating).last_run_id.unwrap();
+        assert_eq!(
+            store.request_stop(&run, Some(StopRequest::Asked)).unwrap(),
+            None
+        );
+        store
+            .finish(&run, "cancelled", StopRequest::Asked.result().into(), now())
+            .unwrap();
+        let task = find(&store, &repeating);
+        assert_eq!(task.status, "scheduled");
+        assert!(task.next_run_at.unwrap() > now());
+        assert_eq!(store.runs(&repeating).unwrap()[0].status, "cancelled");
+
+        // Force is remembered over a later polite request.
+        let run = find(&store, &once).last_run_id.unwrap();
+        store.request_stop(&run, Some(StopRequest::Forced)).unwrap();
+        store.request_stop(&run, Some(StopRequest::Asked)).unwrap();
+        assert_eq!(store.stop_request(&run), Some(StopRequest::Forced));
+        // Noai closes before the agent has: stopped, not in need of review.
+        drop(store);
+        let store = ScheduledTasks::open_in_dir(dir.path()).unwrap();
+        let task = find(&store, &once);
+        assert_eq!(task.status, "cancelled");
+        assert_eq!(
+            task.last_result.as_deref(),
+            Some(StopRequest::Forced.result())
+        );
     }
 
     #[test]

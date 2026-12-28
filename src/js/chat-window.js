@@ -2,7 +2,7 @@ import { initPageFind } from './components/page-find.js';
 // A chat torn off into its own window. It owns nothing: the main Noai
 // window sends it the chat (`noai:chat-window-sync`) and does whatever is
 // asked here (`noai:chat-window-action`: ready, send, stop, dock, and the
-// composer's controls: dangerous, model, continue and the queue).
+// composer's controls: dangerous, model and the queue).
 import { createMessageRenderer, enableRunButtons, setApprovalHandler } from './components/messages.js';
 import { renderContextMeter, openContextMenu } from './components/context-meter.js';
 import { autoGrow, fitTextarea } from './components/autogrow.js';
@@ -44,7 +44,6 @@ function render() {
   $('#chat-window-bypass-label').textContent = chat?.bypassLabel || 'Dangerously bypass permissions';
   $('#chat-window-bypass-description').textContent = chat?.bypassDescription || '';
   renderModels();
-  $('#chat-window-continue').hidden = !chat?.canContinue;
   renderQueue();
 }
 
@@ -60,6 +59,7 @@ function renderModels() {
   // What the main window has, even if a change asked for here didn't go through.
   if (document.activeElement !== select) select.value = chat?.model || '';
   select.disabled = !chat || !!chat.modelLocked;
+  select.closest('.select-wrap').title = chat?.modelLocked ? 'You can change the model when this reply ends' : '';
 }
 
 /** Queued messages: remove one, send the next when idle, or stop the reply and send one now. */
@@ -151,7 +151,6 @@ $('#chat-window-form').addEventListener('submit', event => {
   render();
 });
 $('#chat-window-stop').addEventListener('click', () => send('stop'));
-$('#chat-window-continue').addEventListener('click', () => send('continue'));
 $('#chat-window-bypass').addEventListener('change', event => send('dangerous', { enabled: event.target.checked }));
 $('#chat-window-model').addEventListener('change', event => send('model', { model: event.target.value }));
 // Approval answers go through the main window, which talks to the agent.

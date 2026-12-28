@@ -21,7 +21,7 @@ try {
     stopped.then(([code]) => { throw new Error(`Preview server exited with code ${code}`); }),
   ]);
   const env = { ...process.env, NOAI_TEST_URL: url, NOAI_PREVIEW: url };
-  const scripts = ['test/browser.mjs', 'test/browser/jobs.mjs', 'test/browser/tour.mjs', 'test/browser/dangerous.mjs', 'test/browser/limits.mjs', 'test/browser/queue.mjs', 'test/browser/session-switch.mjs', 'test/browser/dashboard-pages.mjs', 'test/browser/chat-select.mjs', 'test/browser/slash.mjs', 'test/browser/off-hours.mjs', 'test/browser/cost.mjs', 'test/browser/chat-window.mjs', 'test/browser/dock.mjs', 'test/browser/usage-models.mjs', 'test/browser/settings-search.mjs', 'test/browser/job-inbox.mjs', 'test/browser/chat-bubbles.mjs', 'test/browser/accent-picker.mjs', 'test/browser/run-command.mjs'];
+  const scripts = ['test/browser.mjs', 'test/browser/jobs.mjs', 'test/browser/tour.mjs', 'test/browser/dangerous.mjs', 'test/browser/limits.mjs', 'test/browser/queue.mjs', 'test/browser/session-switch.mjs', 'test/browser/dashboard-pages.mjs', 'test/browser/chat-select.mjs', 'test/browser/slash.mjs', 'test/browser/off-hours.mjs', 'test/browser/cost.mjs', 'test/browser/chat-window.mjs', 'test/browser/dock.mjs', 'test/browser/usage-models.mjs', 'test/browser/settings-search.mjs', 'test/browser/job-inbox.mjs', 'test/browser/chat-bubbles.mjs', 'test/browser/accent-picker.mjs', 'test/browser/run-command.mjs', 'test/browser/stop-run.mjs', 'test/browser/jobs-board.mjs'];
   // Each script opens its own browser: too many at once on a small machine (CI) and pages time out.
   const failed = [], waiting = [...scripts];
   await Promise.all(Array.from({ length: Math.max(3, availableParallelism() * 2) }, async () => {

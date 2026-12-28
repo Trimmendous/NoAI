@@ -1,5 +1,5 @@
 // A chat popped out into its own window has the main composer's controls:
-// bypass permissions, model, Continue and the queue. The window only asks;
+// bypass permissions, model and the queue. The window only asks;
 // the main window acts (here, a fake that records each request).
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -25,7 +25,7 @@ const chat = extra => ({
   running: false, queued: 0, resumeId: 's1', context: null, status: 'Enter to send',
   dangerous: false, bypassLabel: 'Dangerously bypass permissions for Claude Code', bypassDescription: 'Skips every permission prompt.',
   models: [{ id: 'claude-sonnet-4-5', label: 'Sonnet 4.5' }, { id: 'claude-opus-4-5', label: 'Opus 4.5' }], modelLocked: false,
-  canContinue: true, queue: [], queuePaused: false, sendNowId: null, stopping: false, ...extra,
+  queue: [], queuePaused: false, sendNowId: null, stopping: false, ...extra,
 });
 const page = await browser.newPage({ viewport: { width: 760, height: 700 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -34,26 +34,24 @@ await page.goto(`${url}/chat-window.html?id=c1`);
 await page.waitForFunction(() => typeof window.sync === 'function' && window.actions.some(a => a.action === 'ready'));
 const last = () => page.evaluate(() => window.actions.at(-1));
 
-// Idle: bypass, model and Continue are there and work.
+// Idle: bypass and model are there and work; there is no Continue button.
 await page.evaluate(c => window.sync(c), chat());
 assert.equal(await page.locator('#chat-window-bypass-label').innerText(), 'Dangerously bypass permissions for Claude Code');
 assert.equal(await page.locator('#chat-window-model').inputValue(), 'claude-sonnet-4-5');
-assert.equal(await page.locator('#chat-window-continue').isVisible(), true);
+assert.equal(await page.getByRole('button', { name: 'Continue' }).count(), 0);
 await page.locator('#chat-window-bypass').check();
 assert.deepEqual(await last(), { id: 'c1', action: 'dangerous', enabled: true });
 await page.locator('#chat-window-model').selectOption('claude-opus-4-5');
 assert.deepEqual(await last(), { id: 'c1', action: 'model', model: 'claude-opus-4-5' });
-await page.locator('#chat-window-continue').click();
-assert.deepEqual(await last(), { id: 'c1', action: 'continue' });
 
 // Working with a queue: the model is locked, bypass still switches, and each queued message can be sent now or removed.
-await page.evaluate(c => window.sync(c), chat({ running: true, dangerous: true, modelLocked: true, canContinue: false, queued: 2, queue: [{ id: 'q1', text: 'Next thing' }, { id: 'q2', text: 'After that' }] }));
+await page.evaluate(c => window.sync(c), chat({ running: true, dangerous: true, modelLocked: true, queued: 2, queue: [{ id: 'q1', text: 'Next thing' }, { id: 'q2', text: 'After that' }] }));
 assert.equal(await page.locator('#chat-window-model').isDisabled(), true);
+assert.deepEqual(await page.locator('.model-select-wrap').evaluate(n => [getComputedStyle(n).opacity, n.title]), ['0.45', 'You can change the model when this reply ends']);
 assert.equal(await page.locator('#chat-window-model').inputValue(), 'claude-sonnet-4-5', 'shows the model the main window has');
 assert.equal(await page.locator('#chat-window-bypass').isChecked(), true);
 assert.equal(await page.locator('#chat-window-bypass').isDisabled(), false);
 assert.equal(await page.locator('#chat-window-form').evaluate(n => n.classList.contains('is-dangerous')), true);
-assert.equal(await page.locator('#chat-window-continue').isVisible(), false);
 assert.match(await page.locator('#chat-window-queue').innerText(), /2 queued · sent in order/);
 await page.screenshot({ path: `${output}/chat-window-running.png` });
 await page.locator('.composer-queue-item', { hasText: 'Next thing' }).getByRole('button', { name: 'Stop & send' }).click();

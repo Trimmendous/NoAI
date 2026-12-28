@@ -42,7 +42,8 @@ use unix as family;
 use windows as family;
 
 pub use family::{
-    file_identity, inherit_admission_slots, isolate_process_group, kill_process_tree,
+    file_identity, inherit_admission_slots, interrupt_process_tree, isolate_process_group,
+    kill_process_tree,
     read_terminal, remove_after_exit, restrict_dir, restrict_new_file, spawn_in_terminal,
     sync_parent_dir, terminal_hides_input, TERMINAL_SUPPORTED,
 };

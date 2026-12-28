@@ -106,7 +106,7 @@
                     </div>
                     <div class="composer-actions">
                       <button id="composer-stats" class="composer-context composer-stats" type="button" hidden></button><button id="composer-context" class="composer-context" type="button" aria-haspopup="menu" hidden></button>
-              <button id="continue-button" class="secondary-button is-compact composer-continue" type="button" hidden title="Run the agent again in this chat without typing a new message">Continue</button><button id="stop-button" class="stop-button" type="button" hidden>Stop</button>
+              <button id="stop-button" class="stop-button" type="button" hidden>Stop</button>
                       <button id="send-button" class="send-button" type="submit" aria-label="Send message" title="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg></button>
                     </div>
                   </div>
@@ -307,14 +307,13 @@
               <div class="conversation-jump" role="group" aria-label="Scroll the conversation"><button id="job-conversation-top" class="secondary-button is-compact" type="button" title="Scroll to the top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg><span class="sr-only">Top</span></button><button id="job-conversation-bottom" class="secondary-button is-compact" type="button" title="Scroll to the newest message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m6-6-6 6-6-6" /></svg><span class="sr-only">Bottom</span></button></div>
             </section>
             <section id="view-jobs" class="page-view scheduled-view" aria-labelledby="scheduled-title" hidden>
-              <div class="page-heading page-heading-actions"><div><h2 id="scheduled-title">Jobs</h2><p>Work your agents do on a schedule, even while Noai is closed.</p></div><div class="page-actions"><button id="scheduled-refresh" class="secondary-button" type="button">Refresh</button><button id="scheduled-new-job" class="primary-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New job</button></div></div>
-              <section id="job-inbox" class="job-inbox" aria-labelledby="job-inbox-title" hidden></section>
-              <div id="job-filters" class="job-filters" aria-label="Filter jobs" hidden></div>
-              <div id="job-tools" class="job-tools" hidden>
-                <label id="job-search-wrap" class="search-field job-search" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg><input id="job-search" type="search" placeholder="Search jobs" aria-label="Search jobs" spellcheck="false" /></label>
-                <label class="job-sort-label">Sort <select id="job-sort" class="ui-popup"></select></label>
+              <div class="jobs-head"><h2 id="scheduled-title">Jobs</h2><div class="page-actions"><button id="scheduled-refresh" class="secondary-button jobs-refresh" type="button" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 3.5v5h-5" /></svg></button><button id="scheduled-new-job" class="primary-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New job</button></div></div>
+              <div id="job-filters" class="job-filters" role="group" aria-label="Filter jobs" hidden></div>
+              <label id="job-search-wrap" class="search-field job-search" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg><input id="job-search" type="search" placeholder="Find a job" aria-label="Find a job" spellcheck="false" /></label>
+              <div class="jobs-board">
+                <div id="job-now" class="job-now" hidden></div>
+                <div id="scheduled-list" aria-live="off"><div class="content-placeholder"><h3>Loading jobs</h3><p>Your saved jobs will appear here.</p></div></div>
               </div>
-              <div id="scheduled-list" class="page-list" aria-live="polite"><div class="content-placeholder"><h3>Loading jobs</h3><p>Your saved jobs will appear here.</p></div></div>
               <details class="job-guide" id="job-guide">
                 <summary>New to jobs? A quick guide for the app and the terminal</summary>
                 <p>Read this guide without launching an agent or using provider allowance. Close it to skip; open it again any time.</p>

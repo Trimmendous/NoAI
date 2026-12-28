@@ -9,11 +9,23 @@ Open **Jobs → New job** and give it a title, what to do, an agent, and a folde
 - **Automatically resume** waits through a temporary usage limit or connection failure, then resumes the saved session when possible.
 - **Job permissions** shows what the selected agent may do while unattended. Automatic review and Kimi print mode require explicit approval for each job. Review older jobs that use these modes before retrying them.
 
+## The Jobs page
+
+Across the top: anything that **needs you**, what's **running now**, and results you haven't read. Below is the coming week, one row per job:
+
+- **Repeats** (round, violet) and **One time** (square, teal) are separate. A wide band means the same runs every day; a single pad is one run at that time. **Later** shows the date of anything past this week.
+- **Finished** is its own tab: jobs that are over, newest first. Long lists have page arrows underneath.
+- The tabs under the title show one kind of job; **Current** is everything that hasn't ended. Point at a row for quick actions like Pause, Stop run and Cancel job.
+- **Try again** on a failed job runs it once more in about a minute. A repeating job keeps its usual times.
+
 ## While it runs and after
 
 Open a job to see every run, numbered, newest first. Click a run to read its conversation.
 
-- **Pause / Resume**: find paused jobs under **Paused**. Resuming skips any missed runs.
+- **Pause / Resume**: a paused job shows a grey band across its week, with **Resume** on the end. The **Paused** tab lists only those. Resuming skips any missed runs.
+- **Stop run**: asks the agent to stop, like Ctrl+C in a terminal, so it can wrap up. It may take a moment, and some agents may carry on.
+- **Force stop**: ends the agent and its commands right away. Use it when Stop run doesn't work; a file it was writing may be left half finished. On Windows this is the only way to stop a run.
+- **Cancel job**: ends the whole job, including later runs. Stopping a run doesn't: a repeating job runs again at its next time.
 - **Edit**: change the prompt, agent, model, schedule or permissions. A run in progress finishes with the old settings.
 - **Retry** a failed run, or **Run again** a finished one-off job.
 

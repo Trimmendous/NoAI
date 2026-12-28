@@ -61,7 +61,7 @@ try {
   await page.locator('.metrics-figure').first().scrollIntoViewIfNeeded();
   await page.screenshot({path:`${output}/chart-${theme}-${width}.png`});
   assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
-  await nav('jobs'); await page.locator('.job-filter.is-scheduled').click(); await page.locator('.main-content').evaluate(n=>n.scrollTop=0); await page.getByRole('button',{name:/^Recurring review/}).waitFor();
+  await nav('jobs'); await page.locator('.job-filter.is-repeat').click(); await page.locator('.main-content').evaluate(n=>n.scrollTop=0); await page.getByRole('button',{name:/^Recurring review/}).waitFor();
   await page.locator('#job-guide summary').click();
   assert.equal(await page.locator('#job-guide').evaluate(n=>n.open),true);
   assert.match(await page.locator('#job-guide pre').innerText(), /--dry-run true/);
@@ -119,7 +119,7 @@ try {
   await page.locator('input[name="scheduled-start"][value="now"]').check();
   await page.locator('#scheduled-edit-cancel').click();
 
-  await page.locator('.job-filter.is-completed').click();
+  await page.locator('.job-filter.is-finished').click();
   await page.getByRole('button',{name:/^Completed one-time/}).click();
   assert.equal(await page.locator('#job-open-conversation').isEnabled(),true);
   await page.screenshot({path:`${output}/detail-${theme}-${width}.png`});
@@ -133,7 +133,7 @@ try {
   await page.locator('#job-conversation-back').click();
   assert.equal(await page.locator('#job-open-conversation').evaluate(n=>n===document.activeElement),true);
   await page.locator('#job-back').click();
-  await page.locator('.job-filter.is-scheduled').click();
+  await page.locator('.job-filter.is-repeat').click();
   await page.getByRole('button',{name:/^Recurring review/}).first().click();
   await page.locator('.job-run-row').getByText('Run 1', {exact:true}).click();
   if (!await page.locator('#job-content .job-prompt').evaluate(n=>n.open)) await page.locator('#job-content .job-prompt summary').click();
@@ -150,7 +150,7 @@ try {
   assert.match(await page.locator('#job-id').textContent(), /Run historical/);
   assert.equal(await page.locator('#job-content .job-prompt').evaluate(n=>n.open),true);
   await nav('jobs');
-  await page.locator('.job-filter.is-completed').click();
+  await page.locator('.job-filter.is-finished').click();
   await page.getByRole('button',{name:/^Legacy completion/}).click();
   await page.locator('#job-open-conversation').click();
   await page.getByText('No conversation history was saved for this occurrence.',{exact:false}).waitFor();
@@ -161,12 +161,12 @@ try {
   await page.screenshot({path:`${output}/session-conversation-${theme}-${width}.png`});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No document overflow');
  }
- // Completed groups each schedule and opens its run history.
+ // A repeating job is one row, with every run on its own page.
  await nav('jobs');
- await page.locator('.job-filter.is-completed').click();
- const grouped = page.getByRole('button',{name:/^Recurring review/});
+ await page.locator('.job-filter.is-repeat').click();
+ const grouped = page.locator('#scheduled-list').getByRole('button',{name:/^Recurring review/});
  assert.equal(await grouped.count(),1);
- assert.match(await grouped.textContent(), /2 runs/);
+ assert.match(await grouped.textContent(), /each day/);
  await grouped.click();
  assert.equal(await page.locator('.job-run-row').count(),2);
  await page.locator('.job-run-row').getByText('Run 1', {exact:true}).click();
@@ -175,7 +175,7 @@ try {
  await page.keyboard.press('Enter');
  await page.getByText('Historical answer',{exact:true}).waitFor();
  // A disappearing selected historical run must not display the latest transcript.
- await nav('jobs');await page.locator('.job-filter.is-scheduled').click();
+ await nav('jobs');await page.locator('.job-filter.is-repeat').click();
  await page.getByRole('button',{name:/^Recurring review/}).first().click();
  await page.locator('.job-run-row').getByText('Run 1', {exact:true}).click();
  await page.evaluate(()=>window.fixtureRuns.recurring=window.fixtureRuns.recurring.filter(r=>r.runId!=='historical'));

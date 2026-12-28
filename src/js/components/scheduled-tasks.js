@@ -1,4 +1,5 @@
 import { renderRunInsights } from './run-insights.js';
+import { createJobsBoard } from './jobs-board.js';
 import { parseLocalTime } from '../core/schedule-time.js';
 import { toolInputNode, toolPreview } from './code.js';
 import { summaryCard, runFolders } from './summary.js';
@@ -30,10 +31,6 @@ export function groupJobs(tasks) {
     tasks.filter(task => !task.intervalSeconds && !['completed', 'cancelled', 'failed'].includes(task.status)),
     tasks.filter(task => !task.intervalSeconds && ['completed', 'cancelled', 'failed'].includes(task.status)),
   ];
-}
-
-function badge(status) {
-  return element('span', `scheduled-status is-${status}`, STATUS[status] || status);
 }
 
 function agentLabel(task, run) {
@@ -70,44 +67,20 @@ export function formatShortTime(seconds, now = new Date()) {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }
 
-const PAGE_SIZE = 20;
-// Smart filters, like Reminders' smart lists.
-const FILTERS = [
-  { id: 'scheduled', label: 'Scheduled', icon: 'clock' },
-  { id: 'attention', label: 'Needs you', icon: 'alert' },
-  { id: 'running', label: 'Running', icon: 'play' },
-  { id: 'paused', label: 'Paused', icon: 'pause' },
-  { id: 'completed', label: 'Completed', icon: 'done' },
-];
-const NEEDS_YOU = new Set(['needs_attention', 'failed']);
-
-// Small icon tile for a job card: a loop for recurring work, a clock for one-off.
 const ICONS = {
   repeat: ['M17 2l4 4-4 4', 'M3 11V9a3 3 0 0 1 3-3h15', 'M7 22l-4-4 4-4', 'M21 13v2a3 3 0 0 1-3 3H3'],
-  clock: ['M12 7v5l3 2', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z'],
-  done: ['M5 12.5l4.5 4.5L19 7.5'],
-  alert: ['M12 8v5', 'M12 16.5v.01', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z'],
-  play: ['M8 5.5v13l10.5-6.5z'],
-  pause: ['M9 6.5v11', 'M15 6.5v11'],
-  chevron: ['M9 6l6 6-6 6'],
-  search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'M20 20l-4-4'],
 };
-function icon(kind, className = '') {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  if (className) svg.setAttribute('class', className);
-  for (const d of ICONS[kind]) { const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', d); svg.append(path); }
-  return svg;
-}
 function jobTile(kind, status) {
   const tile = element('span', `scheduled-tile is-${kind} is-${status}`);
   tile.setAttribute('aria-hidden', 'true');
-  tile.append(icon(kind));
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  for (const d of ICONS[kind]) { const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', d); svg.append(path); }
+  tile.append(svg);
   return tile;
 }
 
-export function initScheduledTasks({ list, create, edit, retry, cancel, pause, resume, getRuns, getResumeJobs, fetchMetrics, findSession = async () => null, onInsight = () => {}, ensureProject, getModels, native, getProjectPath, getAutoResume, getCustomModels, getRuntime = () => null, toast, navigate, seen = null, onTasks = () => {} }) {
+export function initScheduledTasks({ list, create, edit, retry, cancel, stopRun = null, pause, resume, getRuns, getResumeJobs, fetchMetrics, findSession = async () => null, onInsight = () => {}, ensureProject, getModels, native, getProjectPath, getAutoResume, getCustomModels, getRuntime = () => null, toast, navigate, seen = null, onTasks = () => {} }) {
   const form = $('#scheduled-form');
   const listNode = $('#scheduled-list');
   const harnessNode = $('#scheduled-harness');
@@ -119,13 +92,62 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   let busy = false;
   let editing = null;
   const ENDED = new Set(['cancelled', 'completed']);
+  // A run in progress can be asked to stop, or force stopped. Either way only
+  // that run ends; Cancel job is what ends a repeating job.
+  const isStopping = run => !!run?.stopRequest && runStatus(run) === 'running';
+  const statusText = (status, run) => status === 'running' && isStopping(run) ? 'Stopping…' : STATUS[status] || status;
+  // Windows can't send an agent Ctrl+C, so only force stop works there.
+  const canAsk = task => task.status === 'waiting' || getRuntime()?.platform !== 'windows';
+  const askToStop = task => act('stop this run', () => stopRun(task.id, false), task.status === 'waiting' ? 'Run stopped.' : 'Asked the agent to stop.');
+  const forceStop = task => act('force stop this run', () => stopRun(task.id, true), 'Run force stopped.');
+  // Two taps: the first asks, the second acts. Kept by key, because a running
+  // job is redrawn whenever its agent writes something.
+  const armed = new Map();
+  function twoTap(node, key, draw, action) {
+    node.dataset.twoTap = key;
+    const show = () => { node.classList.toggle('is-confirming', armed.has(key)); draw(armed.has(key)); };
+    node.addEventListener('two-tap', show);
+    const redraw = () => { for (const other of document.querySelectorAll('[data-two-tap]')) if (other.dataset.twoTap === key) other.dispatchEvent(new Event('two-tap')); };
+    show();
+    return async () => {
+      if (!armed.has(key)) { armed.set(key, setTimeout(() => { armed.delete(key); redraw(); }, 4000)); redraw(); return; }
+      clearTimeout(armed.get(key)); armed.delete(key);
+      node.disabled = true;
+      await action();
+      // Still here: it didn't work (a toast says why), so it can be tried again.
+      if (node.isConnected) { node.disabled = false; show(); }
+    };
+  }
+  function twoTapButton(key, label, confirm, action, className) {
+    let tap;
+    const node = button(label, () => tap(), className);
+    tap = twoTap(node, key, on => { node.textContent = on ? confirm : label; }, action);
+    return node;
+  }
+  function stopButtons(task, small = '') {
+    if (!stopRun || !['running', 'waiting'].includes(task.status)) return [];
+    const nodes = [], stopping = isStopping(latestRun(task));
+    if (canAsk(task)) {
+      const ask = button(stopping ? 'Stopping…' : 'Stop run', async () => { ask.disabled = true; await askToStop(task); if (ask.isConnected) ask.disabled = isStopping(latestRun(task)); }, `secondary-button${small}`);
+      ask.disabled = stopping;
+      ask.title = task.status === 'waiting' ? 'End this run instead of resuming it' : 'Ask the agent to stop, so it can wrap up first';
+      nodes.push(ask);
+    }
+    if (task.status === 'running') {
+      const force = twoTapButton(`force:${task.lastRunId}`, 'Force stop', 'Confirm force stop', () => forceStop(task), `secondary-button is-destructive${small}`);
+      force.title = 'End the agent and its commands right away';
+      nodes.push(force);
+    }
+    return nodes;
+  }
+  function stoppingNote(task) {
+    if (!stopRun || task.status !== 'running' || !isStopping(latestRun(task))) return null;
+    const note = element('p', 'scheduled-card-subtitle job-stopping-note', 'The agent was asked to stop and may need a moment to wrap up. If it carries on, use Force stop.');
+    note.setAttribute('role', 'status');
+    return note;
+  }
   const canEdit = task => !!edit && !ENDED.has(task.status) && !task.kind;
   let editLocked = false;
-  let renderedSignature = '';
-  let filter = 'scheduled';
-  let query = '';
-  let page = 0;
-  let sort = 'default';
   let metricsCache = [], metricsAt = 0, metricsRequest = null;
   async function sessionMetrics() {
     if (!fetchMetrics) return metricsCache;
@@ -384,8 +406,6 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   $('#scheduled-new-job').addEventListener('click', showForm);
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => { if ((editing || copying) && !busy) resetForm(); });
-  $('#job-search').addEventListener('input', event => { query = event.target.value.trim().toLowerCase(); page = 0; renderList(); });
-  $('#job-sort').addEventListener('change', event => { sort = event.target.value; page = 0; renderList(); });
 
   function button(label, action, className = 'secondary-button') {
     const node = element('button', className, label);
@@ -419,10 +439,10 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   // Small icon buttons for a table row: the same actions as the job page, in a fixed width.
   const TOOL_ICONS = {
     pause: ['M9 6v12', 'M15 6v12'],
-    resume: ['M8 5.5v13l10.5-6.5z'],
     retry: ['M4 12a8 8 0 0 1 13.7-5.6L20 8', 'M20 3v5h-5', 'M20 12a8 8 0 0 1-13.7 5.6L4 16', 'M4 21v-5h5'],
     edit: ['M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z', 'M13.5 6.5l4 4'],
     cancel: ['M6 6l12 12', 'M18 6L6 18'],
+    stop: ['M6 6h12v12H6z'],
     confirm: ['M5 12.5l4.5 4.5L19 7.5'],
   };
   function toolButton(kind, label, action, tone = '') {
@@ -441,9 +461,19 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     node.addEventListener('click', event => { event.stopPropagation(); action(node); });
     return node;
   }
+  function twoTapTool(key, icon, label, confirm, hint, action) {
+    let tap;
+    const node = toolButton(icon, label, () => tap(), 'danger');
+    tap = twoTap(node, key, on => { node.redraw(on ? 'confirm' : icon); node.setAttribute('aria-label', on ? confirm : label); node.title = on ? hint : label; }, action);
+    return node;
+  }
   function rowActions(task) {
     const nodes = [];
-    if (task.status === 'paused' && resume) nodes.push(toolButton('resume', 'Resume', () => act('resume the job', () => resume(task.id), 'Job resumed.')));
+    // One stop button per row: it asks first, then offers to force.
+    if (stopRun && ['running', 'waiting'].includes(task.status)) {
+      if (canAsk(task) && !isStopping(latestRun(task))) nodes.push(toolButton('stop', 'Stop run', async node => { node.disabled = true; await askToStop(task); if (node.isConnected) node.disabled = false; }));
+      else nodes.push(twoTapTool(`force:${task.lastRunId}`, 'stop', 'Force stop', 'Confirm force stop', 'Click again to end the agent right away', () => forceStop(task)));
+    }
     if (task.status === 'scheduled' && pause) nodes.push(toolButton('pause', 'Pause', () => act('pause the job', () => pause(task.id), 'Job paused. It won’t start again until you resume it.')));
     if (retry && ['needs_attention', 'failed', 'cancelled'].includes(task.status)) {
       nodes.push(toolButton('retry', task.status === 'cancelled' ? 'Restart' : 'Retry', async node => {
@@ -458,23 +488,15 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     }
     if (canEdit(task)) nodes.push(toolButton('edit', 'Edit', () => void beginEdit(task)));
     if (['scheduled', 'running', 'waiting', 'needs_attention', 'paused', 'failed'].includes(task.status) && !(task.status === 'failed' && !task.intervalSeconds)) {
-      // Two taps: the first asks, the second cancels.
-      nodes.push(toolButton('cancel', 'Cancel job', async node => {
-        if (!node.classList.contains('is-confirming')) {
-          node.classList.add('is-confirming'); node.redraw('confirm');
-          node.setAttribute('aria-label', 'Confirm cancel'); node.title = 'Click again to cancel this job';
-          setTimeout(() => { if (node.isConnected) { node.classList.remove('is-confirming'); node.redraw('cancel'); node.setAttribute('aria-label', 'Cancel job'); node.title = 'Cancel job'; } }, 4000);
-          return;
-        }
-        node.disabled = true;
-        await act('cancel the job', () => cancel(task.id), 'Job cancelled.');
-      }, 'danger'));
+      nodes.push(twoTapTool(`cancel:${task.id}`, 'cancel', 'Cancel job', 'Confirm cancel', 'Click again to cancel this job', () => act('cancel the job', () => cancel(task.id), 'Job cancelled.')));
     }
     return nodes;
   }
 
+  // A repeating job is already scheduled again after a failed run, but that run can still be tried again now.
+  const failedOnSchedule = task => { const run = latestRun(task); return task.status === 'scheduled' && !!task.intervalSeconds && !task.pendingResumeId && !task.anchorAt && !!run && ['failed', 'needs_attention'].includes(runStatus(run)) && !(task.nextRunAt < Date.now() / 1000 + 120); };
   function retryButton(task) {
-    if (!retry || !['needs_attention', 'failed', 'cancelled'].includes(task.status)) return null;
+    if (!retry || !failedOnSchedule(task) && !['needs_attention', 'failed', 'cancelled'].includes(task.status)) return null;
     return button(task.status === 'cancelled' ? 'Restart' : 'Retry', async event => {
       const retryNode = event.currentTarget;
       retryNode.disabled = true;
@@ -494,7 +516,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     insightsOpen = false;
     selectedJob = task.id; selectedRun = null; conversationOpen = false;
     // Opening a job clears its "new" dot here and in the sidebar.
-    if (seen?.markSeen(task)) { renderedSignature = ''; onTasks(tasks); }
+    if (seen?.markSeen(task)) onTasks(tasks);
     runView = !task.intervalSeconds;
     renderDetail(); navigate('job'); $('#view-job').parentElement.scrollTop=0;
     $('#job-heading').focus();
@@ -509,6 +531,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   function jobActions(task, { compact = false, run = null } = {}) {
     const nodes = [];
     const small = compact ? ' is-compact' : '';
+    nodes.push(...stopButtons(task, small));
     if (task.status === 'paused' && resume) nodes.push(button('Resume', () => act('resume the job', () => resume(task.id), 'Job resumed.'), `secondary-button${small}`));
     const retryNode = (!run || run.runId === task.lastRunId) ? retryButton(task) : null;
     if (retryNode) { if (compact) retryNode.classList.add('is-compact'); nodes.push(retryNode); }
@@ -516,17 +539,9 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     if (!compact && (ENDED.has(task.status) || (!task.intervalSeconds && ['failed', 'needs_attention'].includes(task.status)))) nodes.push(button('Run again…', () => void beginCopy(task)));
     if (task.status === 'scheduled' && pause) nodes.push(button('Pause', () => act('pause the job', () => pause(task.id), 'Job paused. It won’t start again until you resume it.'), `secondary-button${small}`));
     if (['scheduled', 'running', 'waiting', 'needs_attention', 'paused', 'failed'].includes(task.status) && !(task.status === 'failed' && !task.intervalSeconds)) {
-      // Two taps: the first asks, the second cancels. Nothing else to undo it.
-      const stop = button('Cancel job', async () => {
-        if (!stop.classList.contains('is-confirming')) {
-          stop.classList.add('is-confirming'); stop.textContent = 'Confirm cancel';
-          setTimeout(() => { if (stop.isConnected) { stop.classList.remove('is-confirming'); stop.textContent = 'Cancel job'; } }, 4000);
-          return;
-        }
-        stop.disabled = true;
-        await act('cancel the job', () => cancel(task.id), 'Job cancelled.');
-      }, `secondary-button is-destructive${small}`);
-      nodes.push(stop);
+      const end = twoTapButton(`cancel:${task.id}`, 'Cancel job', 'Confirm cancel', () => act('cancel the job', () => cancel(task.id), 'Job cancelled.'), `secondary-button is-destructive${small}`);
+      if (task.intervalSeconds) end.title = 'End the whole job: this run and every later one';
+      nodes.push(end);
     }
     return nodes;
   }
@@ -549,8 +564,8 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     summary.append(jobTile('repeat', status));
     const copy = element('div', 'job-summary-copy');
     copy.append(element('strong', '', `${formatScheduledInterval(task.intervalSeconds)}${task.offHoursOnly ? ' · Off hours only' : ''}`), element('span', '', [agentLabel(task, runs[0]), task.projectPath ? basename(task.projectPath) : ''].filter(Boolean).join(' · ')));
-    copy.append(element('small', '', task.status === 'scheduled' && task.nextRunAt ? `Next run ${formatShortTime(task.nextRunAt)}` : task.status === 'paused' ? 'Paused · resume to put it back on schedule' : STATUS[status] || status));
-    summary.append(copy, pill(STATUS[status] || status, TONE[status] || 'muted'));
+    copy.append(element('small', '', task.status === 'scheduled' && task.nextRunAt ? `Next run ${formatShortTime(task.nextRunAt)}` : task.status === 'paused' ? 'Paused · resume to put it back on schedule' : statusText(status, runs[0])));
+    summary.append(copy, pill(statusText(status, runs[0]), TONE[status] || 'muted'));
     const actions = element('div', 'job-detail-actions');
     actions.append(...jobActions(task), button('Insight report', () => onInsight(task)));
     const done = runs.filter(run => runStatus(run) === 'completed').length;
@@ -581,7 +596,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
         leading: badge,
         title: `Run ${number}`,
         subtitle: [formatScheduledTime(run.startedAt), duration(run), tokensUsed ? `${compactNumber(tokensUsed)} tokens` : '', run.result && state !== 'completed' ? run.result : ''].filter(Boolean).join(' · '),
-        trailing: [pill(STATUS[state] || state, TONE[state] || 'muted')],
+        trailing: [pill(statusText(state, run), TONE[state] || 'muted')],
         onClick: () => { selectedRun = run.runId; runView = true; detailSignature = ''; renderDetail(); $('#view-job').parentElement.scrollTop = 0; },
         className: 'job-run-row',
       });
@@ -591,7 +606,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const workdir = workdirRow(latest?.worktree?.workdir || latest?.projectPath || task.projectPath || '', latest?.worktree?.workdir ? `Newest run's git worktree of ${latest.projectPath || task.projectPath}` : '');
     const readme = summaryCard(runFolders(task, latest), { refresh: !!latest && !['running', 'waiting'].includes(latest.status) && latest.finishedAt > Date.now() / 1000 - 60 });
     // The job's summary near the top: it's usually what you came to read.
-    content.replaceChildren(summary, actions, readme, stats, prompt, workdir, analytics);
+    content.replaceChildren(summary, actions, ...[stoppingNote(task)].filter(Boolean), readme, stats, prompt, workdir, analytics);
     // The same charts as the Dashboard, for this job only.
     renderItemAnalytics(analytics, jobRows(task, runs, metricsCache), { what: 'this job' });
     void sessionMetrics().then(metrics => { if (analytics.isConnected) renderItemAnalytics(analytics, jobRows(task, runs, metrics), { what: 'this job' }); }).catch(() => {});
@@ -643,7 +658,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     const technical=element('details','job-technical');technical.append(element('summary','','Schedule & technical details'));
     const extra=element('dl','session-stats-grid');technical.append(extra);
     for (const [key, value] of [
-      ['Agent / model', agentLabel(task, run)], ['Status', task.status === 'scheduled' && task.pendingResumeId ? 'Retry scheduled' : STATUS[run ? runStatus(run) : task.status] || task.status],
+      ['Agent / model', agentLabel(task, run)], ['Status', task.status === 'scheduled' && task.pendingResumeId ? 'Retry scheduled' : statusText(run ? runStatus(run) : task.status, run)],
       ['Permissions', (run ? run.dangerouslyBypassPermissions : task.dangerouslyBypassPermissions) ? 'Permission bypass enabled' : permissionLabel(run?.harness || task.harness, (run ? run.permissions : task.permissions) || 'provider-default')], ['Schedule', `${formatScheduledInterval(task.intervalSeconds)}${task.offHoursOnly ? ' · Off hours only' : ''}`], ['Project', run?.projectPath || task.projectPath || 'Not reported'],
       ['Job ID', task.id], ['Run ID', run?.runId || 'No runs yet'],
       ['Started', run ? formatScheduledTime(run.startedAt) : 'Not started'],
@@ -691,8 +706,10 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
     // Inside one run of a recurring job, only run-level actions; the rest are on its overview.
     const retryNode = task.intervalSeconds && (!run || run.runId === task.lastRunId) ? retryButton(task) : null;
     if (run) actions.append(button('Run insights', () => toggleRunInsights(true)));
-    actions.append(conversation, ...(task.intervalSeconds ? [retryNode].filter(Boolean) : jobActions(task, { run })), button('Insight report', () => onInsight(task)));
+    actions.append(conversation, ...(task.intervalSeconds ? [...(run && run.runId === task.lastRunId ? stopButtons(task) : []), retryNode].filter(Boolean) : jobActions(task, { run })), button('Insight report', () => onInsight(task)));
     content.insertBefore(actions,prompt);
+    const stopping = run && run.runId === task.lastRunId ? stoppingNote(task) : null;
+    if (stopping) content.insertBefore(stopping, prompt);
     if (task.status === 'scheduled' && task.pendingResumeId) content.insertBefore(element('p', 'scheduled-card-subtitle', `Retry scheduled: ${formatScheduledTime(task.nextRunAt)} · will continue the saved conversation.`), prompt);
     if (!task.intervalSeconds && (runs.length > 1 || selectedRun && !run)) {
       const label = element('label', 'job-run-picker', 'Run');
@@ -788,315 +805,15 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, pause, r
   $('#job-conversation-back').addEventListener('click', () => { conversationOpen = false; navigate('job'); $('#job-open-conversation')?.focus({ preventScroll: true }); });
   $('#job-refresh').addEventListener('click', () => void refresh());
 
-  // The jobs table: one line per job with its last runs as bars, so a job that
-  // keeps failing stands out. Completed summarizes the latest finished run.
-  const HISTORY = 12;
-  const median = values => { if (!values.length) return null; const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1; return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2; };
-  const seconds = value => value == null ? '—' : value < 60 ? `${Math.round(value)}s` : value < 3600 ? `${Math.round(value / 60)} min` : `${Math.floor(value / 3600)}h ${Math.round(value % 3600 / 60)}m`;
-  function jobStats(task) {
-    const runs = [...(runCache.get(task.id) || [])].sort((a, b) => a.startedAt - b.startedAt);
-    const states = runs.map(runStatus);
-    const ok = states.filter(state => state === 'completed').length;
-    const bad = states.filter(state => ['failed', 'needs_attention'].includes(state)).length;
-    const finished = runs.filter(run => run.finishedAt);
-    const tokens = runs.map(runTokens).filter(Boolean);
-    return {
-      runs,
-      recent: states.slice(-HISTORY),
-      rate: ok + bad ? ok / (ok + bad) : null,
-      typical: median(finished.map(run => Math.max(0, run.finishedAt - run.startedAt))),
-      tokens: tokens.length ? tokens.reduce((a, b) => a + b, 0) / tokens.length : null,
-    };
-  }
-  function historyBars(stats, task) {
-    const bars = element('span', 'job-history');
-    const tone = state => state === 'completed' ? 'good' : ['failed', 'needs_attention'].includes(state) ? 'bad' : ['waiting'].includes(state) ? 'wait' : ['running'].includes(state) ? 'busy' : 'muted';
-    for (let index = 0; index < HISTORY - stats.recent.length; index += 1) bars.append(element('span', 'job-history-bar is-empty'));
-    for (const [index, state] of stats.recent.entries()) {
-      const bar = element('span', `job-history-bar is-${tone(state)}`);
-      bar.title = formatScheduledTime(stats.runs.at(index - stats.recent.length).startedAt) + ' · ' + (STATUS[state] || state);
-      bars.append(bar);
-    }
-    const ok = stats.recent.filter(state => state === 'completed').length;
-    const bad = stats.recent.filter(state => ['failed', 'needs_attention'].includes(state)).length;
-    bars.setAttribute('role', 'img');
-    bars.setAttribute('aria-label', stats.recent.length ? `${task.title}, last ${stats.recent.length} runs: ${ok} worked, ${bad} failed` : `${task.title} hasn’t run yet`);
-    return bars;
-  }
-  // What each bar colour means. The swatches are real bars, so they follow the
-  // theme, accent and colour-vision setting just as the table does.
-  const LEGEND = [['good', 'Succeeded'], ['bad', 'Failed or needs you'], ['wait', 'Waiting for a limit'], ['busy', 'Running'], ['muted', 'Cancelled'], ['empty', 'No run yet']];
-  function historyLegend() {
-    const legend = element('div', 'job-history-legend');
-    legend.setAttribute('role', 'note');
-    legend.append(element('span', 'job-history-legend-title', `Last ${HISTORY} runs, oldest to newest:`));
-    for (const [tone, label] of LEGEND) {
-      const item = element('span', 'job-history-legend-item');
-      item.append(element('span', `job-history-bar is-${tone}`), element('span', '', label));
-      item.firstChild.setAttribute('aria-hidden', 'true');
-      legend.append(item);
-    }
-    return legend;
-  }
-  function cell(content, className = '') {
-    const node = element('td', className);
-    if (content instanceof Node) node.append(content); else node.textContent = content;
-    return node;
-  }
-  function renderRow(task, completedRun = null) {
-    const stats = jobStats(task);
-    const latest = completedRun || stats.runs.find(run => run.runId === task.lastRunId) || stats.runs.at(-1);
-    const status = completedRun || task.status === 'running' && latest ? runStatus(latest) : task.status;
-    const finished = !!completedRun || task.status === 'cancelled' || !task.intervalSeconds && ['completed', 'failed'].includes(task.status);
-    const unread = seen?.isUnseen(task) && (!completedRun || completedRun.runId === task.lastRunId);
-    const row = element('tr', `job-table-row is-${status}${unread ? ' is-unread' : ''}`);
-    row.addEventListener('click', event => { if (!event.target.closest('.job-table-actions button, .job-row-open')) openJob(task); });
-    const open = element('button', 'job-row-open');
-    open.type = 'button';
-    open.addEventListener('click', () => openJob(task));
-    const copy = element('span', 'job-row-copy');
-    const agent = getHarness(task.harness)?.label || task.harness;
-    const where = task.projectPath ? basename(task.projectPath) : '';
-    const count = stats.runs.length;
-    const runCount = filter === 'completed' && task.intervalSeconds && runCache.has(task.id)
-      ? `${count} ${count === 1 ? 'run' : 'runs'}` : '';
-    const title = element('span', 'job-row-title', task.title);
-    if (unread) {
-      const flag = element('span', 'job-new-pill', 'New');
-      flag.title = 'New result since you last opened this job';
-      title.append(' ', flag);
-    }
-    copy.append(title, element('span', 'job-row-subtitle', [runCount, task.status === 'cancelled' && completedRun ? 'Cancelled' : '', formatScheduledInterval(task.intervalSeconds), agent, where].filter(Boolean).join(' · ')));
-    open.append(jobTile(finished ? 'done' : task.intervalSeconds ? 'repeat' : 'clock', status), copy);
-    const name = cell(open, 'job-cell-name');
-    if (task.dangerouslyBypassPermissions && !finished) name.append(element('span', 'job-row-flag', 'Bypass'));
-    const state = element('span', 'job-row-state');
-    if (completedRun) state.append(badge(status));
-    else if (['running', 'waiting', 'failed', 'needs_attention', 'paused', 'cancelled'].includes(status) || finished) state.append(badge(status));
-    else if (task.nextRunAt && task.status === 'scheduled') {
-      state.append(element('span', 'job-row-when', formatShortTime(task.nextRunAt)));
-      if (latest && NEEDS_YOU.has(runStatus(latest))) state.append(badge(runStatus(latest)));
-    }
-    const rate = element('span', stats.rate == null ? '' : stats.rate >= .95 ? 'is-good' : stats.rate >= .8 ? 'is-warn' : 'is-bad', stats.rate == null ? '—' : `${Math.round(stats.rate * 100)}%`);
-    const lastTokens = completedRun && runTokens(completedRun);
-    const cells = filter === 'completed'
-      ? [name, cell(historyBars(stats, task)), cell(state),
-        cell(completedRun && duration(completedRun) || '—', 'is-number'),
-        cell(lastTokens ? compactNumber(lastTokens) : '—', 'is-number'),
-        cell(completedRun?.finishedAt ? formatShortTime(completedRun.finishedAt) : '—')]
-      : [name, cell(historyBars(stats, task)), cell(rate, 'is-number'), cell(seconds(stats.typical), 'is-number'), cell(stats.tokens ? compactNumber(stats.tokens) : '—', 'is-number'), cell(state)];
-    row.append(...cells);
-    const actions = element('td', 'job-table-actions');
-    if (native && (!completedRun || ENDED.has(task.status) || !task.intervalSeconds)) {
-      const group = element('div', 'job-row-tools');
-      group.append(...rowActions(task));
-      actions.append(group);
-    }
-    row.append(actions);
-    return row;
-  }
-
-  const SORTS = {
-    default: { label: 'Next run', completedLabel: 'Newest first' },
-    rate: { label: 'Success rate, lowest first' },
-    name: { label: 'Name' },
-    tokens: { label: 'Tokens per run, most first' },
-  };
-  function sortItems(items) {
-    if (sort === 'default') {
-      if (filter === 'completed') return items;
-      const next = item => item.task.status === 'running' || item.task.status === 'waiting' ? -1 : item.task.nextRunAt || Infinity;
-      return [...items].sort((a, b) => next(a) - next(b));
-    }
-    const key = { rate: item => jobStats(item.task).rate ?? 2, name: item => item.task.title.toLowerCase(), tokens: item => -(jobStats(item.task).tokens || 0) }[sort];
-    return [...items].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
-  }
-
-  function filtered() {
-    const ended = task => task.status === 'cancelled' || !task.intervalSeconds && ['completed', 'failed'].includes(task.status);
-    const active = tasks.filter(task => !ended(task));
-    const completed = [];
-    const finishTime = run => run?.finishedAt || run?.startedAt || 0;
-    for (const task of tasks) {
-      let latest = null;
-      for (const run of runCache.get(task.id) || []) {
-        if (!['completed', 'failed', 'cancelled'].includes(runStatus(run))) continue;
-        if (!latest || finishTime(run) > finishTime(latest)) latest = run;
-      }
-      if (ended(task) || (task.intervalSeconds && latest)) completed.push({ task, run: latest });
-    }
-    completed.sort((a, b) => (finishTime(b.run) || b.task.createdAt || 0) - (finishTime(a.run) || a.task.createdAt || 0));
-    return {
-      scheduled: active.filter(task => task.status !== 'paused').map(task => ({ task })),
-      attention: tasks.filter(task => {
-        if (NEEDS_YOU.has(task.status)) return true;
-        const latest = runCache.get(task.id)?.find(run => run.runId === task.lastRunId);
-        return task.status === 'scheduled' && latest && NEEDS_YOU.has(runStatus(latest));
-      }).map(task => ({ task })),
-      running: active.filter(task => ['running', 'waiting'].includes(task.status)).map(task => ({ task })),
-      paused: tasks.filter(task => task.status === 'paused').map(task => ({ task })),
-      completed,
-    };
-  }
-
-  function matches(item) {
-    if (!query) return true;
-    const { task } = item;
-    return [task.title, task.prompt, task.projectPath, getHarness(task.harness)?.label, task.model].some(text => String(text || '').toLowerCase().includes(query));
-  }
-
-  // New results: every job with something you haven't read, whichever tab it's
-  // under, newest first. Opening one reads it; so do its tick and Mark all as read.
-  const INBOX_SIZE = 5;
-  let inboxOpen = false, undoRead = null, undoTimer = null;
-  function readChanged() { renderedSignature = ''; renderList(); onTasks(tasks); }
   function latestRun(task) { return (runCache.get(task.id) || []).find(run => run.runId === task.lastRunId) || null; }
-  /** The last thing the run said, as one plain line. */
-  function resultLine(task, run) {
-    const said = [...(run?.events || [])].reverse().find(event => ['text', 'error'].includes(event.type) && event.text?.trim())?.text || run?.result || task.lastResult;
-    if (typeof said !== 'string') return '';
-    const lines = said.split('\n').filter(line => line.trim());
-    // A heading ("Summary") says less than the line under it.
-    const line = lines.find(item => !/^\s*#/.test(item)) || lines[0] || '';
-    return line.replace(/^[\s#>*-]+|[*`]+/g, '').trim().slice(0, 200);
-  }
-  function markAllRead(unread) {
-    const ids = unread.map(task => task.id);
-    if (!seen.markAll(unread)) return;
-    undoRead = ids;
-    clearTimeout(undoTimer);
-    undoTimer = setTimeout(() => { undoRead = null; readChanged(); }, 8000);
-    readChanged();
-    $('#job-inbox-undo')?.focus({ preventScroll: true });
-  }
-  function renderInbox() {
-    const box = $('#job-inbox');
-    const finished = task => latestRun(task)?.finishedAt || latestRun(task)?.startedAt || 0;
-    const unread = seen ? seen.unseen(tasks).sort((a, b) => finished(b) - finished(a)) : [];
-    // Something new since: the undo no longer describes what's on screen.
-    if (unread.length) { undoRead = null; clearTimeout(undoTimer); }
-    box.hidden = !unread.length && !undoRead;
-    box.classList.toggle('is-cleared', !unread.length);
-    if (box.hidden) { box.replaceChildren(); inboxOpen = false; return; }
-    const head = element('div', 'job-inbox-head');
-    const title = element('h3', '', unread.length ? 'New results' : `Marked ${undoRead.length} as read`);
-    title.id = 'job-inbox-title';
-    head.append(title);
-    if (!unread.length) {
-      const undo = button('Undo', () => { const ids = undoRead; undoRead = null; clearTimeout(undoTimer); seen.markUnseen(ids); readChanged(); }, 'text-button');
-      undo.id = 'job-inbox-undo';
-      head.append(undo);
-      box.replaceChildren(head);
-      return;
-    }
-    head.append(element('span', 'job-inbox-count', String(unread.length)), button('Mark all as read', () => markAllRead(unread), 'text-button job-inbox-clear'));
-    const list = element('ul', 'job-inbox-list');
-    for (const task of inboxOpen ? unread : unread.slice(0, INBOX_SIZE)) {
-      const run = latestRun(task);
-      const status = run ? runStatus(run) : task.status === 'scheduled' ? 'completed' : task.status;
-      const item = element('li', `job-inbox-item is-${status}`);
-      const open = element('button', 'job-inbox-open');
-      open.type = 'button';
-      open.addEventListener('click', () => openJob(task));
-      const copy = element('span', 'job-inbox-copy');
-      copy.append(element('strong', '', task.title));
-      const line = resultLine(task, run);
-      if (line) copy.append(element('span', 'job-inbox-line', line));
-      const end = element('span', 'job-inbox-end');
-      end.append(badge(status));
-      if (finished(task)) end.append(element('time', '', formatShortTime(finished(task))));
-      open.append(element('span', 'job-unseen-dot'), copy, end);
-      const read = element('button', 'job-inbox-read');
-      read.type = 'button';
-      read.title = 'Mark as read';
-      read.setAttribute('aria-label', `Mark ${task.title} as read`);
-      read.append(uiIcon('done'));
-      read.addEventListener('click', () => {
-        const at = [...list.children].indexOf(item);
-        if (!seen.markSeen(task)) return;
-        readChanged();
-        // The keyboard stays in the list, on the next one.
-        const rest = document.querySelectorAll('#job-inbox .job-inbox-read');
-        rest[Math.min(at, rest.length - 1)]?.focus({ preventScroll: true });
-      });
-      item.append(open, read);
-      list.append(item);
-    }
-    box.replaceChildren(head, list);
-    if (unread.length > INBOX_SIZE) box.append(button(inboxOpen ? 'Show fewer' : `Show all ${unread.length}`, () => { inboxOpen = !inboxOpen; renderInbox(); }, 'text-button job-inbox-more'));
-  }
-
-  function renderList() {
-    const signature = JSON.stringify([new Date().toDateString(), tasks, filter, query, page, sort, [...runCache], [...runErrors], seen?.version()]);
-    if (signature === renderedSignature) return;
-    renderedSignature = signature;
-    renderInbox();
-    const lists = filtered();
-    $('#job-search-wrap').hidden = !tasks.length;
-    $('#job-tools').hidden = !tasks.length;
-    const tiles = $('#job-filters');
-    tiles.hidden = !tasks.length;
-    tiles.replaceChildren(...FILTERS.map(item => {
-      const tile = element('button', `job-filter is-${item.id}${filter === item.id ? ' is-selected' : ''}`);
-      tile.type = 'button';
-      tile.setAttribute('aria-pressed', String(filter === item.id));
-      const top = element('span', 'job-filter-top');
-      const dot = element('span', 'job-filter-icon'); dot.append(icon(item.icon));
-      top.append(dot, element('strong', '', String(lists[item.id].length)));
-      tile.append(top, element('span', 'job-filter-label', item.label));
-      tile.addEventListener('click', () => { filter = item.id; page = 0; renderList(); });
-      return tile;
-    }));
-    const fragment = document.createDocumentFragment();
-    if (!tasks.length) {
-      const empty = element('div', 'scheduled-empty-state');
-      empty.append(jobTile('repeat', 'scheduled'), element('h3', '', 'No jobs yet'), element('p', '', 'Hand an agent something to do now, later, or every day. It keeps going even when Noai is closed.'));
-      empty.append(button('Create a job', () => showForm(), 'primary-button'));
-      listNode.replaceChildren(empty);
-      return;
-    }
-    const items = sortItems(lists[filter].filter(matches));
-    const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
-    page = Math.min(page, pages - 1);
-    const first = page * PAGE_SIZE;
-    const shown = items.slice(first, first + PAGE_SIZE);
-    const sortSelect = $('#job-sort');
-    sortSelect.replaceChildren(...Object.entries(SORTS).map(([id, item]) => new Option(filter === 'completed' && item.completedLabel ? item.completedLabel : item.label, id)));
-    sortSelect.value = sort;
-    if (shown.length) {
-      const wrap = element('div', 'job-table-wrap');
-      const table = element('table', 'job-table');
-      const caption = element('caption', 'sr-only', `${FILTERS.find(item => item.id === filter).label} jobs`);
-      const head = element('thead'), headRow = element('tr');
-      const columns = filter === 'completed' ? ['Job', 'Last 12 runs', 'Last result', 'Took', 'Tokens', 'Finished', ''] : ['Job', 'Last 12 runs', 'Success', 'Typical run', 'Tokens / run', 'Next', ''];
-      for (const [index, label] of columns.entries()) {
-        const th = element('th', [2, 3, 4].includes(index) && !(filter === 'completed' && index === 2) ? 'is-number' : '', label);
-        th.scope = 'col';
-        if (!label) th.append(element('span', 'sr-only', 'Actions'));
-        headRow.append(th);
-      }
-      head.append(headRow);
-      const body = element('tbody');
-      for (const item of shown) body.append(renderRow(item.task, item.run || null));
-      table.append(caption, head, body);
-      wrap.append(table);
-      fragment.append(wrap, historyLegend());
-    }
-    if (!items.length) {
-      const none = element('div', 'job-list job-list-empty');
-      none.append(element('p', '', query ? `No jobs match “${query}”.` : filter === 'attention' ? 'Nothing needs you. Nice.' : filter === 'running' ? 'Nothing is running right now.' : filter === 'paused' ? 'No paused jobs. Pause a scheduled job to hold it here until you resume it.' : filter === 'completed' ? 'Jobs with finished runs will show up here.' : 'No upcoming jobs.'));
-      fragment.append(none);
-    }
-    if (pages > 1) {
-      fragment.append(pagerNav({
-        label: 'Job pages', className: 'run-pager job-pager', page, pages,
-        text: `${first + 1}–${first + shown.length} of ${items.length} · Page ${page + 1} of ${pages}`,
-        previous: '‹ Previous', next: 'Next ›', first: 'First page', last: 'Last page',
-        go: target => { page = target; renderList(); $('#view-jobs').parentElement.scrollTop = 0; },
-      }));
-    }
-    listNode.replaceChildren(fragment);
-  }
+  const board = createJobsBoard({
+    runsOf: task => runCache.get(task.id) || [], latestRun, runStatus, statusText, isStopping, intervalLabel: formatScheduledInterval,
+    seen, openJob, rowActions: task => native ? rowActions(task) : [],
+    resumeButton: task => native && resume ? button('Resume', async event => { const node = event.currentTarget; node.disabled = true; await act('resume the job', () => resume(task.id), 'Job resumed.'); if (node.isConnected) node.disabled = false; }, 'secondary-button job-resume') : null,
+    stopButtons, retryButton, showForm: () => showForm(), button,
+    onRead: () => { renderList(); onTasks(tasks); },
+  });
+  function renderList() { board.render(tasks, runErrors); }
 
   async function refresh() {
     if (!native) { tasks = []; renderList(); return; }

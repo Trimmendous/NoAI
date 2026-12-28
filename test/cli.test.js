@@ -10,6 +10,13 @@ import { parse, defaultSocketPath, sendRequest } from '../bin/noai';
 import { serviceUnit, serviceFile } from '../scripts/service/systemd.mjs';
 import { launchdPlist, plistFile, launchdLabel } from '../scripts/service/launchd.mjs';
 
+test('stop ends the current run, by force only when asked', () => {
+  assert.deepEqual(parse(['jobs', 'stop', 'job-1']).request, { command: 'stop_run', id: 'job-1', force: false });
+  assert.deepEqual(parse(['jobs', 'stop', 'job-1', '--force']).request, { command: 'stop_run', id: 'job-1', force: true });
+  assert.throws(() => parse(['jobs', 'stop']), /jobs stop ID/);
+  assert.throws(() => parse(['jobs', 'stop', 'job-1', '--now']), /jobs stop ID/);
+});
+
 test('dry run validates the same options and explicitly opts out of creation', () => {
   const args = ['jobs', 'create', '--title', 'First review', '--prompt', 'Summarize', '--every', '1d'];
   const preview = parse([...args, '--dry-run', 'true']);

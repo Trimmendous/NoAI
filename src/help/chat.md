@@ -14,7 +14,7 @@ A chat stays in the folder it started in. Picking another folder starts a new ch
 
 - **Tabs** above the chat area are your open chats. **+** starts a new one.
 - **Split panes**: the buttons at the top of a pane split it right or down. Drag a tab onto a pane's edge to split there, or onto its middle to swap it in. Drag the line between panes to resize.
-- **Separate windows**: drag a tab outside the window, or use a pane's ↗ button, to open the chat in its own window. It has the same controls as the main window (bypass permissions, model, Continue and queued messages). Click that window's **Dock** handle to put it back as a tab, or drag it onto Noai: onto the tabs or the middle of a pane for a tab, onto a pane's edge to split.
+- **Separate windows**: drag a tab outside the window, or use a pane's ↗ button, to open the chat in its own window. It has the same controls as the main window (bypass permissions, model and queued messages). Click that window's **Dock** handle to put it back as a tab, or drag it onto Noai: onto the tabs or the middle of a pane for a tab, onto a pane's edge to split.
 
 ## Several chats at once in the sidebar
 
@@ -33,9 +33,11 @@ Press **⌘K** and type part of a chat's name, or open **Sessions**, which lists
 
 Agents ask before doing anything risky. In a chat nobody is there to click "allow", so actions that need approval are refused, unless you tick **Dangerously bypass permissions**, which lets the agent run anything. Only use that in folders you'd be fine losing.
 
+The agent and model menus are greyed out while a reply runs in that chat. You can change them when it ends, or press **Stop**.
+
 You can switch **Dangerously bypass permissions** at any time, even while the agent is working. Switched on mid-reply, it approves whatever the agent is asking and everything else it asks until the reply ends; from the next message the agent starts with permissions bypassed. Switch it off and the agent asks again. The box around the message field turns red while it's on. ⌘K › **Bypass permissions in this chat** does the same.
 
-**Continue** (beside Stop) runs the agent again in the same chat without a new message: handy after you've refused something, the agent stopped partway, or you've just switched on bypassing permissions.
+To carry on after a reply stopped partway, send a message such as "continue", or use ⌘K › **Continue this chat**.
 
 ## Agent commands
 

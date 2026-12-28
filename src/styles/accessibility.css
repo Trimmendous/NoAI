@@ -54,3 +54,4 @@
 .vision-red-green i:nth-child(1) { background: #0072b2; } .vision-red-green i:nth-child(2) { background: #d55e00; } .vision-red-green i:nth-child(3) { background: #e69f00; }
 .vision-blue-yellow i:nth-child(1) { background: #009e73; } .vision-blue-yellow i:nth-child(2) { background: #d55e00; } .vision-blue-yellow i:nth-child(3) { background: #cc79a7; }
 @media (max-width: 760px) { .vision-options { grid-template-columns: 1fr; } }
+:root[data-contrast='more'][data-theme] { --week-soft: var(--ink-soft); --week-rule: var(--line); }

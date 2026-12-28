@@ -79,12 +79,46 @@
   --palette-blue: #007aff;
   --palette-amber: #c26a00;
   --palette-purple: #8944d6;
+  /* The Jobs page (jobs-board.css): warm paper, violet for repeating jobs, teal for one-time ones. */
+  --week-ground: #dcdad4;
+  --week-body: #f4f2ed;
+  --week-well: #e4e1d9;
+  --week-now: #fffdf8;
+  --week-solid: #23211e;
+  --week-on: #ffffff;
+  --week-soft: #57534b;
+  --week-rule: #dfdbd2;
+  --week-repeat: #5636c8;
+  --week-once: #0c6a5e;
+  --week-pad-ink: #ffffff;
+  --week-alert: color-mix(in srgb, var(--error) 86%, #000000);
+  --week-alert-ink: #ffffff;
+  --week-shadow: 0 10px 26px rgba(0, 0, 0, 0.12);
+  --week-segment: #fffdf8;
+  --week-segment-shadow: 0 1px 3px rgba(0, 0, 0, 0.16), 0 0 0 .5px rgba(0, 0, 0, 0.05);
+  --week-danger: color-mix(in srgb, var(--error) 72%, #000000);
   --tour-scrim: rgba(0, 0, 0, 0.56);
   --tour-glow: rgba(255, 255, 255, 0.9);
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --week-ground: #0d0d0f;
+  --week-body: #1b1b1f;
+  --week-well: #28282d;
+  --week-now: #232328;
+  --week-solid: #efece4;
+  --week-on: #1a1917;
+  --week-soft: #b3b0a9;
+  --week-rule: #2c2c31;
+  --week-repeat: #a992ff;
+  --week-once: #5fd0bd;
+  --week-pad-ink: #131018;
+  --week-alert: color-mix(in srgb, var(--error) 62%, #000000);
+  --week-shadow: 0 0 0 1px #333338;
+  --week-segment: #55555b;
+  --week-segment-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --week-danger: var(--error);
   --tour-scrim: rgba(0, 0, 0, 0.7);
   --tour-glow: rgba(255, 255, 255, 0.85);
   --syntax-keyword: #fc5fa3;
@@ -254,4 +288,19 @@
   /* Models › Flocks: the selected bird's outline, and logos printed on a bird's body. */
   --flock-highlight: #ffd60a;
   --flock-mark: #ffffff;
+}
+
+/* Matrix and plugin themes bring their own colours; the Jobs page uses those
+   instead of its paper tones. */
+:root[data-skin][data-theme] {
+  --week-ground: var(--canvas);
+  --week-body: var(--surface);
+  --week-well: var(--surface-hover);
+  --week-now: var(--fill);
+  --week-solid: var(--accent);
+  --week-on: var(--accent-ink);
+  --week-soft: var(--ink-soft);
+  --week-rule: var(--line);
+  --week-shadow: var(--card-shadow);
+  --week-segment: var(--surface-hover);
 }

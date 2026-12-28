@@ -11,7 +11,7 @@ export function isNative() {
 // The tour swaps in sample data: reads it answers come from it, changes are refused,
 // anything else (agents, models, settings) still reaches the app.
 let demo = null;
-const DEMO_CHANGES = /^(create_|edit_|cancel_|retry_|pause_|resume_scheduled|delete_|set_digest|run_digest_now|start_run|run_chat_command|set_scheduled_task_auto_resume)/;
+const DEMO_CHANGES = /^(create_|edit_|cancel_|retry_|pause_|stop_scheduled|resume_scheduled|delete_|set_digest|run_digest_now|start_run|run_chat_command|set_scheduled_task_auto_resume)/;
 /** Answers reads from `handler(command, args)` (return undefined to pass through); null turns it off. */
 export function setDemoBridge(handler) { demo = typeof handler === 'function' ? handler : null; }
 export function demoActive() { return !!demo; }
@@ -121,6 +121,8 @@ export async function createScheduledTask(input) {
 export async function cancelScheduledTask(id) {
   return invoke('cancel_scheduled_task', { id });
 }
+/** Ends a job's current run only: asks the agent to stop, or kills it with `force`. */
+export async function stopScheduledRun(id, force) { return invoke('stop_scheduled_run', { id, force }); }
 export async function pauseScheduledTask(id) { return invoke('pause_scheduled_task', { id }); }
 export async function resumeScheduledTask(id) { return invoke('resume_scheduled_task', { id }); }
 export async function getScheduledTaskRuns(id) {

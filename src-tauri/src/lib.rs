@@ -120,6 +120,7 @@ pub fn run() {
             runtime::create_scheduled_task,
             runtime::edit_scheduled_task,
             runtime::cancel_scheduled_task,
+            runtime::stop_scheduled_run,
             runtime::pause_scheduled_task,
             runtime::resume_scheduled_task,
             runtime::retry_scheduled_task,

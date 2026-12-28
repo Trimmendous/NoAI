@@ -84,6 +84,12 @@ pub fn kill_process_tree(pid: u32) {
         .status();
 }
 
+/// Windows can't send Ctrl+C to a program without a console window, so the only
+/// way to stop an agent there is to end it.
+pub fn interrupt_process_tree(_pid: u32) -> Result<(), String> {
+    Err("Windows can’t ask an agent to stop by itself. Use Force stop instead.".into())
+}
+
 pub fn restrict_new_file(_options: &mut OpenOptions) {}
 
 pub fn restrict_dir(_path: &Path) -> std::io::Result<()> {
@@ -366,8 +372,16 @@ pub fn boot_time() -> Option<u64> {
 #[test]
 fn discovers_windows_cli_locations_and_shims() {
     let dirs = extra_executable_dirs(Path::new(r"C:\Users\example"));
-    for suffix in ["Programs/Ollama", "Google/Cloud SDK/google-cloud-sdk/bin", "npm", "Microsoft/WinGet/Links"] {
+    for suffix in [
+        "Programs/Ollama",
+        "Google/Cloud SDK/google-cloud-sdk/bin",
+        "npm",
+        "Microsoft/WinGet/Links",
+    ] {
         assert!(dirs.iter().any(|dir| dir.ends_with(suffix)));
     }
-    assert_eq!(executable_names("gcloud"), ["gcloud.exe", "gcloud.cmd", "gcloud.bat"]);
+    assert_eq!(
+        executable_names("gcloud"),
+        ["gcloud.exe", "gcloud.cmd", "gcloud.bat"]
+    );
 }

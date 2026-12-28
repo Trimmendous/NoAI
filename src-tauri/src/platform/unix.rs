@@ -37,12 +37,73 @@ pub fn inherit_admission_slots(command: &mut Command, slots: &[File]) {
     }
 }
 
-/// Kill a process group created by `isolate_process_group`.
+/// Kill a process group created by `isolate_process_group`, with the commands
+/// its agent moved into groups of their own (Claude Code does, for its shell).
 pub fn kill_process_tree(pid: u32) {
-    // SAFETY: callers pass the PID of a process-group leader they started.
+    // Read before the kill: orphans no longer say who started them.
+    let moved = Command::new("/bin/ps")
+        .args(["-axo", "pid=,ppid=,pgid="])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map(|out| {
+            moved_descendants(
+                &String::from_utf8_lossy(&out.stdout),
+                pid,
+                std::process::id(),
+            )
+        })
+        .unwrap_or_default();
+    // SAFETY: callers pass the PID of a process-group leader they started, and
+    // the others were just listed as its descendants.
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
+        for child in moved {
+            libc::kill(child as i32, libc::SIGKILL);
+        }
     }
+}
+
+/// Descendants of `pid` outside its process group, from `pid ppid pgid` rows.
+/// None unless `pid` is still our own child, so a reused PID is never followed.
+fn moved_descendants(rows: &str, pid: u32, own: u32) -> Vec<u32> {
+    let rows: Vec<[u32; 3]> = rows
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().map(|field| field.parse().ok());
+            Some([fields.next()??, fields.next()??, fields.next()??])
+        })
+        .collect();
+    if !rows.contains(&[pid, own, pid]) {
+        return Vec::new();
+    }
+    let mut family = vec![pid];
+    let mut next = 0;
+    while let Some(&parent) = family.get(next) {
+        for row in &rows {
+            if row[1] == parent && !family.contains(&row[0]) {
+                family.push(row[0]);
+            }
+        }
+        next += 1;
+    }
+    family.retain(|id| rows.iter().any(|row| row[0] == *id && row[2] != pid));
+    family
+}
+
+/// Ask a process group to stop, as Ctrl+C in a terminal does. The programs
+/// decide what to do about it; nothing is killed.
+pub fn interrupt_process_tree(pid: u32) -> Result<(), String> {
+    // SAFETY: callers pass the PID of a process-group leader they started.
+    if unsafe { libc::kill(-(pid as i32), libc::SIGINT) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    // Already gone: it stopped by itself.
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(());
+    }
+    Err(format!("Couldn’t ask the agent to stop: {error}"))
 }
 
 pub const TERMINAL_SUPPORTED: bool = true;
@@ -418,5 +479,20 @@ mod wake_tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("{BODY}\n"));
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::moved_descendants;
+
+    #[test]
+    fn finds_commands_that_left_the_agents_group_but_nobody_elses() {
+        // 10 is ours (1); 11 stayed in its group, 12 moved out and started 13.
+        let rows = "10 1 10\n 11 10 10\n12 11 12\n13 12 12\n20 1 20\n21 20 21\nbad row\n";
+        assert_eq!(moved_descendants(rows, 10, 1), [12, 13]);
+        // The PID now belongs to somebody else's process.
+        assert!(moved_descendants(rows, 10, 99).is_empty());
+        assert!(moved_descendants(rows, 30, 1).is_empty());
     }
 }

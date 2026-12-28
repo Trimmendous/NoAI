@@ -23,7 +23,7 @@ import { createStore, createInitialWorkspace, createConversation, createMessage,
 import { getHarness, preferredHarness, harnessOptionLabel, setHarnesses, pickableHarnesses } from './core/catalog.js';
 import { initTheme, normalizeHex, themeOwnsAccent } from './core/theme.js';
 import { initAccentPicker } from './components/accent-picker.js';
-import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate, getCustomLimits, setCustomLimits, resetCustomLimit, agentCommands } from './services/bridge.js';
+import { isNative, runtimeStatus, chooseProject, startRun, cancelRun, listenRunEvents, stopScheduledRun, providerUsage, resumeJobs, cancelResumeJob, retryResumeJob, setBackgroundMode, harnessModels, ensureProject, listScheduledTasks, createScheduledTask, cancelScheduledTask, getScheduledTaskRuns, listenScheduledTasks, connectEvents, activeRuns, activityMetrics, getRateGates, setRateGate, getCustomLimits, setCustomLimits, resetCustomLimit, agentCommands } from './services/bridge.js';
 import { loadInitialWorkspace, createWorkspacePersistence } from './services/workspace.js';
 import { basename, element, toast } from './components/dom.js';
 import { createMessageRenderer, enableRunButtons, setApprovalHandler, setRetryHandler } from './components/messages.js';
@@ -154,7 +154,7 @@ const scheduledTasks = initScheduledTasks({
   seen: { ...jobSeen, sync: tasks => { if (!demoActive()) jobSeen.sync(tasks); }, isUnseen: task => !demoActive() && jobSeen.isUnseen(task), unseen: tasks => demoActive() ? [] : jobSeen.unseen(tasks), markSeen: task => !demoActive() && jobSeen.markSeen(task), markAll: tasks => !demoActive() && jobSeen.markAll(tasks) }, onTasks: updateJobsBadge,
   findSession: findLocalSession,
   onInsight: task => openInsights({ kind: 'job', id: task.id, title: task.title }),
-  navigate: setView, list: listScheduledTasks, create: createScheduledTask, edit: editScheduledTask, retry: retryScheduledTask, cancel: cancelScheduledTask, pause: pauseScheduledTask, resume: resumeScheduledTask,
+  navigate: setView, list: listScheduledTasks, create: createScheduledTask, edit: editScheduledTask, retry: retryScheduledTask, cancel: cancelScheduledTask, stopRun: stopScheduledRun, pause: pauseScheduledTask, resume: resumeScheduledTask,
   getRuns: getScheduledTaskRuns, getResumeJobs: resumeJobs, fetchMetrics: chatMetrics, getModels: harnessModels, ensureProject, native, toast,
   getProjectPath: () => store.getState().projectPath,
   getAutoResume: () => store.getState().preferences.autoResume,
@@ -371,7 +371,7 @@ $('#composer-stats').addEventListener('click', () => {
 /** What the bypass switch does right now (the main composer and chat windows). */
 function bypassDescription(harness, run, dangerous) {
   return run && dangerous
-    ? (run.interactive ? 'On: everything this reply asks for is approved for you. The next message starts with permissions bypassed.' : 'On from your next message (or Continue). This reply keeps the permissions it started with.')
+    ? (run.interactive ? 'On: everything this reply asks for is approved for you. The next message starts with permissions bypassed.' : 'On from your next message. This reply keeps the permissions it started with.')
     : run && run.bypassed ? 'Off from your next message. This reply started with permissions bypassed and keeps them.'
     : run && run.interactive ? 'Off: this reply asks before acting. Turn on to approve everything it asks for.'
     : getHarness(harness)?.bypassDescription || '';
@@ -393,8 +393,11 @@ function updateComposer() {
   $('#send-button').title = $('#send-button').ariaLabel = run ? 'Queue message — sent when the agent finishes' : 'Send message';
   renderQueue(conversation);
   $('#stop-button').textContent = run?.waiting ? 'Cancel resume' : 'Stop';
-  $('#harness-select').disabled = !!run || preparingRun;
-  $('#model-select').disabled = !!run || preparingRun;
+  for (const [select, name] of [[$('#harness-select'), 'agent'], [$('#model-select'), 'model']]) {
+    select.disabled = !!run || preparingRun;
+    // On the label: a disabled menu shows no tooltip of its own.
+    select.closest('.select-wrap').title = select.disabled ? `You can change the ${name} when this reply ends` : '';
+  }
   $('#choose-project').disabled = !!run || preparingRun;
   // You can switch it while the agent works: a run that asks before acting is
   // then approved as it goes; any other run picks it up from the next message.
@@ -404,9 +407,6 @@ function updateComposer() {
   $('#composer-form').classList.toggle('is-dangerous', dangerous);
   $('#chat-bypass-label').textContent = `Dangerously bypass permissions for ${getHarness(harness)?.label || harness}`;
   $('#chat-bypass-description').textContent = bypassDescription(harness, run, dangerous);
-  // Continue: run again without a new message (after an approval was refused,
-  // the turn stopped, or you've just switched to bypassing permissions).
-  $('#continue-button').hidden = !native || !conversation?.messages.length || !!run || preparingRun || !detected?.installed;
   fitTextarea($('#prompt-input'));
   renderContextMeter($('#composer-context'), conversation?.context, conversation?.resumeId);
   renderChatStats(conversation);
@@ -1219,12 +1219,12 @@ function approveWaiting(conversationId) {
   }
 }
 const CONTINUE_PROMPT = 'Continue where you left off.';
+/** ⌘K › Continue this chat: run again without a new message. */
 async function continueChat(conversationId = active()?.id) {
   const conversation = store.getState().conversations.find(item => item.id === conversationId);
   if (!conversation || running(conversation.id) || preparingRun) return;
   await runPrompt(conversation, CONTINUE_PROMPT, { display: 'Continue' });
 }
-$('#continue-button').addEventListener('click', () => void continueChat());
 $('#harness-select').addEventListener('change', async event => {
   const selector = event.currentTarget;
   const harness = selector.value;
@@ -2009,11 +2009,10 @@ function chatWindowPayload(conversation) {
     agent: getHarness(conversation.harness)?.label || conversation.harness, model: conversation.model || '',
     project: conversation.projectPath ? basename(conversation.projectPath) : '',
     messages: conversation.messages, projectPath: conversation.projectPath || '', running: !!run, queued: conversation.queue?.length || 0, resumeId: conversation.resumeId || '', context: conversation.context || null,
-    // The composer's controls, mirrored: bypass, model, Continue and the queue.
+    // The composer's controls, mirrored: bypass, model and the queue.
     dangerous: !!conversation.dangerouslyBypassPermissions, bypassLabel: `Dangerously bypass permissions for ${getHarness(conversation.harness)?.label || conversation.harness}`,
     bypassDescription: bypassDescription(conversation.harness, run, !!conversation.dangerouslyBypassPermissions),
     models: modelChoices(conversation.harness, conversation.model || ''), modelLocked: !!run || preparingRun,
-    canContinue: native && conversation.messages.length > 0 && !run && !preparingRun && !!runtime.harnesses.find(item => item.id === conversation.harness)?.installed,
     queue: (conversation.queue || []).map(entry => ({ id: entry.id, text: entry.text })), queuePaused: !!conversation.queuePaused, sendNowId: run?.sendNowId || null, stopping: !!run?.stopping,
     status: run?.waiting ? waitLine(run) : run ? 'Working in your project · You can stop at any time.' : 'Enter to send · Shift + Enter for a new line',
   };
@@ -2060,7 +2059,6 @@ if (native) {
     else if (action === 'rename' && conversation && typeof title === 'string' && title.trim()) updateConversation(id, item => ({ ...item, title: title.replace(/\s+/g, ' ').trim().slice(0, 120) }));
     else if (action === 'dangerous' && conversation && typeof enabled === 'boolean') setDangerous(id, enabled);
     else if (action === 'model' && conversation && typeof model === 'string' && !running(id) && !preparingRun) setModel(model.slice(0, 200), conversation);
-    else if (action === 'continue' && conversation) await continueChat(id);
     else if (action === 'unqueue' && typeof entryId === 'string') unqueue(id, entryId);
     else if (action === 'send-next' && conversation && !running(id)) await sendNextQueued(id);
     else if (action === 'send-now' && typeof entryId === 'string' && running(id) && !running(id).stopping && conversation?.queue?.some(entry => entry.id === entryId)) await stopConversation(id, entryId);

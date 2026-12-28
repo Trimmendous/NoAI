@@ -1,7 +1,5 @@
 //! Local daemon control socket. One newline-delimited JSON request per connection.
 mod server {
-    #[cfg(unix)]
-    use std::{io::Read, os::unix::{fs::PermissionsExt, net::UnixListener}};
     use crate::{
         adapters::RunRequest,
         engine::{self, Engine, EngineEvent},
@@ -16,6 +14,11 @@ mod server {
         path::Path,
         sync::{Arc, Mutex},
         time::Duration,
+    };
+    #[cfg(unix)]
+    use std::{
+        io::Read,
+        os::unix::{fs::PermissionsExt, net::UnixListener},
     };
 
     const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
@@ -34,6 +37,12 @@ mod server {
         },
         Cancel {
             id: String,
+        },
+        /// Stops the job's current run only; the job keeps its schedule.
+        StopRun {
+            id: String,
+            #[serde(default)]
+            force: bool,
         },
         Pause {
             id: String,
@@ -505,6 +514,9 @@ mod server {
                 expected_last_run_id,
             )),
             Request::Cancel { id } => result(engine::cancel_scheduled_task(engine, id)),
+            Request::StopRun { id, force } => {
+                result(engine::stop_scheduled_run(&engine, &id, force))
+            }
             Request::Pause { id } => result(engine::pause_scheduled_task(engine, id)),
             Request::Resume { id } => result(engine::resume_scheduled_task(engine, id)),
             Request::Runs { id } => result(engine::get_scheduled_task_runs(engine, id)),

@@ -70,15 +70,14 @@ try {
     await dashboard.waitFor();
 
     await page.locator('button[data-view="jobs"]').evaluate(button => button.click());
-    const job = title => page.locator('.job-table-row').filter({ hasText: title });
+    const job = title => page.locator('.job-week-row').filter({ hasText: title });
     await job('Next review').waitFor();
-    assert.equal(await job('Paused review').count(), 0);
-    await page.locator('.job-filter.is-attention').click();
-    assert.equal(await job('Paused review').count(), 0);
     await page.locator('.job-filter.is-paused').click();
-    await job('Paused review').getByRole('button', { name: 'Resume', exact: true }).click();
+    assert.equal(await job('Next review').count(), 0);
+    await job('Paused review').hover();
+    await job('Paused review').getByRole('button', { name: 'Resume Paused review' }).click();
     await job('Paused review').waitFor({ state: 'detached' });
-    await page.locator('.job-filter.is-scheduled').click();
+    await page.locator('.job-filter.is-all').click();
     await job('Paused review').waitFor();
     await page.close();
   }

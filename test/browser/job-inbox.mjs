@@ -36,33 +36,36 @@ const nav = page.locator('.nav-item[data-view="jobs"]');
 await nav.click();
 const inbox = page.locator('#job-inbox'), items = inbox.locator('.job-inbox-item'), dot = page.locator('.jobs-unseen-dot');
 await items.first().waitFor();
-// Newest first, from Scheduled and Completed alike, five at a time.
-assert.equal(await inbox.locator('.job-inbox-count').innerText(), '6');
-assert.deepEqual(await items.locator('strong').allInnerTexts(), ['Draft release notes', 'Nightly dependency check', 'Check the backups', 'Review One', 'Review Two']);
-assert.match(await items.nth(1).innerText(), /Two packages have updates\.[\s\S]*Succeeded/);
-assert.match(await items.nth(2).innerText(), /Could not reach the server\.[\s\S]*Failed/);
-await inbox.getByRole('button', { name: 'Show all 6' }).click();
-assert.equal(await items.count(), 6);
-// The table marks the same jobs.
-await page.locator('.job-filter.is-scheduled').click();
-assert.equal(await page.locator('.job-table-row.is-unread', { hasText: 'Nightly' }).locator('.job-new-pill').count(), 1);
+// The failure stands on its own; the rest are newest first, one extra is shown rather than folded.
+const alert = page.locator('.job-alert');
+assert.match(await alert.innerText(), /Failed[\s\S]*Unread[\s\S]*Check the backups[\s\S]*Could not reach the server\./);
+assert.match(await inbox.locator('h3').innerText(), /Other unread results\s*5/);
+assert.deepEqual(await items.locator('strong').allInnerTexts(), ['Draft release notes', 'Nightly dependency check', 'Review One', 'Review Two', 'Review Three']);
+assert.match(await page.locator('.job-filter.is-unread').innerText(), /Unread\s*6/);
+assert.equal(await items.count(), 5);
+// The week marks the same jobs.
+assert.equal(await page.locator('.job-week-row.is-unread', { hasText: 'Nightly' }).count(), 1);
 await page.screenshot({ path: `${output}/inbox.png` });
+// Reading a one-time failure clears its card; it stays in the list.
+await alert.getByRole('button', { name: 'Mark as read' }).click();
+assert.equal(await alert.count(), 0);
+await page.locator('.job-week-row.is-you', { hasText: 'Check the backups' }).waitFor();
 // One at a time.
 await inbox.getByRole('button', { name: 'Mark Draft release notes as read' }).click();
-assert.equal(await items.count(), 5);
+assert.equal(await items.count(), 4);
 // Opening one reads it.
 await items.first().locator('.job-inbox-open').click();
 await page.locator('#job-heading').waitFor();
 await nav.click();
-await page.waitForFunction(() => document.querySelectorAll('.job-inbox-item').length === 4);
-assert.equal(await page.locator('.job-table-row.is-unread').count(), 0);
+await page.waitForFunction(() => document.querySelectorAll('.job-inbox-item').length === 3);
+assert.equal(await page.locator('.job-week-row.is-unread', { hasText: 'Nightly' }).count(), 0);
 // All at once, with a way back.
 await inbox.getByRole('button', { name: 'Mark all as read' }).click();
-assert.match(await inbox.innerText(), /Marked 4 as read\s*Undo/);
+assert.match(await inbox.innerText(), /Marked 3 as read\s*Undo/);
 assert.equal(await dot.isVisible(), false);
 await page.screenshot({ path: `${output}/cleared.png` });
 await inbox.getByRole('button', { name: 'Undo' }).click();
-assert.equal(await items.count(), 4);
+assert.equal(await items.count(), 3);
 assert.equal(await dot.isVisible(), true);
 await page.setViewportSize({ width: 420, height: 900 });
 await page.screenshot({ path: `${output}/narrow.png` });
@@ -72,7 +75,7 @@ await inbox.getByRole('button', { name: 'Mark all as read' }).click();
 await page.reload();
 await page.locator('#app:not([inert])').waitFor({ timeout: 15000 });
 await nav.evaluate(node => node.click());
-await page.locator('.job-table-row').first().waitFor();
+await page.locator('.job-week-row').first().waitFor();
 assert.equal(await inbox.isVisible(), false);
 assert.deepEqual(errors, []);
 console.log(`New results browser check passed. Screenshots in ${output}`);

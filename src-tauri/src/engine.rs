@@ -2,7 +2,7 @@ use crate::adapters::{self, RunEvent, RunRequest};
 use crate::{
     providers,
     scheduled_tasks::{
-        CreateTaskInput, DigestInput, JobInstructions, ScheduledTasks, Task, TaskRun,
+        CreateTaskInput, DigestInput, JobInstructions, ScheduledTasks, StopRequest, Task, TaskRun,
     },
     scheduler::{self, ResumeJob, Scheduler},
 };
@@ -23,6 +23,8 @@ struct ActiveRun {
     queue_reason: Option<String>,
     pid: Option<u32>,
     cancel: Option<oneshot::Sender<()>>,
+    /// You asked the agent to stop; it's still finishing up.
+    stopping: bool,
     /// An interactive run's open stdin and request, for approval answers.
     stdin: Option<(RunRequest, mpsc::UnboundedSender<StdinMessage>)>,
 }
@@ -116,6 +118,37 @@ impl ActiveRuns {
         } else {
             false
         }
+    }
+
+    /// Asks a run's agent to stop by itself, as Ctrl+C would. A run that has no
+    /// agent yet is simply cancelled. `None` when the run isn't active.
+    fn ask_to_stop(&self, run_id: &str) -> Option<Result<(), String>> {
+        let mut runs = self.0.lock().unwrap();
+        let run = runs.get_mut(run_id)?;
+        let Some(pid) = run.pid else {
+            let _ = run.cancel.take()?.send(());
+            return Some(Ok(()));
+        };
+        Some(crate::platform::interrupt_process_tree(pid).inspect(|()| run.stopping = true))
+    }
+
+    /// Kills a run's agent and everything it started, also when it is already
+    /// being cancelled or has exited and left commands behind.
+    fn force_stop(&self, run_id: &str) -> bool {
+        if self.cancel(run_id) {
+            return true;
+        }
+        let runs = self.0.lock().unwrap();
+        let Some(run) = runs.get(run_id) else {
+            return false;
+        };
+        kill_tree(run.pid);
+        true
+    }
+
+    fn stopping(&self, run_id: &str) -> bool {
+        let runs = self.0.lock().unwrap();
+        runs.get(run_id).is_some_and(|run| run.stopping)
     }
 
     pub fn cancel_all(&self) {
@@ -303,6 +336,7 @@ fn reserve_run(
                 queue_reason: None,
                 pid: None,
                 cancel: Some(cancel_tx),
+                stopping: false,
                 stdin: None,
             },
         );
@@ -627,6 +661,11 @@ fn launch_reserved(
             } else {
                 (status, None)
             };
+            let stopped = engine
+                .scheduled_tasks
+                .stop_request(id)
+                .filter(|_| status == "cancelled");
+            let result = stopped.map(|stop| stop.result().to_owned()).or(result);
             let automation = engine.scheduled_tasks.automation();
             if status == "waiting" {
                 let _ = engine.scheduled_tasks.waiting(id);
@@ -641,7 +680,8 @@ fn launch_reserved(
                     }
                 }
             } else {
-                let changes = if status == "cancelled" {
+                // What a run you stopped had changed is kept for review.
+                let changes = if status == "cancelled" && stopped.is_none() {
                     None
                 } else {
                     finish_worktree(&engine, id).await
@@ -654,7 +694,8 @@ fn launch_reserved(
                     scheduler::now_epoch(),
                 ) {
                     // Stopped because off hours ended: continue in the next window instead.
-                    let off_hours_stop = engine.off_hours_stops.lock().unwrap().remove(id);
+                    let off_hours_stop =
+                        engine.off_hours_stops.lock().unwrap().remove(id) && stopped.is_none();
                     let task = if off_hours_stop && status == "cancelled" {
                         let opens = automation.off_hours.next_start(scheduler::now_epoch() + 60);
                         let reason = format!(
@@ -847,20 +888,7 @@ pub fn cancel_scheduled_task(engine: Arc<Engine>, id: String) -> Result<(), Stri
             ) {
                 let old = engine.scheduler.cancel(&run_id)?;
                 if old.status != "running" {
-                    let mut event = RunEvent {
-                        run_id: old.run_id,
-                        conversation_id: old.conversation_id,
-                        kind: "done",
-                        text: Some("Cancelled".into()),
-                        resume_id: None,
-                        retry_at: None,
-                        event_id: None,
-                        usage: None,
-                        output_truncated: false,
-                        harness: None,
-                        model: None,
-                        approval: None,
-                    };
+                    let mut event = cancelled_event(old.run_id, old.conversation_id);
                     engine.scheduler.append_event(&run_id, &mut event)?;
                     engine.emit_run(event);
                 }
@@ -879,6 +907,85 @@ pub fn cancel_scheduled_task(engine: Arc<Engine>, id: String) -> Result<(), Stri
     Ok(())
 }
 
+/// Stops a job's current run and nothing else: a repeating job keeps its
+/// schedule. Without `force` the agent is asked to stop and may take a while (or
+/// not listen); with it, the agent and its commands are killed.
+pub fn stop_scheduled_run(engine: &Arc<Engine>, id: &str, force: bool) -> Result<Task, String> {
+    let _guard = engine.launch_gate.0.lock().unwrap();
+    let find = || {
+        engine
+            .scheduled_tasks
+            .list()
+            .into_iter()
+            .find(|task| task.id == id)
+            .ok_or_else(|| "Scheduled task not found".to_string())
+    };
+    let run_id = find()?
+        .last_run_id
+        .filter(|run_id| engine.scheduled_tasks.launchable(run_id))
+        .ok_or("This job has no run in progress.")?;
+    let stop = if force {
+        StopRequest::Forced
+    } else {
+        StopRequest::Asked
+    };
+    let before = engine.scheduled_tasks.request_stop(&run_id, Some(stop))?;
+    // Waiting for a limit or a connection: there's no agent to stop, only the retry.
+    let waiting = engine
+        .scheduler
+        .job(&run_id)
+        .is_some_and(|job| job.status == "waiting");
+    if waiting {
+        let old = engine.scheduler.cancel(&run_id)?;
+        let mut event = cancelled_event(old.run_id, old.conversation_id);
+        engine.scheduler.append_event(&run_id, &mut event)?;
+        let _ = engine.scheduled_tasks.append_event(&run_id, &event);
+        engine.scheduled_tasks.finish(
+            &run_id,
+            "cancelled",
+            stop.result().into(),
+            scheduler::now_epoch(),
+        )?;
+        engine.emit_run(event);
+    } else {
+        let sent = if force {
+            Some(engine.active_runs.force_stop(&run_id))
+                .filter(|found| *found)
+                .map(|_| Ok(()))
+        } else {
+            engine.active_runs.ask_to_stop(&run_id)
+        }
+        .unwrap_or_else(|| {
+            Err("This run is just starting or ending. Try again in a moment.".into())
+        });
+        if let Err(error) = sent {
+            engine.scheduled_tasks.request_stop(&run_id, None)?;
+            engine.scheduled_tasks.request_stop(&run_id, before)?;
+            return Err(error);
+        }
+    }
+    let task = find()?;
+    engine.emit_task(task.clone());
+    Ok(task)
+}
+
+fn cancelled_event(run_id: String, conversation_id: String) -> RunEvent {
+    RunEvent {
+        run_id,
+        conversation_id,
+        kind: "done",
+        text: Some("Cancelled".into()),
+        resume_id: None,
+        retry_at: None,
+        event_id: None,
+        usage: None,
+        output_truncated: false,
+        harness: None,
+        model: None,
+        approval: None,
+    }
+}
+
 /// Tries a waiting run again on the scheduler's next tick, instead of at its retry time.
 pub fn retry_resume_job(engine: Arc<Engine>, job_id: String) -> Result<(), String> {
     engine.scheduler.retry_soon(&job_id).map(|_| ())
@@ -892,20 +999,7 @@ pub fn cancel_resume_job(engine: Arc<Engine>, job_id: String) -> Result<(), Stri
     if previous.status == "running" && engine.active_runs.cancel(&previous.run_id) {
         return Ok(());
     }
-    let mut event = RunEvent {
-        run_id: previous.run_id,
-        conversation_id: previous.conversation_id,
-        kind: "done",
-        text: Some("Cancelled".into()),
-        resume_id: None,
-        retry_at: None,
-        event_id: None,
-        usage: None,
-        output_truncated: false,
-        harness: None,
-        model: None,
-        approval: None,
-    };
+    let mut event = cancelled_event(previous.run_id, previous.conversation_id);
     scheduler.append_event(&job_id, &mut event)?;
     engine.emit_run(event);
     Ok(())
@@ -1028,6 +1122,14 @@ async fn execute(
     if let Err(error) = write_result {
         kill_tree(child.id());
         let _ = child.wait().await;
+        // Asked to stop before it had read its instructions.
+        if engine.active_runs.stopping(&request.run_id) {
+            return ExecutionOutcome::terminal(RunEvent::new(
+                request,
+                "done",
+                Some("Cancelled".into()),
+            ));
+        }
         return ExecutionOutcome::terminal(RunEvent::new(
             request,
             "error",
@@ -1219,6 +1321,7 @@ async fn execute(
         (last_error, notices)
     });
 
+    let pid = child.id();
     let (cancelled, exit_result) = tokio::select! {
         _ = cancel_rx => {
             kill_tree(child.id());
@@ -1226,6 +1329,20 @@ async fn execute(
         }
         result = child.wait() => (false, result)
     };
+    // An agent that was asked to stop has, whatever its exit code says.
+    let asked = engine.active_runs.stopping(&request.run_id);
+    let cancelled = cancelled || asked;
+    if asked {
+        // A command it left behind can hold its output open: end that too.
+        let closed = async {
+            while !(output.is_finished() && errors.is_finished()) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        if tokio::time::timeout(LEFTOVER_WAIT, closed).await.is_err() {
+            kill_tree(pid);
+        }
+    }
     let mut summary = output.await.unwrap_or_default();
     let (stderr, notices) = errors.await.unwrap_or_default();
     // Warnings the CLI printed on stderr, shown with the run even when it succeeds.
@@ -1279,6 +1396,9 @@ async fn execute(
         structured_retry: summary.structured_retry,
     }
 }
+
+/// How long commands left behind by an agent that stopped when asked get to end.
+const LEFTOVER_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Default)]
 struct StreamSummary {
@@ -1554,12 +1674,20 @@ fn reconcile_stopped_resumes(engine: &Engine) {
         if task.status != "running" {
             continue;
         }
-        let Some(id) = task.last_run_id.as_deref() else { continue };
-        let Some(job) = engine.scheduler.job(id) else { continue };
-        if job.status != "needs_attention" || engine.active_runs.0.lock().unwrap().contains_key(id) {
+        let Some(id) = task.last_run_id.as_deref() else {
+            continue;
+        };
+        let Some(job) = engine.scheduler.job(id) else {
+            continue;
+        };
+        if job.status != "needs_attention" || engine.active_runs.0.lock().unwrap().contains_key(id)
+        {
             continue;
         }
-        match engine.scheduled_tasks.stopped_resume(id, &job.reason, job.updated_at) {
+        match engine
+            .scheduled_tasks
+            .stopped_resume(id, &job.reason, job.updated_at)
+        {
             Ok(Some(updated)) => engine.emit_task(updated),
             Ok(None) => {}
             Err(error) => eprintln!("Cannot reconcile stopped resume: {error}"),
@@ -2535,6 +2663,7 @@ mod tests {
                 queue_reason: None,
                 pid: Some(child.id()),
                 cancel: Some(cancel),
+                stopping: false,
                 stdin: None,
             },
         );
@@ -2543,6 +2672,46 @@ mod tests {
         assert!(receiver.blocking_recv().is_ok());
         assert!(!child.wait().unwrap().success());
         assert!(!active.cancel("run"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn asking_to_stop_interrupts_without_killing_and_force_still_works() {
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        // Ignores Ctrl+C, as an agent that doesn't listen would.
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "trap '' INT; echo ready; sleep 10; sleep 10"])
+            .stdout(std::process::Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut ready = [0; 6];
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut ready).unwrap();
+        let (cancel, mut receiver) = oneshot::channel();
+        let active = ActiveRuns::default();
+        active.0.lock().unwrap().insert(
+            "run".into(),
+            ActiveRun {
+                conversation_id: "conversation".into(),
+                harness: "fixture".into(),
+                model: None,
+                queue_reason: None,
+                pid: Some(child.id()),
+                cancel: Some(cancel),
+                stopping: false,
+                stdin: None,
+            },
+        );
+        assert!(!active.stopping("run"));
+        assert_eq!(active.ask_to_stop("run"), Some(Ok(())));
+        assert!(active.stopping("run"));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(child.try_wait().unwrap().is_none());
+        assert!(receiver.try_recv().is_err());
+        assert!(active.force_stop("run"));
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(active.ask_to_stop("other").is_none());
+        assert!(!active.force_stop("other"));
     }
 
     #[test]
@@ -2558,6 +2727,7 @@ mod tests {
                 queue_reason: None,
                 pid: None,
                 cancel: Some(cancel),
+                stopping: false,
                 stdin: None,
             },
         );

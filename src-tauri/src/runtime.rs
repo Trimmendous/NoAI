@@ -388,6 +388,11 @@ pub fn cancel_scheduled_task(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn stop_scheduled_run(app: AppHandle, id: String, force: bool) -> Result<Task, String> {
+    ipc::request(&app, json!({"command":"stop_run", "id":id, "force":force}))
+}
+
+#[tauri::command]
 pub fn pause_scheduled_task(app: AppHandle, id: String) -> Result<Task, String> {
     ipc::request(&app, json!({"command":"pause", "id":id}))
 }

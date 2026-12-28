@@ -328,7 +328,7 @@ try {
   await chat.locator('#edit-confirm').click();
   assert.equal(await chat.locator('.chat-tab').count(), 0);
   await chat.locator('button[data-view="jobs"]').click();
-  await chat.locator('.scheduled-empty-state').filter({hasText:'No jobs yet'}).waitFor();
+  await chat.locator('.job-week-blank').filter({hasText:'No jobs yet'}).waitFor();
   assert.equal(await chat.locator('[data-view="changes"]').count(), 0);
   await chat.locator('#scheduled-new-job').click();
   assert.equal(await chat.locator('#scheduled-worktree').count(), 0);
@@ -342,8 +342,8 @@ try {
   await chat.locator('#scheduled-interval').fill('2');
   await chat.locator('#scheduled-interval-unit').selectOption('3600');
   await chat.locator('#scheduled-submit').click();
-  const jobRow = title => chat.locator('.job-table-row').filter({has:chat.locator('.job-row-title', {hasText:title})});
-  await chat.locator('#scheduled-list .job-table-row').filter({hasText:'Recurring review'}).waitFor();
+  const jobRow = title => chat.locator('.job-week-row').filter({has:chat.locator('.job-row-title', {hasText:title})});
+  await chat.locator('#scheduled-list .job-week-row').filter({hasText:'Recurring review'}).waitFor();
   assert.equal(await chat.locator('#scheduled-dialog').evaluate(node => node.open), false);
   let task = await chat.evaluate(() => window.testTasks[0]);
   assert.equal(task.intervalSeconds, 7200);
@@ -373,7 +373,7 @@ try {
   await chat.reload();
   await chat.locator('button[data-view="chat"]').click();
   await chat.locator('button[data-view="jobs"]').click();
-  assert.equal(await chat.locator('#scheduled-list .job-table-row').count(), 2);
+  assert.equal(await chat.locator('#scheduled-list .job-week-row').count(), 2);
   // Edit and cancel live on the job page.
   const editFromDetail = async title => { await jobRow(title).click(); await chat.locator('#job-content').getByRole('button', {name:'Edit', exact:true}).click(); await chat.locator('#scheduled-dialog[open]').waitFor(); };
   await editFromDetail('Recurring review');
@@ -444,10 +444,8 @@ try {
   await chat.waitForFunction(() => window.testTasks.find(task => task.title === 'Recurring review edited').status === 'cancelled');
   await chat.locator('#job-back').click();
   assert.equal(await chat.evaluate(() => window.testTasks.find(task => task.title === 'Recurring review edited').status), 'cancelled');
-  await chat.locator('.job-filter.is-scheduled').click();
-  assert.equal(await jobRow('Recurring review edited').count(), 0);
-  await chat.locator('.job-filter.is-completed').click();
-  const cancelledJob = chat.locator('.job-table-row').filter({ hasText: 'Recurring review edited' }).filter({ hasText: 'Cancelled' });
+  await chat.locator('.job-filter.is-finished').click();
+  const cancelledJob = chat.locator('.job-week-row').filter({ hasText: 'Recurring review edited' }).filter({ hasText: 'Cancelled' });
   await cancelledJob.waitFor();
   assert.doesNotMatch(await cancelledJob.innerText(), /Run #/);
   await chat.evaluate(() => {
@@ -456,23 +454,23 @@ try {
     window.testTaskRuns = Object.fromEntries(window.testTasks.map(task => [task.id, [{runId:task.lastRunId, conversationId:`session-${task.id}`, status:task.id === 'Recurring waiting' ? 'waiting' : task.status, startedAt:2000000000, events: task.id === 'Failed check' ? [{type:'error', text:'Command failed'}] : [{type:'text',text:'Session output',model:'actual-model'}, {type:'usage',model:'actual-model',usage:{kind:'tokens',scope:'turn',inputTokens:120,outputTokens:40,cacheReadTokens:30}}, {type:'activity',text:'Read'}, {type:'waiting', retryAt:2100000000}]}]]));
   });
   await chat.locator('#scheduled-refresh').click();
-  await chat.locator('.job-filter.is-scheduled').click();
+  await chat.locator('.job-filter.is-all').click();
   const list = chat.locator('#scheduled-list');
-  await list.locator('.scheduled-status').filter({hasText:'Waiting for reset'}).waitFor();
-  assert.equal(await list.locator('.job-table-row').count(), 2);
+  await list.locator('.job-state').filter({hasText:'Waiting for reset'}).waitFor();
+  // Ended jobs aren't here.
+  assert.equal(await list.locator('.job-week-row').count(), 3);
   assert.match(await list.innerText(), /Needs attention/);
   await chat.locator('.job-filter.is-attention').click();
-  assert.equal(await chat.locator('#scheduled-list .job-table-row').count(), 2);
-  await chat.locator('.job-filter.is-completed').click();
-  // 30 completed jobs and one failed job.
-  assert.equal(await list.locator('.job-table-row').count(), 20);
+  assert.equal(await chat.locator('#scheduled-list .job-week-row').count(), 2);
+  await chat.locator('.job-filter.is-finished').click();
+  assert.equal(await list.locator('.job-week-row').count(), 15);
   assert.match(await list.innerText(), /Succeeded/);
-  assert.match(await chat.locator('.job-pager').innerText(), /1–20 of 31/);
-  await chat.locator('.job-pager').getByRole('button', {name:'Next ›'}).click();
-  assert.equal(await list.locator('.job-table-row').count(), 11);
+  assert.match(await list.locator('.job-pager').innerText(), /1–15 of 30/);
+  await list.getByRole('button', {name:'Next page'}).click();
+  assert.match(await list.locator('.job-pager').innerText(), /16–30 of 30/);
+  assert.equal(await list.locator('.job-week-row').count(), 15);
   await chat.locator('#job-search').fill('Finished 7');
-  assert.equal(await list.locator('.job-table-row').count(), 1);
-  assert.equal(await chat.locator('.job-pager').count(), 0);
+  assert.equal(await list.locator('.job-week-row').count(), 1);
   await chat.locator('#job-search').fill('');
   await chat.locator('#scheduled-title').scrollIntoViewIfNeeded();
   await chat.screenshot({path:'/tmp/noai-check/jobs-overview.png', fullPage:true});
@@ -483,7 +481,7 @@ try {
   await jobRow('Finished 0').click();
   await chat.locator('#job-heading').filter({hasText:'Finished 0'}).waitFor();
   await chat.locator('#job-back').click();
-  await chat.locator('.job-filter.is-scheduled').click();
+  await chat.locator('.job-filter.is-all').click();
   await jobRow('Recurring waiting').click();
   await chat.locator('#job-content .job-run-row').first().click();
   assert.match(await chat.locator('#job-content').innerText(), /actual-model/);
@@ -504,7 +502,7 @@ try {
     window.testJobs.push({runId:'Recurring waiting-run', status:'running'});
   });
   await chat.locator('#scheduled-refresh').click();
-  await jobRow('Recurring waiting').locator('.scheduled-status').filter({hasText:'Running'}).waitFor();
+  await jobRow('Recurring waiting').locator('.job-state').filter({hasText:'Running'}).waitFor();
   await chat.evaluate(() => {
     window.testJobs.find(job => job.runId === 'Recurring waiting-run').status = 'waiting';
     window.testTasks = window.testTasks.filter(task => !task.title.startsWith('Finished'));
