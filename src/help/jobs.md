@@ -14,7 +14,9 @@ Open **Jobs → New job** and give it a title, what to do, an agent, and a folde
 Across the top: anything that **needs you**, what's **running now**, and results you haven't read. Below is the coming week, one row per job:
 
 - **Repeats** (round, violet) and **One time** (square, teal) are separate. A wide band means the same runs every day; a single pad is one run at that time. **Later** shows the date of anything past this week.
-- **Finished** is its own tab: jobs that are over, newest first. Long lists have page arrows underneath.
+- **Finished** is its own tab: jobs that are over, newest first.
+- **Used so far** is what a job has cost, with its tokens underneath. A repeating job adds up every run. **≈** means the cost is estimated from its tokens at API list prices; on a subscription you don't pay it. Point at it for details.
+- Every section shows 20 jobs at a time, with page arrows underneath when there are more.
 - The tabs under the title show one kind of job; **Current** is everything that hasn't ended. Point at a row for quick actions like Pause, Stop run and Cancel job.
 - **Try again** on a failed job runs it once more in about a minute. A repeating job keeps its usual times.
 

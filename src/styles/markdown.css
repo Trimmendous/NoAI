@@ -50,7 +50,13 @@
 .code-block .command-output { overflow: auto; min-height: 20px; max-height: 320px; padding: 4px 14px 12px; color: var(--ink); overscroll-behavior: contain; }
 .command-output:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .command-input { display: flex; gap: 8px; padding: 0 10px 10px; }
-.command-input .text-field { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12.5px; }
+.command-field { position: relative; flex: 1; min-width: 0; }
+.command-input .text-field { width: 100%; font-family: var(--font-mono); font-size: 12.5px; }
+.command-field:has(.command-eye:not([hidden])) .text-field { padding-inline-end: 38px; }
+.command-eye { position: absolute; top: calc(50% - 14px); inset-inline-end: 4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-pill); color: var(--ink-soft); background: none; cursor: pointer; }
+.command-eye:hover { color: var(--ink); background: var(--fill-hover); }
+.command-eye:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.command-eye svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .code-block pre code { padding: 0; background: none; font-size: inherit; }
 
 .markdown-table-wrap { max-width: 100%; margin: 12px 0; overflow-x: auto; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--line); }

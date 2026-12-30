@@ -194,14 +194,18 @@ pub fn read_terminal(
 }
 
 /// Whether what is typed stays invisible right now, as at a password prompt.
-pub fn terminal_hides_input(terminal: &File) -> bool {
+/// `asks_password` is whether the output ends in one: full-screen programs and
+/// line editors also turn echo off, to draw what is typed themselves.
+pub fn terminal_hides_input(terminal: &File, asks_password: bool) -> bool {
     use std::os::fd::AsRawFd;
     // SAFETY: tcgetattr only fills the zeroed struct.
     unsafe {
         let mut mode: libc::termios = std::mem::zeroed();
         libc::tcgetattr(terminal.as_raw_fd(), &mut mode) == 0
             && mode.c_lflag & libc::ECHO == 0
-            && mode.c_lflag & libc::ICANON != 0
+            // Most programs keep reading whole lines. sudo-rs (Ubuntu's sudo)
+            // reads key by key to print a * for each, but still echoes Enter.
+            && (mode.c_lflag & (libc::ICANON | libc::ECHONL) != 0 || asks_password)
     }
 }
 

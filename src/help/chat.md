@@ -49,6 +49,6 @@ When a reply contains a shell command, press **Run** above it. The output opens 
 
 - The command runs in the chat's folder, as you. The agent's permission settings don't apply to it, so read it first.
 - Noai asks before commands that look risky, such as ones that use `sudo` or delete files. It can't recognise every risky command.
-- If a command asks for a password or a yes or no, answer in the box under the output. Passwords are hidden and never saved.
+- If a command asks for a password or a yes or no, answer in the box under the output. Passwords are hidden as you type and never saved; the eye button shows what you typed.
 - The agent doesn't see the output by itself. **Add to message** puts the command and its output in your message box, so you can check it, add a question and send it.
 - Output is kept until you close Noai. Run isn't available on Windows yet.

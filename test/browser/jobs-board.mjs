@@ -38,14 +38,24 @@ try {
       job('domain', 'Renew the domain name', 'scheduled', null, at(26, 9) + 19 * DAY, null),
       job('cert', 'Replace the security certificate', 'scheduled', null, at(26, 9) + 400 * DAY, null),
       job('notes', 'Draft release notes', 'completed', null, null, 'completed', at(26, 14), 360),
-      ...Array.from({ length: 19 }, (_, i) => job(`done-${i}`, `Old task ${i + 1}`, i % 3 ? 'completed' : 'cancelled', i % 3 ? null : DAY, null, 'completed', at(24 - i, 9), 300)),
+      ...Array.from({ length: 29 }, (_, i) => job(`done-${i}`, `Old task ${i + 1}`, i % 3 ? 'completed' : 'cancelled', i % 3 ? null : DAY, null, 'completed', at(24 - i, 9), 300)),
     ];
+    // Two runs of one job, a run known only by its session, and one with nothing but its own saved events.
+    const usage = (inputTokens, outputTokens) => ({ kind: 'tokens', scope: 'turn', inputTokens, outputTokens });
+    const run = id => window.jobs.find(item => item.task.id === id).runs.at(-1);
+    window.metrics = [
+      { id: 1, runId: 'suite-old', harness: 'codex', model: 'gpt-test', type: 'usage', at: at(25, 14), usage: usage(1000000, 100000) },
+      { id: 2, runId: 'suite-run', harness: 'codex', model: 'gpt-test', type: 'usage', at: at(26, 14), usage: usage(500000, 0) },
+      { id: 3, runId: 'local:codex:s-1', sessionId: 's-1', harness: 'codex', model: 'no-such-model', type: 'usage', at: at(26, 7), usage: usage(2000, 500) },
+    ];
+    run('digest').events.push({ type: 'session', resumeId: 's-1' });
+    run('notes').events.push({ type: 'usage', model: 'gpt-test', usage: usage(100000, 0) });
     if (!localStorage.getItem('noai.seenJobRuns')) localStorage.setItem('noai.seenJobRuns', JSON.stringify(Object.fromEntries(window.jobs.filter(item => item.task.lastRunId && !['backups', 'nightly', 'notes'].includes(item.task.id)).map(item => [item.task.id, item.task.lastRunId]))));
     window.__TAURI__ = { event: { listen: async () => () => {} }, core: { invoke: async (command, args) => {
       if (command === 'list_scheduled_tasks') return structuredClone(window.jobs.map(item => item.task));
       if (command === 'resume_scheduled_task') { const { task } = window.jobs.find(item => item.task.id === args.id); Object.assign(task, { status: 'scheduled', nextRunAt: task.nextRunAt + 7 * DAY }); return structuredClone(task); }
       if (command === 'get_scheduled_task_runs') return structuredClone(window.jobs.find(item => item.task.id === args.id)?.runs || []);
-      return { get_tour: { seen: true }, load_workspace: null, runtime_status: { platform: 'linux', harnesses: [{ id: 'codex', label: 'Codex', installed: true }] }, get_activity_metrics: { records: [] }, list_local_sessions: { sessions: [] } }[command] ?? [];
+      return { get_tour: { seen: true }, load_workspace: null, runtime_status: { platform: 'linux', harnesses: [{ id: 'codex', label: 'Codex', installed: true }] }, get_activity_metrics: { records: window.metrics }, get_model_prices: { models: { 'codex/gpt-test': { kind: 'priced', price: { i: 2, o: 10 } } }, fetched: 0 }, list_local_sessions: { sessions: [] } }[command] ?? [];
     } } };
   });
   await page.goto(process.env.NOAI_PREVIEW || 'http://127.0.0.1:1420');
@@ -70,6 +80,15 @@ try {
   assert.deepEqual(await cells('Rebuild the search index'), ['Off hours', 'Off hours each day']);
   assert.match(await row('Investigate slow sign-in').innerText(), /Waiting until 4:45 PM/);
   assert.match((await cells('Replace the security certificate'))[0], /2028/);
+  // What each job used: every run added up, at list prices.
+  const used = title => row(title).locator('.job-week-used');
+  await used('Run the full test suite').locator('b').waitFor();
+  assert.deepEqual(await used('Run the full test suite').locator('b, small').allInnerTexts(), ['≈ $4.00', '1.6M tokens']);
+  assert.match(await used('Run the full test suite').getAttribute('title'), /^All 2 runs: 1\.5M tokens in, 100K out\. \$4\.00\. Estimated/);
+  assert.deepEqual(await used('Morning reading list').locator('b, small').allInnerTexts(), ['No price', '2.5K tokens']);
+  assert.equal(await used('Weekly cost report').innerText(), 'Not reported');
+  assert.equal(await used('Record the demo video').innerText(), '');
+  await page.screenshot({ path: `${output}/used.png` });
   // A pad sits under its own day.
   const x = async locator => { const box = await locator.boundingBox(); return box.x + box.width / 2; };
   const monday = page.locator('.job-week-head > span').filter({ hasText: 'Mon' });
@@ -79,15 +98,15 @@ try {
   assert.equal(await finished.count(), 0);
   assert.equal(await page.getByRole('button', { name: /^Show \d+ more|^Show fewer/ }).count(), 0);
   await page.locator('.job-filter.is-finished').click();
-  assert.equal(await finished.locator('.job-week-row').count(), 15);
-  assert.match(await finished.locator('.job-week-row').first().innerText(), /Draft release notes[\s\S]*Succeeded\s*2:06 PM/);
-  assert.match(await pager.innerText(), /1–15 of 20/);
+  assert.equal(await finished.locator('.job-week-row').count(), 20);
+  assert.match(await finished.locator('.job-week-row').first().innerText(), /Draft release notes[\s\S]*Succeeded\s*2:06 PM[\s\S]*≈ \$0\.20/);
+  assert.match(await pager.innerText(), /1–20 of 30/);
   assert.equal(await page.getByRole('button', { name: 'Previous page' }).isDisabled(), true);
   await page.screenshot({ path: `${output}/finished.png` });
   await page.getByRole('button', { name: 'Next page' }).focus();
   await page.keyboard.press('Enter');
-  assert.match(await pager.innerText(), /16–20 of 20/);
-  assert.equal(await finished.locator('.job-week-row').count(), 5);
+  assert.match(await pager.innerText(), /21–30 of 30/);
+  assert.equal(await finished.locator('.job-week-row').count(), 10);
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Previous page');
   // Searching the current jobs finds ended ones too.
   await page.locator('.job-filter.is-all').click();
@@ -115,7 +134,7 @@ try {
     const paint = colors => { context.fillStyle = '#000'; context.fillRect(0, 0, 1, 1); for (const color of colors) { context.fillStyle = color; context.fillRect(0, 0, 1, 1); } return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3); };
     const light = rgb => { const [r, g, b] = rgb.map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
     const low = [];
-    for (const node of document.querySelectorAll('.job-alert strong, .job-alert-unread, .job-live small, .job-inbox small, .job-filter, .job-pad, .job-band, .job-state b, .job-week-paused span, .job-resume, .job-week-name :is(strong, small), .job-week-section > h3, .job-ran, .job-live-actions button, .job-pager span')) {
+    for (const node of document.querySelectorAll('.job-alert strong, .job-alert-unread, .job-live small, .job-inbox small, .job-filter, .job-pad, .job-band, .job-state b, .job-week-paused span, .job-resume, .job-week-name :is(strong, small), .job-week-section > h3, .job-ran, .job-week-used :is(b, small), .job-live-actions button, .job-pager span')) {
       if (!node.checkVisibility()) continue;
       const behind = []; for (let at = node; at; at = at.parentElement) behind.unshift(getComputedStyle(at).backgroundColor);
       const back = light(paint(behind)), text = light(paint([...behind, getComputedStyle(node).color]));
@@ -157,6 +176,18 @@ try {
   await page.getByRole('button', { name: 'Resume Sort new GitHub issues' }).click();
   await row('Sort new GitHub issues').locator('.job-week-paused').waitFor({ state: 'detached' });
   assert.deepEqual(await cells('Sort new GitHub issues'), ['9 AM']);
+  // Repeating and one-time jobs page on their own.
+  await page.evaluate(() => { for (let i = 0; i < 16; i++) for (const every of [86400, null]) window.jobs.push({ task: { ...window.jobs.find(item => item.task.id === (every ? 'access' : 'invoice')).task, id: `more-${i}-${every}`, title: `Extra ${i}`, intervalSeconds: every }, runs: [] }); });
+  await page.locator('#scheduled-refresh').click();
+  await page.locator('.is-repeat .job-pager').waitFor();
+  assert.match(await page.locator('.job-week-section.is-repeat .job-pager').innerText(), /1–20 of 26/);
+  assert.match(await page.locator('.job-week-section.is-once .job-pager').innerText(), /1–20 of 23/);
+  await page.locator('.job-week-section.is-once').getByRole('button', { name: 'Next page' }).click();
+  assert.match(await page.locator('.job-week-section.is-once .job-pager').innerText(), /21–23 of 23/);
+  assert.match(await page.locator('.job-week-section.is-repeat .job-pager').innerText(), /1–20 of 26/);
+  await page.evaluate(() => { window.jobs = window.jobs.filter(item => !item.task.id.startsWith('more-')); });
+  await page.locator('#scheduled-refresh').click();
+  await page.locator('.is-repeat .job-pager').waitFor({ state: 'detached' });
   // Narrow: the next run in words instead of the grid.
   await page.setViewportSize({ width: 390, height: 900 });
   assert.match(await row('Record the demo video').locator('.job-week-next').innerText(), /Tomorrow 9 AM/);

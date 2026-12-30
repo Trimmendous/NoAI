@@ -68,7 +68,7 @@ pub fn read_terminal(
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-pub fn terminal_hides_input(_terminal: &std::fs::File) -> bool {
+pub fn terminal_hides_input(_terminal: &std::fs::File, _asks_password: bool) -> bool {
     false
 }
 

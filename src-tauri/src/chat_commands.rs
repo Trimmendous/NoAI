@@ -136,6 +136,39 @@ fn take_text(bytes: &mut Vec<u8>) -> String {
     text
 }
 
+/// Keeps the line the output is on now, without growing for ever.
+fn keep_last_line(line: &mut Vec<u8>, bytes: &[u8]) {
+    if let Some(end) = bytes.iter().rposition(|byte| *byte == b'\n') {
+        line.clear();
+        line.extend_from_slice(&bytes[end + 1..]);
+    } else {
+        line.extend_from_slice(bytes);
+    }
+    let extra = line.len().saturating_sub(400);
+    line.drain(..extra);
+}
+
+/// Whether the output ends in a question for a password, with or without a *
+/// for each character typed so far.
+fn asks_password(line: &[u8]) -> bool {
+    let line = String::from_utf8_lossy(line).to_lowercase();
+    let line = line.trim_end().trim_end_matches('*').trim_end();
+    line.ends_with([':', '：'])
+        && [
+            "password",
+            "passphrase",
+            "passcode",
+            "passwort",
+            "contraseña",
+            "mot de passe",
+            "senha",
+            "parola",
+            "wachtwoord",
+        ]
+        .iter()
+        .any(|word| line.contains(word))
+}
+
 /// Relays a started command to `send` until it ends.
 fn follow(id: &str, mut child: Child, send: impl Fn(Update)) {
     let terminal = running()
@@ -144,6 +177,7 @@ fn follow(id: &str, mut child: Child, send: impl Fn(Update)) {
     let mut open = terminal.is_some();
     let (mut pending, mut buffer) = (Vec::new(), vec![0; 16 * 1024]);
     let (mut sent, mut secret) = (Instant::now(), false);
+    let mut line = Vec::new();
     let mut ended: Option<(Option<i32>, bool, Instant)> = None;
     loop {
         let mut quiet = true;
@@ -152,12 +186,14 @@ fn follow(id: &str, mut child: Child, send: impl Fn(Update)) {
                 match crate::platform::read_terminal(terminal, &mut buffer, BATCH_EVERY) {
                     Ok(Some(count)) if count > 0 => {
                         pending.extend_from_slice(&buffer[..count]);
+                        keep_last_line(&mut line, &buffer[..count]);
                         quiet = false;
                     }
                     Ok(None) => {}
                     _ => open = false,
                 }
-                let hides = open && crate::platform::terminal_hides_input(terminal);
+                let hides =
+                    open && crate::platform::terminal_hides_input(terminal, asks_password(&line));
                 if hides != secret {
                     secret = hides;
                     send(Update::Secret { on: secret });
@@ -391,6 +427,47 @@ mod tests {
         session.exit();
         assert!(session.output.contains("got 7"), "{}", session.output);
         assert!(!session.output.contains("hunter2"));
+    }
+
+    /// sudo-rs and sudo's `pwfeedback` read key by key, to print a * for each.
+    #[test]
+    fn a_password_prompt_that_reads_key_by_key_is_hidden_too() {
+        for (modes, prompt) in [
+            ("-echo -icanon echonl", "[sudo: authenticate] Clave: "),
+            ("-echo -icanon -echonl", "[sudo] password for me: "),
+        ] {
+            let mut session = run(
+                &format!(
+                    "stty {modes}; printf '{prompt}'; read -r p; stty sane; echo \"got ${{#p}}\""
+                ),
+                Path::new("/"),
+            );
+            session.until(|update, _| *update == Update::Secret { on: true });
+            press(&session.id, "main", b"hunter2\n", false).unwrap();
+            session.until(|update, _| *update == Update::Secret { on: false });
+            session.exit();
+            assert!(session.output.contains("got 7"), "{}", session.output);
+            assert!(!session.output.contains("hunter2"));
+        }
+        // A menu or line editor turns echo off as well, and isn't a password.
+        let mut menu = run(
+            "stty -echo -icanon; printf 'Pick one: '; sleep 0.4; stty sane",
+            Path::new("/"),
+        );
+        menu.until(|update, _| {
+            assert_ne!(*update, Update::Secret { on: true });
+            matches!(update, Update::Exit { .. })
+        });
+    }
+
+    /// This computer's own sudo. Types nothing, and stops at the prompt.
+    #[test]
+    #[ignore = "needs sudo that asks for a password"]
+    fn the_real_sudo_prompt_is_hidden() {
+        let mut session = run("sudo -k true", Path::new("/"));
+        session.until(|update, _| *update == Update::Secret { on: true });
+        press(&session.id, "main", b"\x03", true).unwrap();
+        session.exit();
     }
 
     #[test]

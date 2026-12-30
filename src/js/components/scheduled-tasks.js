@@ -8,6 +8,8 @@ import { getHarness, preferredHarness, harnessOptionLabel, pickableHarnesses } f
 import { basename, element } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import { normalizeMetrics } from '../core/metrics.js';
+import { indexMetrics, jobRows, sumUsage } from '../core/job-usage.js';
+import { loadPrices, knownPrices } from '../core/pricing.js';
 import { renderSessionStats } from './session-stats.js';
 import { renderItemAnalytics } from './item-analytics.js';
 import { group as uiGroup, icon as uiIcon, pill, row as uiRow } from './ui.js';
@@ -159,21 +161,24 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, stopRun 
     }).finally(() => { metricsRequest = null; });
     return metricsRequest;
   }
-  /**
-   * Every metric record that belongs to a job: its runs, and the agent
-   * sessions those runs created. Without recorded metrics, the runs' own
-   * saved events stand in.
-   */
-  function jobRows(task, runs, metrics) {
-    const runIds = new Set(runs.map(run => run.runId));
-    const sessions = new Set(runs.flatMap(run => (run.events || []).map(event => event.resumeId).filter(Boolean)));
-    const matched = metrics.filter(row => runIds.has(row.runId) || (row.sessionId && sessions.has(row.sessionId)));
-    if (matched.length) return matched;
-    return normalizeMetrics(runs.flatMap(run => (run.events || []).map((event, index) => ({
-      ...event, id: `${run.runId}:${event.eventId ?? index}`, runId: run.runId,
-      harness: run.harness || task.harness, model: event.model || run.model || task.model || '',
-      sessionId: event.resumeId, at: event.at || run.startedAt, tool: event.type === 'activity' ? String(event.text || '').split('\n')[0].trim() || undefined : undefined,
-    }))));
+  const rowsOf = (task, runs, metrics) => jobRows(task, runs, indexMetrics(metrics));
+  // Tokens and cost per job over all its runs, for the Jobs page. Read again
+  // when a run ends, else at most once a minute: it goes through every record.
+  let usageByJob = null, usageKey = '', usageAt = 0, usageRequest = null;
+  async function updateUsage() {
+    const key = JSON.stringify(tasks.map(task => [task.id, (runCache.get(task.id) || []).map(run => [run.runId, run.status])]));
+    if (usageRequest || $('#view-jobs').hidden && $('#view-job').hidden || key === usageKey && Date.now() - usageAt < 60000) return;
+    usageRequest = (async () => {
+      // Without the recorded metrics, the runs' own saved events still count.
+      const index = indexMetrics(await sessionMetrics().catch(() => []));
+      const rows = new Map(tasks.map(task => [task.id, jobRows(task, runCache.get(task.id) || [], index)]));
+      await loadPrices([...rows.values()].flat());
+      usageByJob = new Map([...rows].map(([id, found]) => [id, sumUsage(found, knownPrices())]));
+      usageKey = key; usageAt = Date.now();
+    })();
+    try { await usageRequest; } finally { usageRequest = null; }
+    renderList();
+    renderDetail();
   }
   const analytics = element('section', 'item-analytics job-analytics');
   analytics.setAttribute('aria-label', 'Job usage charts');
@@ -570,7 +575,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, stopRun 
     actions.append(...jobActions(task), button('Insight report', () => onInsight(task)));
     const done = runs.filter(run => runStatus(run) === 'completed').length;
     const failed = runs.filter(run => ['failed', 'needs_attention'].includes(runStatus(run))).length;
-    const tokens = runs.reduce((sum, run) => sum + runTokens(run), 0);
+    const tokens = usageByJob?.get(task.id)?.tokens;
     const stats = element('div', 'ui-tiles job-run-stats');
     for (const [label, value, kind, color] of [['Runs', runs.length, 'repeat', 'var(--tile-jobs)'], ['Succeeded', done, 'done', 'var(--tile-chat)'], ['Failed', failed, 'alert', 'var(--tile-alert)'], ['Tokens', tokens ? compactNumber(tokens) : '—', 'bolt', 'var(--tile-home)']]) {
       const tile = element('div', 'ui-filter ui-stat');
@@ -608,8 +613,8 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, stopRun 
     // The job's summary near the top: it's usually what you came to read.
     content.replaceChildren(summary, actions, ...[stoppingNote(task)].filter(Boolean), readme, stats, prompt, workdir, analytics);
     // The same charts as the Dashboard, for this job only.
-    renderItemAnalytics(analytics, jobRows(task, runs, metricsCache), { what: 'this job' });
-    void sessionMetrics().then(metrics => { if (analytics.isConnected) renderItemAnalytics(analytics, jobRows(task, runs, metrics), { what: 'this job' }); }).catch(() => {});
+    renderItemAnalytics(analytics, rowsOf(task, runs, metricsCache), { what: 'this job' });
+    void sessionMetrics().then(metrics => { if (analytics.isConnected) renderItemAnalytics(analytics, rowsOf(task, runs, metrics), { what: 'this job' }); }).catch(() => {});
     if (runErrors.has(task.id)) content.append(element('p', 'ui-footnote', runErrors.get(task.id)));
     if (rows.length) content.append(uiGroup(`Runs · ${runs.length}`, rows, 'Runs'));
     else content.append(uiGroup('Runs', [element('p', 'ui-list-empty', task.nextRunAt ? `No runs yet. The first one starts ${formatShortTime(task.nextRunAt)}.` : 'No runs yet.')], 'Runs'));
@@ -630,7 +635,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, stopRun 
     const overview = !!task.intervalSeconds && !runView;
     $('#job-back').textContent = task.intervalSeconds && runView ? `← ${task.title}` : '← Back to Jobs';
     if (overview) {
-      const signature = JSON.stringify(['overview', new Date().toDateString(), task, runs, runPage]);
+      const signature = JSON.stringify(['overview', new Date().toDateString(), task, runs, runPage, usageByJob?.get(task.id)?.tokens]);
       if (signature === detailSignature) return;
       detailSignature = signature;
       $('#job-heading').textContent = task.title;
@@ -807,7 +812,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, stopRun 
 
   function latestRun(task) { return (runCache.get(task.id) || []).find(run => run.runId === task.lastRunId) || null; }
   const board = createJobsBoard({
-    runsOf: task => runCache.get(task.id) || [], latestRun, runStatus, statusText, isStopping, intervalLabel: formatScheduledInterval,
+    runsOf: task => runCache.get(task.id) || [], usageOf: task => usageByJob?.get(task.id) || null, latestRun, runStatus, statusText, isStopping, intervalLabel: formatScheduledInterval,
     seen, openJob, rowActions: task => native ? rowActions(task) : [],
     resumeButton: task => native && resume ? button('Resume', async event => { const node = event.currentTarget; node.disabled = true; await act('resume the job', () => resume(task.id), 'Job resumed.'); if (node.isConnected) node.disabled = false; }, 'secondary-button job-resume') : null,
     stopButtons, retryButton, showForm: () => showForm(), button,
@@ -849,6 +854,7 @@ export function initScheduledTasks({ list, create, edit, retry, cancel, stopRun 
         onTasks(tasks);
         renderList();
         renderDetail();
+        void updateUsage();
       } catch (error) { toast(`Could not load jobs: ${String(error)}`, 'error'); }
     })();
     try { await refreshing; } finally { refreshing = null; }

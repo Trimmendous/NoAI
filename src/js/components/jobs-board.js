@@ -2,6 +2,7 @@
 // then the coming week as a grid. Repeating jobs come first, one-time jobs under
 // them. Ended jobs have a tab of their own. Drawn by scheduled-tasks.js, which owns the data.
 import { getHarness } from '../core/catalog.js';
+import { costTitle, groupCostText, unpricedNote } from '../core/pricing.js';
 import { clock, dayStart, jobWeek } from '../core/job-week.js';
 import { basename, element } from './dom.js';
 import { icon as uiIcon } from './ui.js';
@@ -71,9 +72,9 @@ const FILTERS = [
   ['finished', 'Finished', job => job.phase === 'done'],
 ];
 // Jobs on one page of each part.
-const PAGE = { alerts: 3, running: 3, unread: 5, repeats: 12, 'one-time': 12, finished: 15 };
+const PAGE = { alerts: 3, running: 3, unread: 5, repeats: 20, 'one-time': 20, finished: 20 };
 
-export function createJobsBoard({ runsOf, latestRun, runStatus, statusText, intervalLabel, seen, isStopping, openJob, rowActions, resumeButton, stopButtons, retryButton, showForm, button, onRead }) {
+export function createJobsBoard({ runsOf, usageOf, latestRun, runStatus, statusText, intervalLabel, seen, isStopping, openJob, rowActions, resumeButton, stopButtons, retryButton, showForm, button, onRead }) {
   let filter = 'all', query = '', tasks = [], errors = new Map(), signature = '';
   const pageOf = new Map();
   let undoRead = null, undoTimer = null;
@@ -277,6 +278,16 @@ export function createJobsBoard({ runsOf, latestRun, runStatus, statusText, inte
     if (at < now) return `Paused, was due ${pastTime(at, now)}`;
     return `Paused, due ${at < dayStart(now, 1) ? clock(at) : at < dayStart(now, 2) ? `tomorrow ${clock(at)}` : at < dayStart(now, 7) ? `${dateLabel(at, { weekday: 'short' })} ${clock(at)}` : farDate(at, now, true)}`;
   }
+  const compact = value => Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  /** What a job has used over all its runs: its cost, then its tokens. */
+  function usageCell(task) {
+    const cell = element('span', 'job-week-used'), used = usageOf(task), runs = runsOf(task).length;
+    if (!used || !runs) return cell;
+    if (!used.reported) { cell.classList.add('is-unknown'); cell.append(small('Not reported')); cell.title = 'The agent hasn’t reported any tokens for this job.'; return cell; }
+    cell.append(element('b', '', groupCostText(used)), small(`${compact(used.tokens)} tokens`));
+    cell.title = [`${runs === 1 ? '1 run' : `All ${runs} runs`}: ${compact(used.input)} tokens in, ${compact(used.output)} out.`, costTitle(used), unpricedNote(used)].filter(Boolean).join(' ');
+    return cell;
+  }
   function row(job, now) {
     const { task } = job, ended = job.phase === 'done';
     const wrap = element('div', `job-week-row is-${task.intervalSeconds ? 'repeat' : 'once'} is-${job.phase}${job.unread ? ' is-unread' : ''}`);
@@ -316,9 +327,11 @@ export function createJobsBoard({ runsOf, latestRun, runStatus, statusText, inte
       if (job.later != null) later.append(element('span', 'job-pad', farDate(job.later, now, true)));
       main.append(later, element('span', 'job-week-next', nextWords(job, now)));
     }
+    const used = usageCell(task);
+    main.append(used);
     // Read out as a sentence; the cells only make sense next to the day headings.
     const words = nextWords(job, now) || (job.today.count ? `today ${clock(job.today.at)}` : '');
-    main.setAttribute('aria-label', [task.title, job.unread ? 'unread' : '', task.intervalSeconds ? intervalLabel(task.intervalSeconds) : 'One time', job.phase === 'sched' ? (words ? `next ${words}` : '') : today.textContent].filter(Boolean).join(', '));
+    main.setAttribute('aria-label', [task.title, job.unread ? 'unread' : '', task.intervalSeconds ? intervalLabel(task.intervalSeconds) : 'One time', job.phase === 'sched' ? (words ? `next ${words}` : '') : today.textContent, used.childElementCount ? `used ${[...used.children].map(node => node.textContent).join(', ')}` : ''].filter(Boolean).join(', '));
     wrap.append(main);
     const again = job.phase === 'off' ? resumeButton(task) : null;
     if (again) {
@@ -348,7 +361,7 @@ export function createJobsBoard({ runsOf, latestRun, runStatus, statusText, inte
     const cell = (className, label, detail) => { const node = element('span', className); node.append(element('b', '', label), ...(detail ? [' ', small(detail)] : [])); return node; };
     head.append(element('span'), cell('job-week-today', 'Today', `${dateLabel(now, { weekday: 'short' })} ${new Date(now * 1000).getDate()}, ${clock(now)}`));
     for (let day = 1; day < 7; day++) { const at = dayStart(now, day); head.append(cell('', dateLabel(at, { weekday: 'short' }), String(new Date(at * 1000).getDate()))); }
-    head.append(cell('is-later', 'Later'));
+    head.append(cell('is-later', 'Later'), cell('job-week-used', 'Used so far'));
     return head;
   }
   const RANK = { you: 0, run: 1, wait: 2, sched: 3, off: 4 };
@@ -392,7 +405,7 @@ export function createJobsBoard({ runsOf, latestRun, runStatus, statusText, inte
     tasks = list; errors = runErrors;
     const now = Math.floor(Date.now() / 1000);
     // The minute is part of it: times and "so far" move on by themselves.
-    const next = JSON.stringify([Math.floor(now / 60), tasks, tasks.map(runsOf), [...errors], seen?.version()]);
+    const next = JSON.stringify([Math.floor(now / 60), tasks, tasks.map(runsOf), tasks.map(usageOf), [...errors], seen?.version()]);
     if (!force && next === signature) return;
     signature = next;
     // Redrawing while a job runs must not throw the keyboard back to the top.

@@ -1,4 +1,5 @@
 import { element, basename } from './dom.js';
+import { icon } from './ui.js';
 import { codeSource } from './markdown.js';
 import { shellCommand, commandProblem, commandRisks, shareOutput } from '../core/run-command.js';
 import { createTerminalText } from '../core/terminal-text.js';
@@ -116,11 +117,29 @@ function mount(block, session, chatId) {
   Object.assign(input, { type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 1000 });
   const send = element('button', 'secondary-button', 'Send');
   send.type = 'submit';
-  form.append(input, send);
+  // The eye shows what you typed at a password prompt; every new prompt starts hidden.
+  const field = element('div', 'command-field');
+  const eye = button('', () => {
+    const { selectionStart, selectionEnd } = input;
+    mask(input.type === 'text');
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(selectionStart, selectionEnd);
+  }, 'command-eye');
+  // Pressing it leaves the keyboard in the field.
+  eye.addEventListener('pointerdown', event => event.preventDefault());
+  function mask(hidden) {
+    input.type = hidden ? 'password' : 'text';
+    eye.replaceChildren(icon(hidden ? 'eye' : 'eye-off'));
+    eye.title = hidden ? 'Show password' : 'Hide password';
+    eye.setAttribute('aria-label', eye.title);
+  }
+  field.append(input, eye);
+  form.append(field, send);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const text = input.value;
     input.value = '';
+    if (session.secret) mask(true);
     try { await api.typeIntoCommand(session.id, text); }
     catch (error) { session.output.write(`\n${String(error?.message || error)}\n`); session.changed(); }
   });
@@ -164,9 +183,10 @@ function mount(block, session, chatId) {
       // A half-typed line never turns from hidden to readable, or into a password.
       input.value = '';
       wasSecret = session.secret;
-      input.type = wasSecret ? 'password' : 'text';
+      mask(wasSecret);
       if (wasSecret) input.focus({ preventScroll: true });
     }
+    eye.hidden = !session.secret;
     input.placeholder = session.secret ? 'Password' : 'Type a reply, if it asks';
     input.setAttribute('aria-label', session.secret ? 'Password for this command' : 'Reply to this command');
   } };

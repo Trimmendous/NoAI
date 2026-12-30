@@ -2,7 +2,7 @@
    Warm paper tones of its own (--week-* in tokens.css); repeating jobs are round
    and violet, one-time jobs square and teal, so shape tells them apart too. */
 .main-content:has(> #view-jobs:not([hidden])) { background: var(--week-ground); }
-#view-jobs { width: min(100%, 1052px); padding-top: 24px; }
+#view-jobs { width: min(100%, 1160px); padding-top: 24px; }
 .jobs-board { container: jobs-board / inline-size; }
 
 /* Title and New job, then the tabs as one segmented control. */
@@ -87,7 +87,7 @@
 /* The week. */
 #scheduled-list { display: block; margin-bottom: 0; }
 .job-week { padding: 0 12px 10px; border-radius: 18px; background: var(--week-body); box-shadow: var(--week-shadow); }
-.job-week-grid { display: grid; grid-template-columns: minmax(0, 252px) 188px repeat(6, minmax(0, 1fr)) 104px; gap: 0 5px; align-items: stretch; width: 100%; }
+.job-week-grid { display: grid; grid-template-columns: minmax(0, 236px) 184px repeat(6, minmax(0, 1fr)) 92px 92px; gap: 0 5px; align-items: stretch; width: 100%; }
 .job-week-head { position: sticky; z-index: 2; top: 0; padding-top: 6px; border-radius: 18px 18px 0 0; background: var(--week-body); font-size: 12.5px; text-align: center; }
 .job-week-head > span { padding: 4px 0; white-space: nowrap; }
 .job-week-head small { display: inline; }
@@ -130,26 +130,32 @@
 .job-state.is-wait { color: var(--warning); }
 .job-state:is(.is-off, .is-done) { color: var(--week-soft); }
 .job-state.is-done svg { color: var(--success); }
-.is-done .job-week-grid { grid-template-columns: minmax(0, 1fr) auto; }
+.is-done .job-week-grid { grid-template-columns: minmax(0, 1fr) auto 92px; }
 .is-done .job-week-today { padding-inline-end: 12px; background: none; }
 .job-week-next { display: none; }
 
+/* What the job has used over all its runs, at the end of its row. */
+.job-week-used { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; min-width: 0; padding-inline-end: 4px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.job-week-used b { font-size: 13px; font-weight: 650; line-height: 1.25; }
+.job-week-used small { font-size: 11.5px; line-height: 1.25; }
+.job-week-head .job-week-used b { font-size: inherit; font-weight: 700; }
+
 /* A paused job: one grey band across its week, with Resume on the end. */
-.job-week-paused { display: flex; grid-column: 2 / -1; align-items: center; align-self: center; gap: 7px; min-width: 0; height: 30px; margin: 0 2px; padding: 0 104px 0 13px; border-radius: var(--radius-pill); color: var(--week-soft); background: var(--fill); font-size: 12.5px; font-weight: 600; }
+.job-week-paused { display: flex; grid-column: 2 / -2; align-items: center; align-self: center; gap: 7px; min-width: 0; height: 30px; margin: 0 2px; padding: 0 104px 0 13px; border-radius: var(--radius-pill); color: var(--week-soft); background: var(--fill); font-size: 12.5px; font-weight: 600; }
 .job-week-paused svg { flex: none; width: 12px; height: 12px; stroke-width: 3; }
 .job-week-paused span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-week-row.is-off .job-week-name strong { color: var(--week-soft); }
-#view-jobs .job-resume { position: absolute; top: calc(50% - 12px); right: 5px; display: inline-flex; align-items: center; gap: 5px; min-height: 24px; height: 24px; padding: 0 12px 0 9px; border-radius: var(--radius-pill); color: var(--ink); background: var(--week-segment); box-shadow: var(--week-segment-shadow); font-size: 12.5px; font-weight: 600; }
+#view-jobs .job-resume { position: absolute; top: calc(50% - 12px); right: 102px; display: inline-flex; align-items: center; gap: 5px; min-height: 24px; height: 24px; padding: 0 12px 0 9px; border-radius: var(--radius-pill); color: var(--ink); background: var(--week-segment); box-shadow: var(--week-segment-shadow); font-size: 12.5px; font-weight: 600; }
 #view-jobs .job-resume:hover { color: var(--accent-ink); background: var(--accent); }
 .job-resume svg { width: 11px; height: 11px; fill: currentColor; }
-.job-week-row.is-off .job-row-tools { right: 100px; background: none; box-shadow: none; }
+.job-week-row.is-off .job-row-tools { right: 197px; background: none; box-shadow: none; }
 .job-week-empty { margin: 0; padding: 34px 14px 26px; color: var(--week-soft); text-align: center; }
 .job-week-blank { display: grid; justify-items: center; gap: 8px; padding: 48px 24px; text-align: center; }
 .job-week-blank h3 { margin: 0; font-size: 18px; font-weight: 650; }
 .job-week-blank p { max-width: 380px; margin: 0 0 8px; color: var(--week-soft); font-size: 13px; line-height: 1.5; }
 
-/* A row's quick actions, over its last column while you point at it or tab to it. */
-.job-row-tools { position: absolute; top: 50%; right: 0; display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-pill); background: var(--week-well); box-shadow: -8px 0 8px var(--week-well); opacity: 0; pointer-events: none; transform: translateY(-50%); }
+/* A row's quick actions, beside what it used while you point at it or tab to it. */
+.job-row-tools { position: absolute; top: 50%; right: 97px; display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-pill); background: var(--week-well); box-shadow: -8px 0 8px var(--week-well); opacity: 0; pointer-events: none; transform: translateY(-50%); }
 .job-week-row:is(:hover, :focus-within) .job-row-tools { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .job-row-tools { display: none; } }
 
@@ -160,7 +166,7 @@
 
 @container jobs-board (max-width: 860px) {
   .job-now:is(.is-2, .is-3) { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .job-week-grid { grid-template-columns: minmax(130px, 1.6fr) 176px repeat(6, minmax(0, .6fr)) 88px; gap: 0 3px; }
+  .job-week-grid { grid-template-columns: minmax(130px, 1.6fr) 176px repeat(6, minmax(0, .6fr)) 80px 88px; gap: 0 3px; }
   .job-pad { font-size: 11px; }
 }
 /* Too narrow for seven days: each row says its next run in words instead. */
@@ -169,10 +175,13 @@
   .job-week-head, .job-week-day { display: none; }
   .job-week-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
   .job-week-open { min-height: 44px; }
-  .job-week-today { grid-row: 2; grid-column: 1 / -1; margin: 0; padding: 0 0 7px 14px; background: none; }
+  .job-week-used { flex-direction: row; grid-row: 2; grid-column: 1 / -1; align-items: baseline; justify-content: flex-start; gap: 8px; padding: 0 0 7px 14px; }
+  .job-week-used:is(:empty, .is-unknown) { display: none; }
+  .job-week-today { grid-row: 3; grid-column: 1 / -1; margin: 0; padding: 0 0 7px 14px; background: none; }
   .job-week-today:empty, .job-week-today:has(> .job-ran) { display: none; }
-  .job-week-paused { grid-row: 2; grid-column: 1 / -1; margin: 0 0 8px 14px; }
-  #view-jobs .job-resume { top: auto; bottom: 11px; }
+  .job-week-paused { grid-row: 3; grid-column: 1 / -1; margin: 0 0 8px 14px; }
+  #view-jobs .job-resume { top: auto; right: 5px; bottom: 11px; }
+  .job-row-tools { right: 0; }
   .job-week-row.is-off .job-row-tools { top: 4px; right: 0; transform: none; }
   .job-week-next { display: block; align-self: center; font-size: 13px; font-weight: 650; }
   .job-week-name { padding-block: 6px; }

@@ -463,12 +463,12 @@ try {
   await chat.locator('.job-filter.is-attention').click();
   assert.equal(await chat.locator('#scheduled-list .job-week-row').count(), 2);
   await chat.locator('.job-filter.is-finished').click();
-  assert.equal(await list.locator('.job-week-row').count(), 15);
+  assert.equal(await list.locator('.job-week-row').count(), 20);
   assert.match(await list.innerText(), /Succeeded/);
-  assert.match(await list.locator('.job-pager').innerText(), /1–15 of 30/);
+  assert.match(await list.locator('.job-pager').innerText(), /1–20 of 30/);
   await list.getByRole('button', {name:'Next page'}).click();
-  assert.match(await list.locator('.job-pager').innerText(), /16–30 of 30/);
-  assert.equal(await list.locator('.job-week-row').count(), 15);
+  assert.match(await list.locator('.job-pager').innerText(), /21–30 of 30/);
+  assert.equal(await list.locator('.job-week-row').count(), 10);
   await chat.locator('#job-search').fill('Finished 7');
   assert.equal(await list.locator('.job-week-row').count(), 1);
   await chat.locator('#job-search').fill('');

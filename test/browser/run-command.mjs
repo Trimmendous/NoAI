@@ -95,10 +95,20 @@ assert.equal(await field.getAttribute('type'), 'password');
 assert.equal(await install.getByRole('button', { name: 'Add to message' }).isVisible(), false);
 await field.fill('hunter2');
 await page.screenshot({ path: `${output}/password.png` });
+// The eye shows it and hides it again, without losing the text or your place in it.
+await install.getByRole('button', { name: 'Show password' }).click();
+assert.deepEqual(await field.evaluate(n => [n.type, n.value, document.activeElement === n]), ['text', 'hunter2', true]);
+await page.screenshot({ path: `${output}/password-shown.png` });
+await install.getByRole('button', { name: 'Hide password' }).click();
+assert.equal(await field.getAttribute('type'), 'password');
+await install.getByRole('button', { name: 'Show password' }).click();
 await field.press('Enter');
 assert.equal((await calls()).at(-1)[1].text, 'hunter2');
 assert.equal(await field.inputValue(), '');
+assert.equal(await field.getAttribute('type'), 'password', 'a second try starts hidden');
 await push({ kind: 'secret', on: false });
+await install.getByLabel('Reply to this command').waitFor();
+assert.equal(await install.locator('.command-eye').isVisible(), false, 'no eye on an ordinary reply');
 
 // Output keeps arriving while another chat is open.
 await page.locator('#conversation-list, .chat-tree').first().getByText('Other chat').click();
